@@ -1,0 +1,14 @@
+GameLog Local v49 - Background browser mode experiment
+
+Changes:
+- First attempts to open the existing persistent Chrome profile in headless mode.
+- Uses the observed character-list API signal to judge whether the authenticated session is active.
+- If the session cannot be confirmed in headless mode, closes it and opens Chrome visibly for login/verification.
+- After character-list API activity is observed in the visible login window, closes the visible context and reopens the same profile in headless mode.
+- If headless verification after login fails, falls back to a visible browser instead of silently continuing.
+- Preserves the existing profile paths and database paths; does not delete or reset profile/database files.
+
+Caveats:
+- This is an untested environment-dependent change: PlayNC may require additional verification or behave differently in headless Chrome.
+- First launch may show the login window if the hidden session check cannot confidently detect an authenticated character-list API request.
+- Keep backups of the existing GameLogLocal profile/database before testing.
