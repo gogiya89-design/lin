@@ -89,3 +89,28 @@ test('홈페이지 UI에는 무게 게이지가 없고 신기능(신선도/수�
   assert.match(phase2Js, /\/api\/character-analytics\?character=\$\{encodeURIComponent\(_selectedChar\)\}&days=\$\{_candleDays\}\$\{buildIdentityQuery\(\)\}/);
   assert.match(phase2Js, /\/api\/prediction\?character=\$\{encodeURIComponent\(_selectedChar\)\}\$\{buildIdentityQuery\(\)\}/);
 });
+
+test('기존 schema_version 21 DB에서 party_name 컬럼이 없어도 v22 자동 마이그레이션 후 /api/ingest 200 성공한다', async () => {
+  const sqlite = new DatabaseSync(':memory:');
+  applySchema(sqlite);
+  sqlite.exec('ALTER TABLE character_records DROP COLUMN party_name;');
+  sqlite.exec("INSERT OR REPLACE INTO meta(key, value) VALUES('schema_version', '21');");
+
+  const { app, uploadToken } = await bootstrap(sqlite);
+  const res = await post(app, '/api/ingest', uploadToken, {
+    characters: [
+      {
+        account_label: '계정1',
+        character_name: '로그인캐릭',
+        server_name: '데포로쥬',
+        party_name: '자동파티',
+        level: 50,
+        monitor_state: 'normal',
+      },
+    ],
+  });
+  assert.equal(res.status, 200);
+  const ver = sqlite.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get();
+  assert.equal(ver?.value, '22');
+});
+

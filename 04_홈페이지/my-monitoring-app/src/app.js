@@ -14,7 +14,7 @@ const SESSION_TTL_DAYS = 30;
 const SESSION_COOKIE_NAME = 'circus_session';
 const MAX_LOGIN_FAILURES = 5;
 const LOGIN_LOCK_MINUTES = 5;
-const CURRENT_SCHEMA_VERSION = '21';
+const CURRENT_SCHEMA_VERSION = '22';
 const MAX_ATTACHMENT_BYTES = 512 * 1024;
 const REFERRAL_TARGET_DAYS = 30;
 const REFERRAL_REWARD_POINTS = 100;
@@ -658,9 +658,14 @@ async function ensureSchemaMigrated(db) {
     await db.prepare('CREATE INDEX IF NOT EXISTS idx_samples_log_user_char ON progress_samples_log(user_id, account_label, server_name, character_name, captured_at DESC)').run();
 
     // Normalize legacy account labels before rebuilding composite keys.
-    for (const table of ['character_records', 'daily_summaries', 'hunt_sessions', 'sub_characters', 'equip_history', 'enchant_events', 'progress_samples', 'heatmap_rows']) {
-      await db.prepare(`UPDATE ${table} SET account_label = '계정1' WHERE account_label IN ('본캐', '기존계정', '')`).run().catch(() => {});
-      await db.prepare(`UPDATE ${table} SET account_label = '계정2' WHERE account_label IN ('쫄법', '쫄군주')`).run().catch(() => {});
+    const existingTablesRes = await db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().catch(() => ({ results: [] }));
+    const existingTables = new Set((existingTablesRes.results || []).map((r) => r.name));
+    for (const table of ['character_records', 'daily_summaries', 'hunt_sessions', 'sub_characters', 'equip_snapshots_history', 'enchant_events', 'progress_samples_log', 'progress_heatmap']) {
+      if (!existingTables.has(table)) continue;
+      try {
+        await db.prepare(`UPDATE ${table} SET account_label = '계정1' WHERE account_label IN ('본캐', '기존계정', '')`).run().catch(() => {});
+        await db.prepare(`UPDATE ${table} SET account_label = '계정2' WHERE account_label IN ('쫄법', '쫄군주')`).run().catch(() => {});
+      } catch {}
     }
 
     const equipColsRes = await db.prepare('PRAGMA table_info(equip_snapshots_history)').all().catch(() => ({ results: [] }));
@@ -672,6 +677,7 @@ async function ensureSchemaMigrated(db) {
 
     const enchantColsRes = await db.prepare('PRAGMA table_info(enchant_events)').all().catch(() => ({ results: [] }));
     const enchantCols = new Set((enchantColsRes.results || []).map((c) => c.name));
+    if (!enchantCols.has('account_label')) await db.prepare("ALTER TABLE enchant_events ADD COLUMN account_label TEXT NOT NULL DEFAULT ''").run().catch(() => {});
     if (!enchantCols.has('server_name')) await db.prepare("ALTER TABLE enchant_events ADD COLUMN server_name TEXT NOT NULL DEFAULT ''").run().catch(() => {});
 
     // Rebuild primary records and detail histories with account/server-scoped keys.
@@ -702,24 +708,39 @@ async function ensureSchemaMigrated(db) {
       });
       const names = cols.map((c) => q(c.name)).join(', ');
       const keySql = keyCols.map(q).join(', ');
+      const orderBy = cols.some((c) => c.name === 'id') ? ' ORDER BY id DESC' : '';
       const temp = `${table}_identity_new`;
       const old = `${table}_identity_old`;
-      await db.batch([
-        db.prepare(`DROP TABLE IF EXISTS ${old}`),
-        db.prepare(`DROP TABLE IF EXISTS ${temp}`),
-        db.prepare(`ALTER TABLE ${table} RENAME TO ${old}`),
-        db.prepare(`CREATE TABLE ${temp} (${definitions.join(', ')}, UNIQUE(${keySql}))`),
-        db.prepare(`INSERT INTO ${temp} (${names}) SELECT ${names} FROM ${old}`),
-        db.prepare(`DROP TABLE ${old}`),
-        db.prepare(`ALTER TABLE ${temp} RENAME TO ${table}`),
-        db.prepare(`CREATE UNIQUE INDEX ${indexName} ON ${table}(${keySql})`),
-        ...(table === 'character_records' ? [db.prepare('CREATE INDEX IF NOT EXISTS idx_records_user ON character_records(user_id, is_main DESC, updated_at DESC)')] : []),
-        ...(table === 'daily_summaries' ? [db.prepare('CREATE INDEX IF NOT EXISTS idx_daily_user_date ON daily_summaries(user_id, summary_date DESC)')] : []),
-        ...(table === 'hunt_sessions' ? [db.prepare('CREATE INDEX IF NOT EXISTS idx_sessions_hunt_user ON hunt_sessions(user_id, started_at DESC)')] : []),
-        ...(table === 'progress_samples_log' ? [db.prepare('CREATE INDEX IF NOT EXISTS idx_samples_log_user_char ON progress_samples_log(user_id, account_label, server_name, character_name, captured_at DESC)')] : []),
-        ...(table === 'progress_heatmap' ? [db.prepare('CREATE INDEX IF NOT EXISTS idx_heatmap_user_bucket ON progress_heatmap(user_id, hour_bucket)')] : []),
-        ...(table === 'enchant_events' ? [db.prepare('CREATE INDEX IF NOT EXISTS idx_enchant_user_time ON enchant_events(user_id, detected_at DESC)')] : []),
-      ]);
+      const sqlSteps = [
+        `DROP TABLE IF EXISTS ${old}`,
+        `DROP TABLE IF EXISTS ${temp}`,
+        `ALTER TABLE ${table} RENAME TO ${old}`,
+        `CREATE TABLE ${temp} (${definitions.join(', ')}, UNIQUE(${keySql}))`,
+        `INSERT OR IGNORE INTO ${temp} (${names}) SELECT ${names} FROM ${old}${orderBy}`,
+        `DROP TABLE ${old}`,
+        `ALTER TABLE ${temp} RENAME TO ${table}`,
+        `CREATE UNIQUE INDEX ${indexName} ON ${table}(${keySql})`,
+        ...(table === 'character_records' ? ['CREATE INDEX IF NOT EXISTS idx_records_user ON character_records(user_id, is_main DESC, updated_at DESC)'] : []),
+        ...(table === 'daily_summaries' ? ['CREATE INDEX IF NOT EXISTS idx_daily_user_date ON daily_summaries(user_id, summary_date DESC)'] : []),
+        ...(table === 'hunt_sessions' ? ['CREATE INDEX IF NOT EXISTS idx_sessions_hunt_user ON hunt_sessions(user_id, started_at DESC)'] : []),
+        ...(table === 'progress_samples_log' ? ['CREATE INDEX IF NOT EXISTS idx_samples_log_user_char ON progress_samples_log(user_id, account_label, server_name, character_name, captured_at DESC)'] : []),
+        ...(table === 'progress_heatmap' ? ['CREATE INDEX IF NOT EXISTS idx_heatmap_user_bucket ON progress_heatmap(user_id, hour_bucket)'] : []),
+        ...(table === 'enchant_events' ? ['CREATE INDEX IF NOT EXISTS idx_enchant_user_time ON enchant_events(user_id, detected_at DESC)'] : []),
+      ];
+      let usedBatch = false;
+      if (typeof db.batch === 'function') {
+        try {
+          await db.batch(sqlSteps.map((s) => db.prepare(s)));
+          usedBatch = true;
+        } catch (batchErr) {
+          if (!String(batchErr?.message || batchErr).includes('no such table')) throw batchErr;
+        }
+      }
+      if (!usedBatch) {
+        for (const s of sqlSteps) {
+          await db.prepare(s).run();
+        }
+      }
     }
 
     await db.prepare(`CREATE TABLE IF NOT EXISTS item_price_catalog (
@@ -2151,7 +2172,10 @@ export function createApiRouter() {
         const valuation = calculateCharacterAssetValuation(saved, priceRows.results || []);
         await db.prepare(`INSERT INTO character_asset_snapshots(
           user_id, account_label, server_name, character_name, captured_at, snapshot_json, valuation_json
-        ) VALUES(?,?,?,?,?,?,?)`)
+        ) VALUES(?,?,?,?,?,?,?)
+        ON CONFLICT(user_id, account_label, server_name, character_name, captured_at) DO UPDATE SET
+          snapshot_json = excluded.snapshot_json,
+          valuation_json = excluded.valuation_json`)
           .bind(userId, accountLabel, serverName, characterName, now, snapshotJson, JSON.stringify(valuation)).run();
         await db.prepare(`DELETE FROM character_asset_snapshots WHERE captured_at < ?`)
           .bind(new Date(Date.now() - 90 * 86400_000).toISOString()).run();
@@ -2888,8 +2912,9 @@ export function createApiRouter() {
       return c.json({ error: '올바른 JSON 본문이 필요합니다.' }, 400);
     }
 
-    // Ensure UID columns and the canonical identity registry exist before the first ingest.
-    await ensureSchemaMigrated(db);
+    try {
+      // Ensure UID columns and the canonical identity registry exist before the first ingest.
+      await ensureSchemaMigrated(db);
 
     let charCount = 0;
     let subCharCount = 0;
@@ -3065,25 +3090,29 @@ export function createApiRouter() {
       goals = await checkAndAwardGoals(db, user.id);
     }
 
-    return c.json({
-      ok: true,
-      nickname: user.nickname,
-      saved: {
-        characters: charCount,
-        sub_characters: subCharCount,
-        daily_summaries: dailyCount,
-        hunt_sessions: sessionCount,
-        heatmap: heatmapCount,
-        equip_history: equipHistoryCount,
-        equipment_events: equipmentEventCount,
-        enchant_events: enchantCount,
-        progress_samples: samplesCount,
-        advanced_monitor: advancedMonitorCount,
-      },
-      attendance,
-      goals,
-      saved_at: nowIso(),
-    });
+      return c.json({
+        ok: true,
+        nickname: user.nickname,
+        saved: {
+          characters: charCount,
+          sub_characters: subCharCount,
+          daily_summaries: dailyCount,
+          hunt_sessions: sessionCount,
+          heatmap: heatmapCount,
+          equip_history: equipHistoryCount,
+          equipment_events: equipmentEventCount,
+          enchant_events: enchantCount,
+          progress_samples: samplesCount,
+          advanced_monitor: advancedMonitorCount,
+        },
+        attendance,
+        goals,
+        saved_at: nowIso(),
+      });
+    } catch (err) {
+      console.error('/api/ingest error:', err?.message || err);
+      return c.json({ error: `ingest_error: ${String(err?.message || err || 'unknown').slice(0, 180)}` }, 500);
+    }
   });
 
   api.get('/equipment-history', requireAuth, async (c) => {
