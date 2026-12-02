@@ -2276,10 +2276,30 @@ class LineageMonitorApp:
                     **stats,
                 })
 
+        today_iso = datetime.now().date().isoformat()
         for daily in payload.get("daily_summaries", []):
             stats = stats_by_account.get(str(daily.get("account_label") or ""), {})
             daily["alarm_count"] = int(stats.get("alarm_count", 0) or 0)
             daily["disconnect_count"] = int(stats.get("disconnect_count", 0) or 0)
+        for sess in payload.get("hunt_sessions", []):
+            if not str(sess.get("started_at") or "").startswith(today_iso):
+                continue
+            stats = stats_by_account.get(str(sess.get("account_label") or ""), {})
+            if not stats:
+                continue
+            if sess.get("min_hp_pct") is None and stats.get("min_hp_pct") is not None:
+                sess["min_hp_pct"] = stats.get("min_hp_pct")
+            if sess.get("pet_min_hp_pct") is None and stats.get("pet_min_hp_pct") is not None:
+                sess["pet_min_hp_pct"] = stats.get("pet_min_hp_pct")
+            sess["alarm_count"] = max(int(sess.get("alarm_count") or 0), int(stats.get("alarm_count") or 0))
+            sess["had_disconnect"] = bool(sess.get("had_disconnect")) or int(stats.get("disconnect_count") or 0) > 0
+            hp_v = sess.get("min_hp_pct")
+            if sess["had_disconnect"] or (hp_v is not None and float(hp_v) <= 35) or sess["alarm_count"] >= 3:
+                sess["risk_level"] = "danger"
+            elif (hp_v is not None and float(hp_v) <= 60) or sess["alarm_count"] >= 1:
+                sess["risk_level"] = "caution"
+            else:
+                sess["risk_level"] = sess.get("risk_level") or "safe"
         return {"advanced_monitor": advanced}
 
     def _init_homepage_sync(self):

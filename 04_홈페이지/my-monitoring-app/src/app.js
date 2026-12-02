@@ -416,6 +416,7 @@ async function ensureSchemaMigrated(db) {
       ['inventory_snapshot', "TEXT NOT NULL DEFAULT ''"],
       ['warehouse_snapshot', "TEXT NOT NULL DEFAULT ''"],
       ['item_changes_json', "TEXT NOT NULL DEFAULT ''"],
+      ['party_name', "TEXT NOT NULL DEFAULT ''"],
     ];
     for (const [col, def] of recAdditions) {
       if (!recCols.has(col)) {
@@ -1918,6 +1919,7 @@ export function createApiRouter() {
     const isMain = payload.is_main === true || Number(payload.is_main) === 1 ? 1 : 0;
     const serverName = String(payload.server_name || '').trim().slice(0, 40);
     const guildName = String(payload.guild_name || '').trim().slice(0, 40);
+    const partyName = String(payload.party_name || '').trim().slice(0, 60);
     const genderName = String(payload.gender_name || '').trim().slice(0, 16);
     const level = toIntOrNull(payload.level);
     const expTotal = toIntOrNull(payload.exp_total);
@@ -2000,10 +2002,10 @@ export function createApiRouter() {
           character_class, character_created_at, stat_str, stat_dex, stat_int, stat_con, stat_wis, stat_cha,
           ac, mr, max_hp, max_mp, pk_count, lawful, weight, equip_enhance_sum, equip_snapshot, hunt_location_ocr,
           alarm_count, disconnect_count,
-          character_id, character_uid, guild_name, gender_name, current_location, is_online, login_time, logout_time,
+          character_id, character_uid, guild_name, party_name, gender_name, current_location, is_online, login_time, logout_time,
           now_hp, now_mp, align, align_point, inventory_snapshot, warehouse_snapshot, item_changes_json
         )
-        VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(user_id, account_label, server_name, character_name) DO UPDATE SET
           is_main = CASE WHEN excluded.is_main = 1 THEN 1 ELSE character_records.is_main END,
           server_name = CASE WHEN excluded.server_name != '' THEN excluded.server_name ELSE character_records.server_name END,
@@ -2046,6 +2048,7 @@ export function createApiRouter() {
           character_id = CASE WHEN excluded.character_id != '' THEN excluded.character_id ELSE character_records.character_id END,
           character_uid = CASE WHEN excluded.character_uid != '' THEN excluded.character_uid ELSE character_records.character_uid END,
           guild_name = CASE WHEN excluded.guild_name != '' THEN excluded.guild_name ELSE character_records.guild_name END,
+          party_name = CASE WHEN excluded.party_name != '' THEN excluded.party_name ELSE character_records.party_name END,
           gender_name = CASE WHEN excluded.gender_name != '' THEN excluded.gender_name ELSE character_records.gender_name END,
           current_location = CASE WHEN excluded.current_location != '' THEN excluded.current_location ELSE character_records.current_location END,
           is_online = COALESCE(excluded.is_online, character_records.is_online),
@@ -2100,6 +2103,7 @@ export function createApiRouter() {
           OR (excluded.character_id != '' AND character_records.character_id IS NOT excluded.character_id)
           OR (excluded.character_uid != '' AND character_records.character_uid IS NOT excluded.character_uid)
           OR (excluded.guild_name != '' AND character_records.guild_name IS NOT excluded.guild_name)
+          OR (excluded.party_name != '' AND character_records.party_name IS NOT excluded.party_name)
           OR (excluded.gender_name != '' AND character_records.gender_name IS NOT excluded.gender_name)
           OR (excluded.current_location != '' AND character_records.current_location IS NOT excluded.current_location)
           OR (excluded.is_online IS NOT NULL AND character_records.is_online IS NOT excluded.is_online)
@@ -2120,7 +2124,7 @@ export function createApiRouter() {
         characterClass, characterCreatedAt, statStr, statDex, statInt, statCon, statWis, statCha,
         ac, mr, maxHp, maxMp, pkCount, lawful, weight, equipEnhanceSum, equipSnapshot, huntLocationOcr,
         alarmCount, disconnectCount,
-        characterId, characterUid, guildName, genderName, currentLocation, isOnline, loginTime, logoutTime,
+        characterId, characterUid, guildName, partyName, genderName, currentLocation, isOnline, loginTime, logoutTime,
         nowHp, nowMp, align, alignPoint, inventorySnapshot, warehouseSnapshot, itemChangesJson
       )
       .run();
@@ -2574,11 +2578,35 @@ export function createApiRouter() {
 
   async function upsertSubCharacters(db, userId, rows) {
     const now = nowIso();
-    const stmts = [];
-    for (const sc of rows.slice(0, 30)) {
+    // Lv.10 이상 부캐만 선별하고 계정당 최대 5캐릭터까지만 홈페이지에 반영한다.
+    const byAccount = new Map();
+    for (const sc of rows || []) {
       if (!sc || typeof sc !== 'object') continue;
       const characterName = String(sc.character_name || '').trim().slice(0, 40);
       if (!characterName) continue;
+      const level = toIntOrNull(sc.level);
+      if (level === null || level < 10) continue;
+      const accountLabel = (String(sc.account_label || '계정1').trim() || '계정1').slice(0, 20);
+      if (!byAccount.has(accountLabel)) byAccount.set(accountLabel, []);
+      byAccount.get(accountLabel).push(sc);
+    }
+    const filteredRows = [];
+    for (const list of byAccount.values()) {
+      list.sort((a, b) => {
+        const aa = a.is_active === true || Number(a.is_active) === 1 ? 1 : 0;
+        const ba = b.is_active === true || Number(b.is_active) === 1 ? 1 : 0;
+        if (ba !== aa) return ba - aa;
+        const ao = toBoolIntOrNull(a.is_online) === 1 ? 1 : 0;
+        const bo = toBoolIntOrNull(b.is_online) === 1 ? 1 : 0;
+        if (bo !== ao) return bo - ao;
+        return (toIntOrNull(b.level) || 0) - (toIntOrNull(a.level) || 0);
+      });
+      filteredRows.push(...list.slice(0, 5));
+    }
+
+    const stmts = [];
+    for (const sc of filteredRows) {
+      const characterName = String(sc.character_name || '').trim().slice(0, 40);
       const accountLabel = (String(sc.account_label || '계정1').trim() || '계정1').slice(0, 20);
       const characterId = String(sc.character_id || '').trim().slice(0, 40);
       const serverName = String(sc.server_name || '').trim().slice(0, 40);
@@ -3058,43 +3086,6 @@ export function createApiRouter() {
     });
   });
 
-  api.get('/equip-timeline', requireAuth, async (c) => {
-    const db = c.get('db');
-    const sessionUser = c.get('user');
-    let targetUserId = sessionUser.id;
-    const requestedUserId = Number.parseInt(c.req.query('user_id') || '', 10);
-    if (sessionUser.role === 'master' && Number.isInteger(requestedUserId) && requestedUserId > 0) targetUserId = requestedUserId;
-    const characterName = String(c.req.query('character') || '').trim().slice(0, 40);
-    const accountLabel = String(c.req.query('account_label') || '').trim().slice(0, 20);
-    const serverName = String(c.req.query('server_name') || '').trim().slice(0, 40);
-    if (!characterName) return c.json({ timeline: [], equipment_events: [], enchant_events: [], total_snapshots: 0 });
-    const clauses = ['user_id = ?', 'character_name = ?'];
-    const params = [targetUserId, characterName];
-    if (accountLabel) { clauses.push('account_label = ?'); params.push(accountLabel); }
-    if (serverName) { clauses.push('server_name = ?'); params.push(serverName); }
-    const snapRes = await db.prepare(`SELECT account_label, server_name, character_name, snapshot_json, enhance_sum, captured_at
-      FROM equip_snapshots_history WHERE ${clauses.join(' AND ')} ORDER BY captured_at ASC LIMIT 200`).bind(...params).all();
-    const timeline = [];
-    let previous = [];
-    for (const row of (snapRes.results || [])) {
-      let items = [];
-      try { const parsed = JSON.parse(row.snapshot_json || '[]'); items = Array.isArray(parsed) ? parsed : []; } catch {}
-      const names = items.map((it) => String(typeof it === 'string' ? it : (it?.name || '')).trim()).filter(Boolean);
-      const prevSet = new Set(previous);
-      const nextSet = new Set(names);
-      timeline.push({ captured_at: row.captured_at, enhance_sum: Number(row.enhance_sum || 0), items,
-        added: names.filter((n) => !prevSet.has(n)), removed: previous.filter((n) => !nextSet.has(n)),
-        is_initial: timeline.length === 0, change: timeline.length ? Number(row.enhance_sum || 0) - Number(timeline[timeline.length - 1].enhance_sum || 0) : 0 });
-      previous = names;
-    }
-    const eventRes = await db.prepare(`SELECT event_type,item_name,previous_enchant,current_enchant,captured_at,detail
-      FROM equipment_change_events WHERE ${clauses.join(' AND ')} ORDER BY captured_at DESC LIMIT 100`).bind(...params).all().catch(() => ({ results: [] }));
-    const enchantRes = await db.prepare(`SELECT item_name,scroll_name,before_level,after_level,result,detected_at
-      FROM enchant_events WHERE user_id = ? AND character_name = ?${accountLabel ? ' AND account_label = ?' : ''}${serverName ? ' AND server_name = ?' : ''}
-      ORDER BY detected_at DESC LIMIT 100`).bind(...params).all().catch(() => ({ results: [] }));
-    return c.json({ timeline, equipment_events: eventRes.results || [], enchant_events: enchantRes.results || [], total_snapshots: timeline.length });
-  });
-
   api.get('/equipment-history', requireAuth, async (c) => {
     const db = c.get('db');
     const user = c.get('user');
@@ -3367,6 +3358,7 @@ export function createApiRouter() {
     const petMinHpPct = body.pet_min_hp_pct !== undefined ? toFloatOrNull(body.pet_min_hp_pct, 1) : existing.pet_min_hp_pct;
     const highlightItems = String(body.highlight_items ?? existing.highlight_items ?? '').trim().slice(0, 200);
     const summaryMemo = String(body.summary_memo ?? existing.summary_memo).trim().slice(0, 300);
+    const partyName = String(body.party_name ?? existing.party_name ?? '').trim().slice(0, 60);
 
     if (isMain === 1) {
       await db
@@ -3381,7 +3373,7 @@ export function createApiRouter() {
          SET character_name = ?, account_label = ?, is_main = ?, server_name = ?, level = ?, exp_total = ?, exp_percent = ?,
              inven_adena = ?, warehouse_adena = ?, total_adena = ?, hunt_location = ?, exp_per_hour = ?,
              today_exp_percent = ?, today_adena_gain = ?, monitor_state = ?, min_hp_pct = ?, pet_min_hp_pct = ?,
-             highlight_items = ?, summary_memo = ?, updated_at = ?
+             highlight_items = ?, summary_memo = ?, party_name = ?, updated_at = ?
          WHERE id = ?`
       )
       .bind(
@@ -3404,6 +3396,7 @@ export function createApiRouter() {
         petMinHpPct,
         highlightItems,
         summaryMemo,
+        partyName,
         nowIso(),
         id
       )
@@ -4001,30 +3994,49 @@ export function createApiRouter() {
     return c.json({ days, character: characterName, account_label: accountLabel, server_name: serverName, cells });
   });
 
-  // [2-2] 성장 예측 - 남은 레벨까지 시간
+  // [2-2] 성장 예측 - 남은 레벨까지 시간 (계정·서버별 분리)
   api.get('/prediction', requireAuth, async (c) => {
     const db = c.get('db');
     const user = c.get('user');
     const characterName = String(c.req.query('character') || '').trim();
     if (!characterName) return c.json({ error: 'character 파라미터 필요' }, 400);
+    const accountLabel = String(c.req.query('account_label') || '').trim().slice(0, 20);
+    const serverName = String(c.req.query('server_name') || '').trim().slice(0, 40);
+
+    const recClauses = ['user_id = ?', 'character_name = ?'];
+    const recParams = [user.id, characterName];
+    if (accountLabel) { recClauses.push('account_label = ?'); recParams.push(accountLabel); }
+    if (serverName) { recClauses.push('server_name = ?'); recParams.push(serverName); }
 
     const record = await db
       .prepare(
-        `SELECT level, exp_percent, exp_total FROM character_records
-         WHERE user_id = ? AND character_name = ? LIMIT 1`
+        `SELECT level, exp_percent, exp_total, percent_per_hour, today_exp_percent, account_label, server_name
+         FROM character_records
+         WHERE ${recClauses.join(' AND ')}
+         ORDER BY updated_at DESC LIMIT 1`
       )
-      .bind(user.id, characterName)
+      .bind(...recParams)
       .first();
     if (!record) return c.json({ error: '캐릭터 기록 없음' }, 404);
 
     const { results } = await db
       .prepare(
         `SELECT summary_date, exp_gain_percent FROM daily_summaries
-         WHERE user_id = ? AND character_name = ? AND exp_gain_percent IS NOT NULL
+         WHERE ${recClauses.join(' AND ')} AND exp_gain_percent IS NOT NULL
          ORDER BY summary_date DESC LIMIT 30`
       )
-      .bind(user.id, characterName)
+      .bind(...recParams)
       .all();
+
+    const latestSess = await db
+      .prepare(
+        `SELECT percent_per_hour FROM hunt_sessions
+         WHERE ${recClauses.join(' AND ')} AND percent_per_hour IS NOT NULL AND percent_per_hour > 0
+         ORDER BY started_at DESC LIMIT 1`
+      )
+      .bind(...recParams)
+      .first()
+      .catch(() => null);
 
     const rows = (results || []).filter((r) => Number(r.exp_gain_percent) > 0);
     const avgOf = (n) => {
@@ -4044,14 +4056,21 @@ export function createApiRouter() {
       const h = Math.round(hours % 24);
       return { days: d, hours: h, total_hours: Math.round(hours * 10) / 10 };
     };
+    const livePctPerHour = record.percent_per_hour != null && Number(record.percent_per_hour) > 0
+      ? Number(record.percent_per_hour)
+      : (latestSess?.percent_per_hour != null ? Number(latestSess.percent_per_hour) : null);
 
     return c.json({
       character: characterName,
+      account_label: record.account_label || accountLabel || '계정1',
+      server_name: record.server_name || serverName || '',
       current: {
         level: record.level,
         exp_percent: record.exp_percent,
         remain_percent: Math.round(remain * 10000) / 10000,
       },
+      latest_percent_per_hour: livePctPerHour,
+      today_exp_percent: record.today_exp_percent ?? null,
       avg_3d: avg3,
       avg_7d: avg7,
       avg_30d: avg30,
@@ -4062,52 +4081,41 @@ export function createApiRouter() {
     });
   });
 
-  // [2-3] 사냥터 비교
+  // [2-3] 사냥터 비교 (계정·서버별 분리 지원)
   api.get('/hunt-compare', requireAuth, async (c) => {
     const db = c.get('db');
     const user = c.get('user');
     const characterName = String(c.req.query('character') || '').trim();
+    const accountLabel = String(c.req.query('account_label') || '').trim().slice(0, 20);
+    const serverName = String(c.req.query('server_name') || '').trim().slice(0, 40);
     const days = Math.min(180, Math.max(1, Number(c.req.query('days')) || 30));
     const cutoff = new Date(Date.now() - days * 86400_000).toISOString();
 
-    let stmt;
-    if (characterName) {
-      stmt = db
-        .prepare(
-          `SELECT hunt_location,
-                  COUNT(*) AS sessions,
-                  SUM(duration_minutes) AS total_minutes,
-                  AVG(exp_per_hour) AS avg_exp_per_hour,
-                  SUM(adena_gain) AS total_adena,
-                  AVG(adena_gain) AS avg_adena_gain,
-                  SUM(alarm_count) AS total_alarms,
-                  SUM(had_disconnect) AS disconnects,
-                  SUM(CASE WHEN COALESCE(location_edited, 0) = 1 THEN 1 ELSE 0 END) AS edited_sessions
-           FROM hunt_sessions
-           WHERE user_id = ? AND character_name = ? AND started_at >= ? AND duration_minutes > 0
-           GROUP BY hunt_location
-           ORDER BY total_minutes DESC`
-        )
-        .bind(user.id, characterName, cutoff);
-    } else {
-      stmt = db
-        .prepare(
-          `SELECT hunt_location,
-                  COUNT(*) AS sessions,
-                  SUM(duration_minutes) AS total_minutes,
-                  AVG(exp_per_hour) AS avg_exp_per_hour,
-                  SUM(adena_gain) AS total_adena,
-                  AVG(adena_gain) AS avg_adena_gain,
-                  SUM(alarm_count) AS total_alarms,
-                  SUM(had_disconnect) AS disconnects,
-                  SUM(CASE WHEN COALESCE(location_edited, 0) = 1 THEN 1 ELSE 0 END) AS edited_sessions
-           FROM hunt_sessions
-           WHERE user_id = ? AND started_at >= ? AND duration_minutes > 0
-           GROUP BY hunt_location
-           ORDER BY total_minutes DESC`
-        )
-        .bind(user.id, cutoff);
-    }
+    const clauses = ['user_id = ?', 'started_at >= ?', 'duration_minutes > 0'];
+    const params = [user.id, cutoff];
+    if (characterName) { clauses.push('character_name = ?'); params.push(characterName); }
+    if (accountLabel) { clauses.push('account_label = ?'); params.push(accountLabel); }
+    if (serverName) { clauses.push('server_name = ?'); params.push(serverName); }
+
+    const stmt = db
+      .prepare(
+        `SELECT hunt_location,
+                COUNT(*) AS sessions,
+                SUM(duration_minutes) AS total_minutes,
+                AVG(exp_per_hour) AS avg_exp_per_hour,
+                AVG(percent_per_hour) AS avg_percent_per_hour,
+                SUM(adena_gain) AS total_adena,
+                AVG(adena_gain) AS avg_adena_gain,
+                MIN(min_hp_pct) AS worst_min_hp_pct,
+                SUM(alarm_count) AS total_alarms,
+                SUM(had_disconnect) AS disconnects,
+                SUM(CASE WHEN COALESCE(location_edited, 0) = 1 THEN 1 ELSE 0 END) AS edited_sessions
+         FROM hunt_sessions
+         WHERE ${clauses.join(' AND ')}
+         GROUP BY hunt_location
+         ORDER BY total_minutes DESC`
+      )
+      .bind(...params);
 
     const { results } = await stmt.all();
     const locations = (results || []).map((r) => {
@@ -4119,23 +4127,27 @@ export function createApiRouter() {
         total_minutes: minutes,
         total_hours: Math.round(hours * 10) / 10,
         avg_exp_per_hour: r.avg_exp_per_hour != null ? Math.round(Number(r.avg_exp_per_hour)) : null,
+        avg_percent_per_hour: r.avg_percent_per_hour != null ? Math.round(Number(r.avg_percent_per_hour) * 10000) / 10000 : null,
         total_adena: Number(r.total_adena || 0),
         avg_adena_per_hour:
           hours > 0 && r.total_adena != null ? Math.round(Number(r.total_adena) / hours) : null,
+        worst_min_hp_pct: r.worst_min_hp_pct != null ? Number(r.worst_min_hp_pct) : null,
         total_alarms: Number(r.total_alarms || 0),
         disconnects: Number(r.disconnects || 0),
         edited_sessions: Number(r.edited_sessions || 0),
       };
     });
-    return c.json({ days, character: characterName, locations });
+    return c.json({ days, character: characterName, account_label: accountLabel, server_name: serverName, locations });
   });
 
-  // [2-4] 장비 타임라인 (+ 인챈트 이벤트 통합)
+  // [2-4] 장비 타임라인 (+ 장비 변경 이벤트 + 인챈트 이벤트 통합)
   api.get('/equip-timeline', requireAuth, async (c) => {
     const db = c.get('db');
     const user = c.get('user');
-    const characterName = String(c.req.query('character') || '').trim();
+    const characterName = String(c.req.query('character') || '').trim().slice(0, 40);
     if (!characterName) return c.json({ error: 'character 파라미터 필요' }, 400);
+    const hasAccountParam = c.req.query('account_label') !== undefined;
+    const hasServerParam = c.req.query('server_name') !== undefined;
     const accountLabel = String(c.req.query('account_label') || '계정1').trim().slice(0, 20);
     const serverName = String(c.req.query('server_name') || '').trim().slice(0, 40);
     // 마스터가 다른 사용자의 캐릭터 상세창을 열었을 때도 동일한 사용자 범위로 조회한다.
@@ -4143,26 +4155,59 @@ export function createApiRouter() {
     const reqUserId = toIntOrNull(c.req.query('user_id'));
     const targetUserId = user.role === 'master' && reqUserId ? reqUserId : user.id;
 
-    const { results } = await db
+    const clauses = ['user_id = ?', 'character_name = ?'];
+    const params = [targetUserId, characterName];
+    if (hasAccountParam) { clauses.push('account_label = ?'); params.push(accountLabel); }
+    if (hasServerParam) { clauses.push('server_name = ?'); params.push(serverName); }
+
+    const snapStmt = hasAccountParam && hasServerParam
+      ? db
+          .prepare(
+            `SELECT snapshot_json, enhance_sum, captured_at FROM equip_snapshots_history
+             WHERE user_id = ? AND character_name = ?
+               AND account_label = ? AND server_name = ?
+             ORDER BY captured_at DESC LIMIT 200`
+          )
+          .bind(targetUserId, characterName, accountLabel, serverName)
+      : db
+          .prepare(
+            `SELECT snapshot_json, enhance_sum, captured_at FROM equip_snapshots_history
+             WHERE ${clauses.join(' AND ')}
+             ORDER BY captured_at DESC LIMIT 200`
+          )
+          .bind(...params);
+    const { results } = await snapStmt.all();
+
+    const enchantStmt = hasAccountParam && hasServerParam
+      ? db
+          .prepare(
+            `SELECT item_name, scroll_name, before_level, after_level, result, detected_at
+             FROM enchant_events
+             WHERE user_id = ? AND character_name = ?
+               AND account_label = ? AND server_name = ?
+             ORDER BY detected_at DESC LIMIT 100`
+          )
+          .bind(targetUserId, characterName, accountLabel, serverName)
+      : db
+          .prepare(
+            `SELECT item_name, scroll_name, before_level, after_level, result, detected_at
+             FROM enchant_events
+             WHERE ${clauses.join(' AND ')}
+             ORDER BY detected_at DESC LIMIT 100`
+          )
+          .bind(...params);
+    const { results: enchantRows } = await enchantStmt.all().catch(() => ({ results: [] }));
+
+    const eventRes = await db
       .prepare(
-        `SELECT snapshot_json, enhance_sum, captured_at FROM equip_snapshots_history
-         WHERE user_id = ? AND character_name = ?
-           AND account_label = ? AND server_name = ?
+        `SELECT event_type, item_name, previous_enchant, current_enchant, captured_at, detail
+         FROM equipment_change_events
+         WHERE ${clauses.join(' AND ')}
          ORDER BY captured_at DESC LIMIT 100`
       )
-      .bind(targetUserId, characterName, accountLabel, serverName)
-      .all();
-
-    const { results: enchantRows } = await db
-      .prepare(
-        `SELECT item_name, scroll_name, before_level, after_level, result, detected_at
-         FROM enchant_events
-         WHERE user_id = ? AND character_name = ?
-           AND account_label = ? AND server_name = ?
-         ORDER BY detected_at DESC LIMIT 50`
-      )
-      .bind(targetUserId, characterName, accountLabel, serverName)
-      .all();
+      .bind(...params)
+      .all()
+      .catch(() => ({ results: [] }));
 
     const itemNameOf = (it) => (typeof it === 'string' ? it : String(it?.name || ''));
     const raw = (results || []).reverse();
@@ -4212,12 +4257,13 @@ export function createApiRouter() {
     return c.json({
       character: characterName,
       timeline,
+      equipment_events: eventRes.results || [],
       enchant_events: enchantRows || [],
       total_snapshots: raw.length,
     });
   });
 
-  // [2-5] 계정 내 부캐 조회
+  // [2-5] 계정 내 부캐 조회 (Lv.10 이상, 계정당 최대 5캐릭터)
   api.get('/sub-characters', requireAuth, async (c) => {
     const db = c.get('db');
     const user = c.get('user');
@@ -4232,23 +4278,32 @@ export function createApiRouter() {
         `SELECT s.*, u.nickname, u.username
          FROM sub_characters s
          JOIN users u ON u.id = s.user_id
-         ORDER BY s.user_id ASC, s.account_label ASC, s.is_active DESC, COALESCE(s.level, 0) DESC, s.character_name ASC`
+         WHERE COALESCE(s.level, 0) >= 10
+         ORDER BY s.user_id ASC, s.account_label ASC, s.is_active DESC, COALESCE(s.is_online, 0) DESC, COALESCE(s.level, 0) DESC, s.character_name ASC`
       );
     } else {
       stmt = db.prepare(
         `SELECT s.*, u.nickname, u.username
          FROM sub_characters s
          JOIN users u ON u.id = s.user_id
-         WHERE s.user_id = ?
-         ORDER BY s.account_label ASC, s.is_active DESC, COALESCE(s.level, 0) DESC, s.character_name ASC`
+         WHERE s.user_id = ? AND COALESCE(s.level, 0) >= 10
+         ORDER BY s.account_label ASC, s.is_active DESC, COALESCE(s.is_online, 0) DESC, COALESCE(s.level, 0) DESC, s.character_name ASC`
       ).bind(targetUserId);
     }
 
     const { results } = await stmt.all();
-    const rows = (results || []).map((r) => ({
-      ...r,
-      username: isMaster ? r.username : null,
-    }));
+    const perBucketCount = new Map();
+    const rows = [];
+    for (const r of (results || [])) {
+      const bucket = `${r.user_id}||${r.account_label || '계정1'}`;
+      const curCount = perBucketCount.get(bucket) || 0;
+      if (curCount >= 5) continue;
+      perBucketCount.set(bucket, curCount + 1);
+      rows.push({
+        ...r,
+        username: isMaster ? r.username : null,
+      });
+    }
     return c.json({ scope, isMaster, sub_characters: rows });
   });
 

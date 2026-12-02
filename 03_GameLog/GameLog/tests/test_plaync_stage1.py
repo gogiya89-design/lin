@@ -343,7 +343,9 @@ class PlayncStage1Tests(unittest.TestCase):
         self.assertEqual(latest["now_hp"], 398)
         self.assertEqual(latest["max_hp"], 356)
 
-        self.assertEqual(len(payload["sub_characters"]), 2)
+        self.assertEqual(len(payload["sub_characters"]), 1)
+        with gamelog_app.db_connect() as c_chk:
+            self.assertEqual(c_chk.execute("SELECT COUNT(*) FROM sub_characters").fetchone()[0], 2)
         self.assertEqual(payload["character_summary"]["character_name"], "국민의힘")
         self.assertEqual(payload["extended"]["ac"], -65)
         self.assertEqual(payload["extended"]["mr"], 80)

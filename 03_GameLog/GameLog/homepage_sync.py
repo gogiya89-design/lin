@@ -509,6 +509,42 @@ class HomepageSyncService:
                 if nm and dl:
                     highlights.append(f"{nm} {dl:+d}")
 
+            net_signals = data.get("network_signals") or {}
+            captcha_required = bool(net_signals.get("captcha_required"))
+            adv = data.get("advanced_monitor") or {}
+            adv_stats = adv.get("stats") or {}
+            adv_hp = [adv_stats.get(k, {}).get("min_pct") for k in ("hp1", "hp2") if adv_stats.get(k, {}).get("min_pct") is not None]
+            adv_min_hp = round(min(adv_hp), 1) if adv_hp else None
+            adv_pet_hp = round(float(adv_stats["pet"]["min_pct"]), 1) if adv_stats.get("pet", {}).get("min_pct") is not None else None
+            adv_alarms = sum(int(adv_stats.get(k, {}).get("alarm_count") or 0) for k in ("hp1", "hp2", "mp", "pet", "monster", "redblood"))
+            adv_disconnects = sum(int(adv_stats.get(k, {}).get("disconnect_count") or 0) for k in ("hp1", "hp2", "mp", "pet", "monster", "redblood"))
+            adv_present = bool(adv.get("available"))
+
+            # 샘플 기반 금일 최저 HP(%) 보조 계산
+            if adv_min_hp is None:
+                today_prefix = datetime.now().date().isoformat()
+                hp_pcts = []
+                for smp in samples:
+                    if not isinstance(smp, dict):
+                        continue
+                    if not str(smp.get("captured_at") or "").startswith(today_prefix):
+                        continue
+                    nh, mh = smp.get("now_hp"), smp.get("max_hp")
+                    if nh is not None and mh:
+                        try:
+                            hp_pcts.append(max(0.0, min(100.0, (float(nh) / float(mh)) * 100.0)))
+                        except Exception:
+                            pass
+                if hp_pcts:
+                    adv_min_hp = round(min(hp_pcts), 1)
+
+            monitor_state = "warning" if (captcha_required or adv_alarms > 0) else ("disconnected" if adv_disconnects > 0 else "normal")
+            summary_memo_parts = []
+            if captcha_required:
+                summary_memo_parts.append("캡차 인증 필요")
+            if net_signals.get("unread_notifications"):
+                summary_memo_parts.append(f"알림 {int(net_signals['unread_notifications'])}건")
+
             char_obj = {
                 "character_id": character_id,
                 "character_name": char_name,
@@ -516,6 +552,7 @@ class HomepageSyncService:
                 "is_main": acc["is_main"],
                 "server_name": server_name,
                 "guild_name": guild_name,
+                "party_name": (self._pick(ext.get("party_name"), cs.get("party_name")) or "")[:40],
                 "gender_name": gender_name,
                 "level": self._pick(latest.get("level"), cs.get("level")),
                 "exp_total": self._pick(latest.get("exp_total"), cs.get("exp_total")),
@@ -538,14 +575,14 @@ class HomepageSyncService:
                 else None,
                 "today_exp_percent": round(today_exp, 4) if today_exp is not None else None,
                 "today_adena_gain": today_adena,
-                "monitor_state": "normal",
-                "advanced_monitor_present": False,
-                "min_hp_pct": None,
-                "pet_min_hp_pct": None,
+                "monitor_state": monitor_state,
+                "advanced_monitor_present": adv_present,
+                "min_hp_pct": adv_min_hp,
+                "pet_min_hp_pct": adv_pet_hp,
                 "highlight_items": " / ".join(highlights)[:200],
-                "summary_memo": "",
-                "alarm_count": 0,
-                "disconnect_count": 0,
+                "summary_memo": " · ".join(summary_memo_parts)[:300],
+                "alarm_count": adv_alarms,
+                "disconnect_count": adv_disconnects,
                 "character_class": character_class,
                 "character_created_at": (ext.get("character_created_at") or "")[:40],
                 "stat_str": ext.get("stat_str"),
@@ -564,7 +601,6 @@ class HomepageSyncService:
                 "lawful": ext.get("lawful"),
                 "align": (self._pick(ext.get("align"), cs.get("align")) or "")[:32],
                 "align_point": self._pick(ext.get("align_point"), cs.get("align_point")),
-                "weight": ext.get("weight"),
                 "equip_enhance_sum": enh_sum,
                 "equip_snapshot": equip_snap,
                 "inventory_snapshot": "",
@@ -602,9 +638,36 @@ class HomepageSyncService:
 
             characters.append(char_obj)
 
+            today_str = datetime.now().date().isoformat()
             for s in sess_list[:10]:
                 if not s.get("started_at"):
                     continue
+                s_start = str(s.get("started_at") or "")
+                s_end = str(s.get("ended_at") or "")
+                sess_hp_pcts = []
+                for smp in samples:
+                    if not isinstance(smp, dict):
+                        continue
+                    t = str(smp.get("captured_at") or "")
+                    if not t or t < s_start or (s_end and t > s_end):
+                        continue
+                    nh, mh = smp.get("now_hp"), smp.get("max_hp")
+                    if nh is not None and mh:
+                        try:
+                            sess_hp_pcts.append(max(0.0, min(100.0, (float(nh) / float(mh)) * 100.0)))
+                        except Exception:
+                            pass
+                s_min_hp = round(min(sess_hp_pcts), 1) if sess_hp_pcts else (adv_min_hp if s_start.startswith(today_str) else None)
+                s_pet_hp = adv_pet_hp if s_start.startswith(today_str) else None
+                s_alarms = adv_alarms if (s_start.startswith(today_str) and s == latest_session) else 0
+                s_disc = bool(adv_disconnects > 0) if (s_start.startswith(today_str) and s == latest_session) else False
+                if s_disc or (s_min_hp is not None and s_min_hp < 30) or s_alarms >= 3:
+                    s_risk = "danger"
+                elif s_alarms >= 1 or (s_min_hp is not None and s_min_hp < 55) or (s_pet_hp is not None and s_pet_hp < 45):
+                    s_risk = "caution"
+                else:
+                    s_risk = "safe"
+
                 session_row = {
                     "character_name": (s.get("character_name") or char_name)[:40],
                     "account_label": acc_label,
@@ -625,11 +688,11 @@ class HomepageSyncService:
                     if s.get("percent_per_hour") is not None
                     else None,
                     "adena_gain": s.get("adena_gained"),
-                    "min_hp_pct": None,
-                    "pet_min_hp_pct": None,
-                    "alarm_count": 0,
-                    "had_disconnect": False,
-                    "risk_level": "safe",
+                    "min_hp_pct": s_min_hp,
+                    "pet_min_hp_pct": s_pet_hp,
+                    "alarm_count": s_alarms,
+                    "had_disconnect": s_disc,
+                    "risk_level": s_risk,
                     "note": "",
                 }
                 session_key = f"{acc_label}|{session_row['character_name']}|{session_row['started_at']}"
@@ -647,6 +710,11 @@ class HomepageSyncService:
                         hunt_minutes += int(s.get("duration_minutes") or 0)
                 except Exception:
                     pass
+            daily_highlights = list(highlights)
+            for ev in (data.get("enchant_events") or [])[:2]:
+                if str(ev.get("detected_at") or "").startswith(today_str):
+                    res_ko = "성공" if ev.get("result") == "success" else ("실패" if ev.get("result") == "fail" else str(ev.get("result") or ""))
+                    daily_highlights.append(f"{ev.get('item_name', '')} {res_ko}".strip())
             dailies.append(
                 {
                     "character_name": char_name,
@@ -659,16 +727,28 @@ class HomepageSyncService:
                     "inven_adena": latest.get("inventory_adena"),
                     "warehouse_adena": latest.get("warehouse_adena"),
                     "hunt_minutes": hunt_minutes,
-                    "alarm_count": 0,
-                    "disconnect_count": 0,
-                    "highlights": "",
+                    "alarm_count": adv_alarms,
+                    "disconnect_count": adv_disconnects,
+                    "highlights": " / ".join(daily_highlights)[:250],
                 }
             )
 
-            for row in (data.get("sub_characters") or [])[:15]:
+            eligible_subs = [
+                row for row in (data.get("sub_characters") or [])
+                if (row.get("character_name") or "").strip()
+                and row.get("level") is not None
+                and int(row.get("level")) >= 10
+            ]
+            eligible_subs.sort(
+                key=lambda r: (
+                    -(1 if r.get("is_active") else 0),
+                    -(1 if r.get("is_online") in (1, True) else 0),
+                    -(int(r.get("level") or 0)),
+                    str(r.get("character_name") or ""),
+                )
+            )
+            for row in eligible_subs[:5]:
                 nm = (row.get("character_name") or "").strip()
-                if not nm:
-                    continue
                 sub_row = {
                     "character_id": (row.get("character_id") or "")[:40],
                     "character_name": nm[:40],

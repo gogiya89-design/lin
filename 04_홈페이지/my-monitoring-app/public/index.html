@@ -938,13 +938,36 @@
           </div>
         </div>
 
+        <div id="syncHealthStrip" class="panel hidden" style="margin-bottom: 14px; padding: 12px 16px;"></div>
+
+        <div id="todayProfitCard" class="panel hidden" style="margin-bottom: 14px; padding: 14px 18px;"></div>
+
+        <div id="unifiedSearchCard" class="panel hidden" style="margin-bottom: 18px; padding: 14px 18px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px">
+            <div>
+              <strong style="font-size:14px">🔍 다계정 통합 아이템 검색 (장비 · 인벤토리 · 일반창고)</strong>
+              <div style="font-size:11px;color:var(--muted)">연동된 모든 계정의 스냅샷에서 아이템명·강화·수량·등록 시세를 즉시 검색합니다.</div>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+              <div class="seg-bar" role="tablist">
+                <button type="button" class="seg-tab active" data-unisearch-src="all">전체</button>
+                <button type="button" class="seg-tab" data-unisearch-src="equip">착용장비</button>
+                <button type="button" class="seg-tab" data-unisearch-src="inv">인벤토리</button>
+                <button type="button" class="seg-tab" data-unisearch-src="wh">일반창고</button>
+              </div>
+              <input id="unifiedItemSearch" class="input" type="search" placeholder="예: 주문서, 요정족 활, 물약..." style="max-width:260px;min-height:34px;padding:6px 10px;font-size:13px" />
+            </div>
+          </div>
+          <div id="unifiedSearchResults"></div>
+        </div>
+
         <div id="adenaDistBarBox" class="panel hidden" style="margin-bottom: 18px; padding: 14px 18px;"></div>
 
         <div class="panel" style="margin-bottom: 18px;">
           <div class="section-head" style="margin-bottom: 12px;">
             <div class="seg-bar" role="tablist">
               <button class="seg-tab active" type="button" data-rec-tab="chars">캐릭터 현황 (다계정)</button>
-              <button class="seg-tab" type="button" data-rec-tab="subchars">계정 내 부캐 (다계정)</button>
+              <button class="seg-tab" type="button" data-rec-tab="subchars">계정 내 부캐 (Lv.10+ · 최대 5캐릭)</button>
               <button class="seg-tab" type="button" data-rec-tab="daily">일별 성장 요약 (30일)</button>
               <button class="seg-tab" type="button" data-rec-tab="sessions">사냥 구간 · 위험도 (30일)</button>
               <button class="seg-tab" type="button" data-rec-tab="assets">자산 비교</button>
@@ -1022,58 +1045,63 @@
             <div id="mySubcharsContainer"></div>
           </div>
 
-          <div id="recPanelAssets" class="hidden">
-            <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
-              <button type="button" class="btn btn-sm btn-secondary" data-asset-overview-account="">전체 계정</button>
-              <button type="button" class="btn btn-sm btn-secondary" data-asset-overview-account="계정1">계정1</button>
-              <button type="button" class="btn btn-sm btn-secondary" data-asset-overview-account="계정2">계정2</button>
-              <span style="width:12px"></span>
-              <button type="button" class="btn btn-sm btn-primary" data-asset-overview-days="30">30일</button>
-              <button type="button" class="btn btn-sm btn-secondary" data-asset-overview-days="7">7일</button>
-              <button type="button" class="btn btn-sm btn-secondary" data-asset-overview-days="90">90일</button>
-            </div>
-            <div id="assetOverviewSummary" class="kpi-strip" style="margin-bottom:12px"></div>
-            <div id="assetOverviewTable" class="table-wrap"><div class="empty-state">자산 비교를 불러오는 중...</div></div>
-            <div style="margin-top:18px">
-              <h4 style="margin:0 0 10px;font-size:15px">캐릭터 순위</h4>
-              <div id="assetOverviewRankings" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px">
-                <div class="empty-state">순위를 불러오는 중...</div>
+          <div id="recPanelAssetsAnchor">
+            <div id="recPanelAssets" class="hidden">
+              <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
+                <button type="button" class="btn btn-sm btn-secondary" data-asset-overview-account="">전체 계정</button>
+                <button type="button" class="btn btn-sm btn-secondary" data-asset-overview-account="계정1">계정1</button>
+                <button type="button" class="btn btn-sm btn-secondary" data-asset-overview-account="계정2">계정2</button>
+                <span style="width:12px"></span>
+                <button type="button" class="btn btn-sm btn-primary" data-asset-overview-days="30">30일</button>
+                <button type="button" class="btn btn-sm btn-secondary" data-asset-overview-days="7">7일</button>
+                <button type="button" class="btn btn-sm btn-secondary" data-asset-overview-days="90">90일</button>
               </div>
-              <div style="font-size:11px;color:var(--muted);margin-top:8px">현재 자산 순위는 최신 평가액 기준, 성장 순위와 아데나 증감 순위는 선택한 기간의 기준 기록이 있는 캐릭터만 포함합니다. 성장 순위는 감소한 캐릭터도 함께 표시하며, 순위가 높을수록 증가 폭이 큽니다.</div>
-            </div>
-            <div style="font-size:11px;color:var(--muted);margin-top:8px">아이템 평가액은 등록된 KRW 시세 기준입니다. 가격 미등록 또는 미수집 캐릭터는 합계 완전성에 표시되며, 아데나는 원시 게임 수량으로만 합산합니다. 기준 기록이 없는 캐릭터의 기간 증감은 계산하지 않습니다.</div>
-            <section class="panel" style="margin-top:18px;padding:14px">
-              <div class="section-head" style="margin-bottom:10px;align-items:center">
-                <div><h4 style="margin:0;font-size:15px">월간 자산 보고서</h4><div class="section-sub">선택한 달에 실제로 관측된 첫 기록과 마지막 기록을 비교합니다.</div></div>
-                <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><label for="assetReportMonth" class="sr-only">보고서 월</label><input id="assetReportMonth" type="month" style="max-width:160px"/><button id="assetReportRefresh" class="btn btn-secondary btn-sm" type="button">보고서 조회</button><button id="assetReportCsv" class="btn btn-secondary btn-sm" type="button" disabled>CSV 내보내기</button><button id="assetReportPdf" class="btn btn-primary btn-sm" type="button" disabled>PDF 인쇄</button></div>
+              <div id="assetOverviewSummary" class="kpi-strip" style="margin-bottom:12px"></div>
+              <div id="assetOverviewTable" class="table-wrap"><div class="empty-state">자산 비교를 불러오는 중...</div></div>
+              <div style="margin-top:18px">
+                <h4 style="margin:0 0 10px;font-size:15px">캐릭터 순위</h4>
+                <div id="assetOverviewRankings" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px">
+                  <div class="empty-state">순위를 불러오는 중...</div>
+                </div>
+                <div style="font-size:11px;color:var(--muted);margin-top:8px">현재 자산 순위는 최신 평가액 기준, 성장 순위와 아데나 증감 순위는 선택한 기간의 기준 기록이 있는 캐릭터만 포함합니다. 성장 순위는 감소한 캐릭터도 함께 표시하며, 순위가 높을수록 증가 폭이 큽니다.</div>
               </div>
-              <div id="assetMonthlySummary" class="kpi-strip"><div class="empty-state">월을 선택하고 보고서를 조회하세요.</div></div>
-              <div id="assetMonthlyTable" class="table-wrap" style="margin-top:12px"></div>
-              <div id="assetMonthlyTopItems" style="margin-top:12px"></div>
-              <div class="notice-banner" style="margin-top:10px">보고서는 보관 중인 최근 90일 이력에서 작성합니다. 월초·월말 수치는 해당 월의 첫 관측·마지막 관측이며, 기록이 한 번뿐인 경우 증감은 계산하지 않습니다. 아이템 시세 변화와 수량 변화는 별도로 집계하며, 아데나는 환산하지 않습니다.</div>
-            </section>
+              <div style="font-size:11px;color:var(--muted);margin-top:8px">아이템 평가액은 등록된 KRW 시세 기준입니다. 가격 미등록 또는 미수집 캐릭터는 합계 완전성에 표시되며, 아데나는 원시 게임 수량으로만 합산합니다. 기준 기록이 없는 캐릭터의 기간 증감은 계산하지 않습니다.</div>
+              <section class="panel" style="margin-top:18px;padding:14px">
+                <div class="section-head" style="margin-bottom:10px;align-items:center">
+                  <div><h4 style="margin:0;font-size:15px">월간 자산 보고서</h4><div class="section-sub">선택한 달에 실제로 관측된 첫 기록과 마지막 기록을 비교합니다.</div></div>
+                  <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><label for="assetReportMonth" class="sr-only">보고서 월</label><input id="assetReportMonth" type="month" style="max-width:160px"/><button id="assetReportRefresh" class="btn btn-secondary btn-sm" type="button">보고서 조회</button><button id="assetReportCsv" class="btn btn-secondary btn-sm" type="button" disabled>CSV 내보내기</button><button id="assetReportPdf" class="btn btn-primary btn-sm" type="button" disabled>PDF 인쇄</button></div>
+                </div>
+                <div id="assetMonthlySummary" class="kpi-strip"><div class="empty-state">월을 선택하고 보고서를 조회하세요.</div></div>
+                <div id="assetMonthlyTable" class="table-wrap" style="margin-top:12px"></div>
+                <div id="assetMonthlyTopItems" style="margin-top:12px"></div>
+                <div class="notice-banner" style="margin-top:10px">보고서는 보관 중인 최근 90일 이력에서 작성합니다. 월초·월말 수치는 해당 월의 첫 관측·마지막 관측이며, 기록이 한 번뿐인 경우 증감은 계산하지 않습니다. 아이템 시세 변화와 수량 변화는 별도로 집계하며, 아데나는 환산하지 않습니다.</div>
+              </section>
+            </div>
           </div>
         </div>
 
-        <div class="panel">
-          <div class="section-head" style="margin-bottom: 10px;">
-            <div>
-              <h3 style="margin: 0; font-size: 16px;">PC 통합 프로그램 연동 토큰</h3>
-              <p class="section-sub">GameLog + LinMonitor 통합 런처에서 이 토큰을 입력하면 계정1·계정2 요약이 자동 동기화됩니다.</p>
+        <details class="panel" style="margin-top: 14px;">
+          <summary style="cursor: pointer; font-weight: 700; font-size: 15px;">🔑 PC 통합 프로그램 연동 토큰 · 전송 규격 설정</summary>
+          <div style="margin-top: 12px;">
+            <div class="section-head" style="margin-bottom: 10px;">
+              <div>
+                <h3 style="margin: 0; font-size: 16px;">PC 통합 프로그램 연동 토큰</h3>
+                <p class="section-sub">GameLog + LinMonitor 통합 런처에서 이 토큰을 입력하면 계정1·계정2 요약이 자동 동기화됩니다.</p>
+              </div>
+              <div class="inline-actions">
+                <button id="toggleTokenBtn" class="btn btn-secondary btn-sm" type="button">토큰 보기</button>
+                <button id="copyTokenBtn" class="btn btn-secondary btn-sm" type="button">토큰 복사</button>
+                <button id="copyAiPromptBtn" class="btn btn-secondary btn-sm" type="button">AI 연동 지시문 복사</button>
+                <button id="rotateTokenBtn" class="btn btn-danger btn-sm" type="button">재발급</button>
+              </div>
             </div>
-            <div class="inline-actions">
-              <button id="toggleTokenBtn" class="btn btn-secondary btn-sm" type="button">토큰 보기</button>
-              <button id="copyTokenBtn" class="btn btn-secondary btn-sm" type="button">토큰 복사</button>
-              <button id="copyAiPromptBtn" class="btn btn-secondary btn-sm" type="button">AI 연동 지시문 복사</button>
-              <button id="rotateTokenBtn" class="btn btn-danger btn-sm" type="button">재발급</button>
-            </div>
+            <div class="mono" id="uploadTokenValue" style="font-size: 13px; color: var(--accent-text); overflow-wrap: anywhere;"></div>
+            <details style="margin-top: 12px;">
+              <summary style="cursor: pointer; font-size: 13px; color: var(--muted);">PC 클라이언트 다계정 일괄 전송 규격 보기 (POST /api/ingest)</summary>
+              <pre id="ingestExample" class="code-block"></pre>
+            </details>
           </div>
-          <div class="mono" id="uploadTokenValue" style="font-size: 13px; color: var(--accent-text); overflow-wrap: anywhere;"></div>
-          <details style="margin-top: 12px;">
-            <summary style="cursor: pointer; font-size: 13px; color: var(--muted);">PC 클라이언트 다계정 일괄 전송 규격 보기 (POST /api/ingest)</summary>
-            <pre id="ingestExample" class="code-block"></pre>
-          </details>
-        </div>
+        </details>
       </section>
 
       <!-- Phase 2: Analysis View -->
@@ -2014,6 +2042,7 @@
         loadRankings();
       } else if (view === 'records') {
         $('#recordsView').classList.remove('hidden');
+        if (window.Phase2?.restoreAssetsPanel) window.Phase2.restoreAssetsPanel();
         loadEnchantSubtitle();
         loadMyDashboard();
       } else if (view === 'analysis') {
@@ -2956,7 +2985,6 @@
 
         const alignVal = Number(r.align_point ?? r.lawful ?? 0);
         const alignPct = Math.max(0, Math.min(100, Math.round(((alignVal + 32768) / 65535) * 100)));
-        const weightPct = r.weight != null ? Math.max(0, Math.min(100, Number(r.weight))) : null;
 
         const statPills = [
           ['STR', r.stat_str], ['DEX', r.stat_dex], ['INT', r.stat_int],
@@ -2974,6 +3002,7 @@
               <div style="display:flex;align-items:center;flex-wrap:wrap;gap:6px">
                 <strong style="font-size:17px">${escHtml(r.character_name)}</strong>
                 ${r.guild_name ? `<span class="loc-pill" style="color:var(--accent-text)">[${escHtml(r.guild_name)}]</span>` : ''}
+                ${r.party_name ? `<span class="loc-pill">파티 ${escHtml(r.party_name)}</span>` : ''}
                 ${r.character_class ? `<span class="loc-pill">${escHtml(r.character_class)}${r.gender_name ? ` (${escHtml(r.gender_name)})` : ''}</span>` : ''}
                 ${onBadge}
                 ${loc ? `<span class="loc-pill ${isTown ? 'is-town' : 'is-hunt'}">${isTown ? '🏠 마을/대기' : '⚔ 사냥 중'} · ${escHtml(loc)}</span>` : ''}
@@ -3030,8 +3059,8 @@
                     <div class="mono" style="font-weight:700;color:var(--accent-text)">+${r.equip_enhance_sum || 0}</div>
                   </div>
                   <div style="background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:8px;text-align:center">
-                    <div style="font-size:11px;color:var(--muted)">무게</div>
-                    <div class="mono" style="font-weight:700">${weightPct != null ? weightPct + '%' : '-'}</div>
+                    <div style="font-size:11px;color:var(--muted)">파티</div>
+                    <div class="mono" style="font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(r.party_name || '-')}</div>
                   </div>
                 </div>
               </div>
@@ -3467,6 +3496,16 @@
       wrap.appendChild(tabBar);
       wrap.appendChild(bodyBox);
       wrap.appendChild(el('div', { className: 'modal-foot' }, [
+        canSeePrivate ? el('button', {
+          type: 'button',
+          className: 'btn btn-primary btn-sm',
+          text: '📊 상세 분석에서 전체 보기',
+          onClick: () => {
+            closeModal();
+            switchView('analysis');
+            window.Phase2?.selectCharacter?.(r.character_name, r.account_label || '계정1', r.server_name || '');
+          },
+        }) : null,
         el('button', { type: 'button', className: 'btn btn-secondary btn-sm', text: '닫기', onClick: closeModal }),
       ]));
       openModal(`${r.character_name} 상세 프로필`, wrap, true);
@@ -3693,6 +3732,9 @@
     document.querySelectorAll('[data-rec-tab]').forEach((btn) => {
       btn.addEventListener('click', () => {
         recTab = btn.dataset.recTab;
+        if (recTab === 'assets' && window.Phase2?.restoreAssetsPanel) {
+          window.Phase2.restoreAssetsPanel();
+        }
         document.querySelectorAll('[data-rec-tab]').forEach((b) => {
           b.classList.toggle('active', b.dataset.recTab === recTab);
         });
@@ -3951,6 +3993,7 @@
         const charSub = [
           r.server_name || '서버 미지정',
           r.guild_name ? `[${r.guild_name}]` : '',
+          r.party_name ? `파티 ${r.party_name}` : '',
           r.character_class || '',
           r.ac != null || r.mr != null ? `AC ${r.ac ?? '-'}/MR ${r.mr ?? '-'}` : '',
           r.equip_enhance_sum ? `+${r.equip_enhance_sum}` : '',
@@ -4483,7 +4526,7 @@
       let html = '';
       for (const [accLabel, rows] of groups.entries()) {
         html += `<div style="margin-bottom:16px">
-          <h4 style="margin:0 0 8px;font-size:14px;color:var(--accent-text)">계정: ${escHtml(accLabel)} (${rows.length}캐릭터)</h4>
+          <h4 style="margin:0 0 8px;font-size:14px;color:var(--accent-text)">계정: ${escHtml(accLabel)} (${rows.length}캐릭터 · Lv.10+ 최대 5캐릭)</h4>
           <div class="subchar-grid">
             ${rows.map((sc) => {
               const onDot = sc.is_online === 1
@@ -4719,14 +4762,266 @@
     $('#assetReportRefresh')?.addEventListener('click', renderAssetMonthlyReport);
     assetReportMonthInput?.addEventListener('change', renderAssetMonthlyReport);
 
+    let cachedItemPricesMap = null;
+    let unifiedSearchSource = 'all';
+    async function ensureRecordsItemPriceMap() {
+      if (cachedItemPricesMap) return cachedItemPricesMap;
+      try {
+        const data = await apiFetch('/api/item-prices?limit=500');
+        cachedItemPricesMap = new Map((data.prices || []).map((p) => [String(p.item_key || ''), p]));
+      } catch {
+        cachedItemPricesMap = new Map();
+      }
+      return cachedItemPricesMap;
+    }
+
+    function renderSyncHealthStrip(records) {
+      const box = $('#syncHealthStrip');
+      if (!box) return;
+      const list = records || [];
+      if (!list.length) {
+        box.classList.add('hidden');
+        box.innerHTML = '';
+        return;
+      }
+      box.classList.remove('hidden');
+      const nowMs = Date.now();
+      const cards = list.map((r) => {
+        const ts = r.updated_at ? new Date(r.updated_at).getTime() : NaN;
+        const minsAgo = Number.isFinite(ts) ? Math.max(0, Math.round((nowMs - ts) / 60000)) : null;
+        let freshLabel = '수집 시각 미상';
+        let freshBg = 'rgba(148,163,184,0.14)';
+        let freshCol = 'var(--muted)';
+        if (minsAgo != null) {
+          if (minsAgo >= 30) {
+            freshLabel = `중단 의심 (${minsAgo}분 전)`;
+            freshBg = 'rgba(239,68,68,0.14)';
+            freshCol = 'var(--red-text)';
+          } else if (minsAgo >= 15) {
+            freshLabel = `지연 15분+ (${minsAgo}분 전)`;
+            freshBg = 'rgba(245,158,11,0.16)';
+            freshCol = 'var(--accent-text)';
+          } else {
+            freshLabel = minsAgo === 0 ? '정상 · 방금 전' : `정상 · ${minsAgo}분 전`;
+            freshBg = 'rgba(34,197,94,0.14)';
+            freshCol = 'var(--green-text)';
+          }
+        }
+        const onDot = r.is_online === 1
+          ? '<span class="online-dot is-on" title="접속 중"></span>'
+          : r.is_online === 0
+            ? '<span class="online-dot is-off" title="오프라인"></span>'
+            : '';
+        const mon = r.monitor_state && r.monitor_state !== 'normal'
+          ? `<span style="color:var(--red-text);font-weight:700">${escHtml(monitorStateLabel(r.monitor_state))}</span>`
+          : `<span style="color:var(--green-text)">${escHtml(monitorStateLabel('normal'))}</span>`;
+        return `<div style="background:var(--bg);border:1px solid var(--border);border-radius:9px;padding:9px 11px;min-width:210px;flex:1">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px">
+            <div style="font-size:12px;font-weight:700">${onDot}${escHtml(r.account_label || '계정1')} · ${escHtml(r.character_name || '-')}</div>
+            <span style="font-size:11px;font-weight:700;padding:2px 7px;border-radius:10px;background:${freshBg};color:${freshCol}">${escHtml(freshLabel)}</span>
+          </div>
+          <div style="font-size:11px;color:var(--muted);display:flex;justify-content:space-between;gap:8px">
+            <span>${escHtml(r.server_name || '-')} · ${mon}</span>
+            <span>${escHtml(r.summary_memo || (r.current_location || r.hunt_location || '대기'))}</span>
+          </div>
+        </div>`;
+      }).join('');
+      box.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap">
+          <strong style="font-size:13px">📡 PC 동기화 신선도 · 계정 상태</strong>
+          <span style="font-size:11px;color:var(--muted)">정상(&lt;15분) · 지연(15분+) · 중단 의심(30분+)</span>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">${cards}</div>
+      `;
+    }
+
+    function renderTodayProfitSummary(records, daily, priceMap) {
+      const box = $('#todayProfitCard');
+      if (!box) return;
+      const list = records || [];
+      if (!list.length) {
+        box.classList.add('hidden');
+        box.innerHTML = '';
+        return;
+      }
+      const gainedMap = new Map();
+      const spentMap = new Map();
+      let totalTodayAdena = 0;
+      let hasAdena = false;
+      for (const r of list) {
+        if (r.today_adena_gain != null) {
+          totalTodayAdena += Number(r.today_adena_gain);
+          hasAdena = true;
+        }
+        const changes = parseJsonArr(r.item_changes_json);
+        for (const ch of changes) {
+          const name = String(ch?.name || '').trim();
+          const delta = Number(ch?.delta || 0);
+          if (!name || !delta) continue;
+          const key = String(ch?.item_key || name);
+          const targetMap = delta > 0 ? gainedMap : spentMap;
+          const prev = targetMap.get(key) || { item_key: String(ch?.item_key || ''), name, delta: 0 };
+          prev.delta += delta;
+          targetMap.set(key, prev);
+        }
+      }
+      if (!hasAdena && Array.isArray(daily) && todayKstDate) {
+        const todayRows = daily.filter((d) => String(d.summary_date || '') === todayKstDate);
+        if (todayRows.length) {
+          totalTodayAdena = todayRows.reduce((s, d) => s + Number(d.adena_gain || 0), 0);
+          hasAdena = true;
+        }
+      }
+      const priceOf = (entry) => {
+        if (!priceMap || !entry.item_key) return null;
+        const p = priceMap.get(entry.item_key);
+        if (p?.price_status === 'priced' && p.currency === 'KRW' && p.price_amount != null) {
+          return Number(p.price_amount) * Math.abs(entry.delta);
+        }
+        return null;
+      };
+      const gained = [...gainedMap.values()].sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
+      const spent = [...spentMap.values()].sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
+      const gainedKrw = gained.reduce((s, x) => s + (priceOf(x) ?? 0), 0);
+      const spentKrw = spent.reduce((s, x) => s + (priceOf(x) ?? 0), 0);
+
+      if (!gained.length && !spent.length && !hasAdena) {
+        box.classList.add('hidden');
+        box.innerHTML = '';
+        return;
+      }
+      box.classList.remove('hidden');
+      const renderSide = (rows, emptyTxt, colorCss) => {
+        if (!rows.length) return `<div style="font-size:12px;color:var(--muted)">${emptyTxt}</div>`;
+        return rows.slice(0, 8).map((x) => {
+          const krw = priceOf(x);
+          return `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:3px 0;border-bottom:1px solid var(--border);font-size:12px">
+            <span style="min-width:0;overflow-wrap:anywhere">${escHtml(x.name)}</span>
+            <span class="mono" style="flex:none;font-weight:700;color:${colorCss}">${fmtSignedNum(x.delta)}${krw != null ? ` <small style="color:var(--muted);font-weight:400">(${fmtNum(krw)}원)</small>` : ''}</span>
+          </div>`;
+        }).join('');
+      };
+      box.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
+          <div>
+            <strong style="font-size:14px">⚖ 오늘의 사냥 수지 (득템 vs 소모)</strong>
+            <span style="font-size:11px;color:var(--muted);margin-left:6px">전체 계정 최근 스냅샷 변동 · 오늘 아데나 합산</span>
+          </div>
+          <div style="display:flex;gap:12px;align-items:center;font-size:12px;flex-wrap:wrap">
+            <span>오늘 아데나 순수익 <b class="mono" style="color:${totalTodayAdena >= 0 ? 'var(--green-text)' : 'var(--red-text)'}">${hasAdena ? fmtSignedNum(totalTodayAdena) : '-'}</b></span>
+            ${gainedKrw || spentKrw ? `<span>평가 변동 <b class="mono" style="color:var(--accent-text)">${gainedKrw - spentKrw >= 0 ? '+' : ''}${fmtNum(gainedKrw - spentKrw)}원</b></span>` : ''}
+          </div>
+        </div>
+        <div class="split-grid">
+          <div style="background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:10px">
+            <div style="font-size:12px;font-weight:700;color:var(--green-text);margin-bottom:6px">획득 (+${gained.length}종)</div>
+            ${renderSide(gained, '획득 아이템 기록 없음', 'var(--green-text)')}
+          </div>
+          <div style="background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:10px">
+            <div style="font-size:12px;font-weight:700;color:var(--red-text);margin-bottom:6px">소모 (${spent.length}종)</div>
+            ${renderSide(spent, '소모 아이템 기록 없음', 'var(--red-text)')}
+          </div>
+        </div>
+      `;
+    }
+
+    function renderUnifiedItemSearch() {
+      const card = $('#unifiedSearchCard');
+      const resBox = $('#unifiedSearchResults');
+      const inputEl = $('#unifiedItemSearch');
+      if (!card || !resBox) return;
+      const records = cachedMyRecords || [];
+      if (!records.length) {
+        card.classList.add('hidden');
+        resBox.innerHTML = '';
+        return;
+      }
+      card.classList.remove('hidden');
+      const q = String(inputEl?.value || '').trim().toLowerCase();
+      const rows = [];
+      for (const r of records) {
+        const sources = [
+          { id: 'equip', label: '착용장비', items: parseJsonArr(r.equip_snapshot) },
+          { id: 'inv', label: '인벤토리', items: parseJsonArr(r.inventory_snapshot) },
+          { id: 'wh', label: '일반창고', items: parseJsonArr(r.warehouse_snapshot) },
+        ];
+        for (const src of sources) {
+          if (unifiedSearchSource !== 'all' && unifiedSearchSource !== src.id) continue;
+          for (const raw of src.items) {
+            const it = typeof raw === 'string' ? { name: raw, quantity: 1 } : (raw || {});
+            const name = String(it.name || '').trim();
+            if (!name) continue;
+            if (q && !name.toLowerCase().includes(q) && !String(it.body_part || '').toLowerCase().includes(q)) continue;
+            const qty = Math.max(1, Math.floor(Number(it.quantity ?? it.count ?? 1) || 1));
+            const key = String(it.item_key || '').trim();
+            const price = key && cachedItemPricesMap ? cachedItemPricesMap.get(key) : null;
+            const validPrice = price?.price_status === 'priced' && price.currency === 'KRW' && price.price_amount != null;
+            rows.push({
+              account_label: r.account_label || '계정1',
+              character_name: r.character_name || '-',
+              server_name: r.server_name || '',
+              source: src.label,
+              name,
+              qty,
+              bless: String(it.bless || '').trim(),
+              swap: Boolean(it.swap),
+              unitPrice: validPrice ? Number(price.price_amount) : null,
+              totalPrice: validPrice ? Number(price.price_amount) * qty : null,
+            });
+          }
+        }
+      }
+      if (!q && !rows.length) {
+        resBox.innerHTML = '<div style="font-size:12px;color:var(--muted)">장비·인벤토리·창고 스냅샷이 수집되면 통합 검색이 활성화됩니다.</div>';
+        return;
+      }
+      if (!q) {
+        const totalQty = rows.reduce((s, x) => s + x.qty, 0);
+        resBox.innerHTML = `<div style="font-size:12px;color:var(--muted)">현재 선택 영역에 총 <b>${fmtNum(rows.length)}</b>종 (${fmtNum(totalQty)}개)의 아이템이 수집되어 있습니다. 검색어를 입력하면 어느 계정의 장비·인벤·창고에 있는지 바로 찾을 수 있습니다.</div>`;
+        return;
+      }
+      if (!rows.length) {
+        resBox.innerHTML = `<div style="font-size:12px;color:var(--muted)">"${escHtml(q)}"에 해당하는 아이템이 없습니다.</div>`;
+        return;
+      }
+      const shown = rows.slice(0, 60);
+      resBox.innerHTML = `
+        <div style="font-size:11px;color:var(--muted);margin-bottom:6px">검색 결과 <b>${rows.length}</b>건${rows.length > 60 ? ' (상위 60건 표시)' : ''}</div>
+        <div class="table-wrap" style="margin-top:0;max-height:280px;overflow-y:auto">
+          <table>
+            <thead><tr><th>계정 · 캐릭터</th><th>보관 위치</th><th>아이템</th><th class="num-col">수량</th><th class="num-col">평가액 (KRW)</th></tr></thead>
+            <tbody>
+              ${shown.map((x) => `<tr>
+                <td><b>${escHtml(x.character_name)}</b> <small style="color:var(--muted)">(${escHtml(x.account_label)}${x.server_name ? ` · ${escHtml(x.server_name)}` : ''})</small></td>
+                <td><span class="loc-pill">${escHtml(x.source)}</span></td>
+                <td>${escHtml(x.name)}${x.swap ? ' <small style="color:var(--green-text)">[스왑]</small>' : ''}${x.bless && x.bless !== '일반' ? ` <small style="color:var(--accent-text)">[${escHtml(x.bless)}]</small>` : ''}</td>
+                <td class="num-col mono">${fmtNum(x.qty)}</td>
+                <td class="num-col mono">${x.totalPrice != null ? `${fmtNum(x.totalPrice)}원` : '<span style="color:var(--muted)">미평가</span>'}</td>
+              </tr>`).join('')}
+            </tbody>
+          </table>
+        </div>
+      `;
+    }
+
+    $('#unifiedItemSearch')?.addEventListener('input', renderUnifiedItemSearch);
+    document.querySelectorAll('[data-unisearch-src]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        unifiedSearchSource = btn.dataset.unisearchSrc || 'all';
+        document.querySelectorAll('[data-unisearch-src]').forEach((b) => b.classList.toggle('active', b.dataset.unisearchSrc === unifiedSearchSource));
+        renderUnifiedItemSearch();
+      });
+    });
+
     async function loadMyDashboard() {
       renderTokenUI();
       try {
-        const [recData, dailyData, sessData, subData] = await Promise.all([
+        const [recData, dailyData, sessData, subData, priceMap] = await Promise.all([
           apiFetch('/api/records?scope=mine'),
           apiFetch('/api/daily?scope=mine'),
           apiFetch('/api/sessions?scope=mine'),
           apiFetch('/api/sub-characters?scope=mine').catch(() => ({ sub_characters: [] })),
+          ensureRecordsItemPriceMap(),
         ]);
         cachedMyRecords = recData.records || [];
         cachedMyDaily = dailyData.summaries || [];
@@ -4734,6 +5029,9 @@
         cachedMySubChars = subData.sub_characters || [];
 
         updateMyKpis();
+        renderSyncHealthStrip(cachedMyRecords);
+        renderTodayProfitSummary(cachedMyRecords, cachedMyDaily, priceMap);
+        renderUnifiedItemSearch();
         renderAdenaDistBar(cachedMyRecords, cachedMySubChars);
         buildRecordRows($('#myRecordsBody'), cachedMyRecords, false, loadMyDashboard);
         renderSubCharsSection($('#mySubcharsContainer'), cachedMySubChars);
@@ -5308,6 +5606,10 @@
         showBanner('globalAlert', err.message, 'error');
       }
     });
+
+    window.switchView = switchView;
+    window.renderAssetOverview = renderAssetOverview;
+    window.renderAssetMonthlyReport = renderAssetMonthlyReport;
 
     initApp();
   </script>

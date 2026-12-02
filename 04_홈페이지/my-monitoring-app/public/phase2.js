@@ -59,6 +59,23 @@
   let _candleDays = 7;
   let _ledgerPeriod = 'today';
   let _ledgerMode = 'all';
+  let _compareSelectedIds = null;
+  let _predTargetDelta = 1;
+  let _predHoursPerDay = 24;
+
+  const identityOf = (c) => `${c.account_label || '계정1'}||${c.server_name || ''}||${c.character_name || ''}`;
+  const buildIdentityQuery = () =>
+    `&account_label=${encodeURIComponent(_selectedAccount || '계정1')}&server_name=${encodeURIComponent(_selectedServer || '')}`;
+
+  function restoreAssetsPanelToRecords() {
+    const panel = document.getElementById('recPanelAssets');
+    const anchor = document.getElementById('recPanelAssetsAnchor');
+    if (panel && anchor && panel.parentElement !== anchor) {
+      anchor.appendChild(panel);
+      const isRecordsAssetsActive = document.querySelector('[data-rec-tab="assets"]')?.classList.contains('active');
+      panel.classList.toggle('hidden', !isRecordsAssetsActive);
+    }
+  }
 
   function renderItemChip(it) {
     if (typeof it === 'string') {
@@ -363,7 +380,6 @@
         _selectedIdentity = '';
         return;
       }
-      const identityOf = (c) => `${c.account_label || '계정1'}||${c.server_name || ''}||${c.character_name || ''}`;
       if (!_selectedIdentity || !_myChars.some((c) => identityOf(c) === _selectedIdentity)) {
         const main = _myChars.find((c) => Number(c.is_main) === 1) || _myChars[0];
         _selectedIdentity = identityOf(main);
@@ -398,6 +414,7 @@
             <button data-tab="hunt-compare" class="seg-tab" type="button">🗺 사냥터 비교</button>
             <button data-tab="equip-timeline" class="seg-tab" type="button">⚔ 장비 · 강화 타임라인</button>
             <button data-tab="compare" class="seg-tab" type="button">🤝 캐릭터 비교</button>
+            <button data-tab="assets" class="seg-tab" type="button">💰 자산 · 월간 보고서</button>
           </div>
           <div style="display:flex;gap:8px;align-items:center">
             <select id="phase2CharSelect" class="select" style="min-height:36px;padding:6px 10px;font-size:13px;min-width:190px"></select>
@@ -438,7 +455,33 @@
     return root;
   }
 
+  function renderAssetsTab() {
+    const el = document.getElementById('phase2-content');
+    const panel = document.getElementById('recPanelAssets');
+    if (!panel) {
+      el.innerHTML = '<p style="color:var(--muted)">자산 보고서 패널을 찾을 수 없습니다.</p>';
+      return;
+    }
+    el.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px">
+        <div>
+          <div style="font-size:14px;font-weight:700">💰 다계정 자산 비교 · 월간 자산 보고서</div>
+          <div style="font-size:11px;color:var(--muted)">등록 KRW 시세 기준 평가액과 월별 수량·시세 변동 기여를 한곳에서 확인합니다.</div>
+        </div>
+      </div>
+      <div id="phase2AssetsHost"></div>
+    `;
+    const host = document.getElementById('phase2AssetsHost');
+    if (host) {
+      host.appendChild(panel);
+      panel.classList.remove('hidden');
+      window.renderAssetOverview?.();
+      window.renderAssetMonthlyReport?.();
+    }
+  }
+
   function renderTab(name) {
+    if (name !== 'assets') restoreAssetsPanelToRecords();
     switch (name) {
       case 'candles': return renderCandlesAndActivity();
       case 'heatmap': return renderHeatmap();
@@ -446,6 +489,7 @@
       case 'hunt-compare': return renderHuntCompare();
       case 'equip-timeline': return renderEquipTimeline();
       case 'compare': return renderCompare();
+      case 'assets': return renderAssetsTab();
     }
   }
 
@@ -700,7 +744,7 @@
     }
     el.innerHTML = '<p style="color:var(--muted)">캔들 · 활동 데이터를 불러오는 중...</p>';
     try {
-      const data = await fetchJson(`/api/character-analytics?character=${encodeURIComponent(_selectedChar)}&days=${_candleDays}`);
+      const data = await fetchJson(`/api/character-analytics?character=${encodeURIComponent(_selectedChar)}&days=${_candleDays}${buildIdentityQuery()}`);
       const rec = data.record || {};
       const samples = data.samples || [];
       const sessions = data.sessions || [];
@@ -713,8 +757,38 @@
       const whItems = parseJsonArr(rec.warehouse_snapshot);
 
       const intervalLabel = _candleMinutes === 1440 ? '1일' : _candleMinutes === 60 ? '1시간' : `${_candleMinutes}분`;
+      const onDot = rec.is_online === 1
+        ? '<span class="online-dot is-on" title="접속 중"></span>'
+        : rec.is_online === 0
+          ? '<span class="online-dot is-off" title="오프라인"></span>'
+          : '';
+      const hpNow = rec.now_hp ?? rec.max_hp;
+      const hpMax = rec.max_hp;
+      const hpPct = hpNow != null && hpMax > 0 ? Math.min(100, Math.round((Number(hpNow) / Number(hpMax)) * 100)) : null;
+      const mpNow = rec.now_mp ?? rec.max_mp;
+      const mpMax = rec.max_mp;
+      const mpPct = mpNow != null && mpMax > 0 ? Math.min(100, Math.round((Number(mpNow) / Number(mpMax)) * 100)) : null;
+      const curLoc = rec.current_location || rec.hunt_location || '';
 
       let html = `
+        <div style="background:var(--surface-alt);border:1px solid var(--border);border-radius:10px;padding:12px 14px;margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px">
+          <div>
+            <div style="display:flex;align-items:center;flex-wrap:wrap;gap:6px">
+              <strong style="font-size:15px">${onDot}${esc(rec.character_name || _selectedChar)}</strong>
+              ${rec.guild_name ? `<span class="loc-pill">[${esc(rec.guild_name)}]</span>` : ''}
+              ${rec.party_name ? `<span class="loc-pill" style="color:var(--accent-text)">파티 ${esc(rec.party_name)}</span>` : ''}
+              ${curLoc ? `<span class="loc-pill ${isTownLocation(curLoc) ? 'is-town' : 'is-hunt'}">${isTownLocation(curLoc) ? '🏠 ' : '⚔ '}${esc(curLoc)}</span>` : ''}
+            </div>
+            <div style="font-size:11px;color:var(--muted);margin-top:4px">${esc(rec.account_label || _selectedAccount || '계정1')} · ${esc(rec.server_name || _selectedServer || '서버 미상')}${rec.character_class ? ` · ${esc(rec.character_class)}` : ''} · Lv.${rec.level ?? '-'} (${rec.exp_percent != null ? Number(rec.exp_percent).toFixed(4) + '%' : '-'})</div>
+          </div>
+          <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;font-size:12px">
+            ${hpPct != null ? `<div><span style="color:var(--muted)">HP</span> <b class="mono">${fmt(hpNow)}/${fmt(hpMax)}</b></div>` : ''}
+            ${mpPct != null ? `<div><span style="color:var(--muted)">MP</span> <b class="mono">${fmt(mpNow)}/${fmt(mpMax)}</b></div>` : ''}
+            <div><span style="color:var(--muted)">AC / MR</span> <b class="mono">${rec.ac ?? '-'} / ${rec.mr ?? '-'}</b></div>
+            <div><span style="color:var(--muted)">강화합</span> <b class="mono" style="color:var(--accent-text)">+${rec.equip_enhance_sum || 0}</b></div>
+            ${rec.today_exp_percent != null || rec.today_adena_gain != null ? `<div><span style="color:var(--muted)">오늘</span> <b class="mono" style="color:var(--green-text)">${rec.today_exp_percent != null ? `+${Number(rec.today_exp_percent).toFixed(3)}%` : '-'}</b> · <b class="mono">${rec.today_adena_gain != null ? fmtSigned(rec.today_adena_gain) : '-'}</b></div>` : ''}
+          </div>
+        </div>
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">
           <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
             <span style="font-size:12px;color:var(--muted)">기간</span>
@@ -879,15 +953,28 @@
     if (!_selectedChar) return el.innerHTML = '<p style="color:var(--muted)">캐릭터 기록 없음</p>';
     el.innerHTML = '<p style="color:var(--muted)">예측 계산 중...</p>';
     try {
-      const data = await fetchJson(`/api/prediction?character=${encodeURIComponent(_selectedChar)}`);
+      const data = await fetchJson(`/api/prediction?character=${encodeURIComponent(_selectedChar)}${buildIdentityQuery()}`);
       const fmtEta = (eta) => eta ? `${eta.days}일 ${eta.hours}시간` : '계산 불가';
+      const livePace = data.latest_percent_per_hour != null && Number(data.latest_percent_per_hour) > 0
+        ? Number(data.latest_percent_per_hour)
+        : null;
+      const liveHours = livePace ? data.current.remain_percent / livePace : null;
+      const liveEta = liveHours != null ? { days: Math.floor(liveHours / 24), hours: Math.round(liveHours % 24) } : null;
+
       el.innerHTML = `
-        <div style="background:var(--surface-alt);padding:16px;border-radius:12px;margin-bottom:12px">
-          <div style="color:var(--muted);font-size:13px">${esc(_selectedChar)} · 현재</div>
-          <div style="font-size:24px;font-weight:700">Lv ${data.current.level ?? '-'} · ${data.current.exp_percent != null ? Number(data.current.exp_percent).toFixed(4) : '-'}%</div>
-          <div style="color:var(--muted);font-size:13px;margin-top:4px">레벨업까지 <b style="color:var(--green-text)">${data.current.remain_percent.toFixed(4)}%</b> 남음</div>
+        <div style="background:var(--surface-alt);padding:16px;border-radius:12px;margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px">
+          <div>
+            <div style="color:var(--muted);font-size:13px">${esc(_selectedChar)} · ${esc(data.account_label || _selectedAccount || '계정1')} · ${esc(data.server_name || _selectedServer || '서버 미상')}</div>
+            <div style="font-size:24px;font-weight:700">Lv ${data.current.level ?? '-'} · ${data.current.exp_percent != null ? Number(data.current.exp_percent).toFixed(4) : '-'}%</div>
+            <div style="color:var(--muted);font-size:13px;margin-top:4px">레벨업까지 <b style="color:var(--green-text)">${data.current.remain_percent.toFixed(4)}%</b> 남음${data.today_exp_percent != null ? ` · 오늘 획득 <b class="mono">+${Number(data.today_exp_percent).toFixed(4)}%</b>` : ''}</div>
+          </div>
+          ${livePace ? `<div style="background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:10px 14px;text-align:right">
+            <div style="font-size:11px;color:var(--muted)">최근 사냥 실시간 페이스</div>
+            <div class="mono" style="font-size:18px;font-weight:700;color:var(--accent-text)">+${livePace.toFixed(4)}%/h</div>
+            <div style="font-size:12px;color:var(--green-text);margin-top:2px">연속 사냥 시 ${fmtEta(liveEta)}</div>
+          </div>` : ''}
         </div>
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px">
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:14px">
           <div style="background:var(--bg);padding:14px;border-radius:10px;border:1px solid var(--border)">
             <div style="color:var(--muted);font-size:12px">최근 3일 평균</div>
             <div style="font-size:18px;font-weight:700;color:var(--green-text)">+${(data.avg_3d || 0).toFixed(4)}%/일</div>
@@ -904,8 +991,42 @@
             <div style="color:var(--accent-text);font-size:13px;margin-top:6px">→ ${fmtEta(data.eta_30d)}</div>
           </div>
         </div>
-        <p style="color:var(--muted);font-size:12px;margin-top:12px">데이터 ${data.samples_used}일 기반 · <b>${esc(_selectedChar)}</b></p>
+        <div style="background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:14px">
+          <div style="font-size:13px;font-weight:700;margin-bottom:8px">🎯 목표 레벨 · 일일 사냥시간 시뮬레이터</div>
+          <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-bottom:10px;font-size:12px">
+            <label style="color:var(--muted)">목표 레벨 증분
+              <select id="predTargetDelta" class="select" style="margin-left:6px;min-height:30px;padding:4px 8px">
+                ${[1, 2, 3, 5].map((d) => `<option value="${d}"${_predTargetDelta===d?' selected':''}>Lv ${(data.current.level || 0) + d} (+${d}업)</option>`).join('')}
+              </select>
+            </label>
+            <label style="color:var(--muted)">하루 사냥시간
+              <select id="predHoursPerDay" class="select" style="margin-left:6px;min-height:30px;padding:4px 8px">
+                ${[6, 12, 16, 20, 24].map((h) => `<option value="${h}"${_predHoursPerDay===h?' selected':''}>${h}시간/일</option>`).join('')}
+              </select>
+            </label>
+          </div>
+          <div id="predSimResult" style="font-size:13px"></div>
+        </div>
+        <p style="color:var(--muted);font-size:12px;margin-top:12px">데이터 ${data.samples_used}일 기반 · <b>${esc(_selectedChar)}</b> (${esc(data.account_label || _selectedAccount || '계정1')})</p>
       `;
+
+      const updateSim = () => {
+        const resBox = document.getElementById('predSimResult');
+        if (!resBox) return;
+        const pctNeeded = data.current.remain_percent + Math.max(0, _predTargetDelta - 1) * 100;
+        const hourlyRate = livePace || (data.avg_7d ? data.avg_7d / 24 : (data.avg_3d ? data.avg_3d / 24 : 0));
+        if (!hourlyRate || hourlyRate <= 0) {
+          resBox.innerHTML = '<span style="color:var(--muted)">시간당 경험치 또는 일일 평균 성장률 데이터가 쌓이면 예상 달성일이 계산됩니다.</span>';
+          return;
+        }
+        const totalHours = pctNeeded / hourlyRate;
+        const calDays = totalHours / Math.max(1, _predHoursPerDay);
+        const targetDate = new Date(Date.now() + calDays * 86400_000).toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric' });
+        resBox.innerHTML = `필요 경험치 <b class="mono">${pctNeeded.toFixed(2)}%</b> · 적용 속도 <b class="mono">+${hourlyRate.toFixed(4)}%/h</b> (${livePace ? '실시간 사냥 속도' : '7일 평균 환산'}) → 실사냥 <b style="color:var(--accent-text)">${Math.round(totalHours).toLocaleString('ko-KR')}시간</b> · 하루 ${_predHoursPerDay}시간 기준 약 <b style="color:var(--green-text)">${calDays.toFixed(1)}일</b> (예상 ${esc(targetDate)})`;
+      };
+      document.getElementById('predTargetDelta')?.addEventListener('change', (ev) => { _predTargetDelta = Number(ev.target.value) || 1; updateSim(); });
+      document.getElementById('predHoursPerDay')?.addEventListener('change', (ev) => { _predHoursPerDay = Number(ev.target.value) || 24; updateSim(); });
+      updateSim();
     } catch (e) {
       el.innerHTML = `<p style="color:var(--red-text)">예측 오류: ${esc(e.message)}</p>`;
     }
@@ -959,27 +1080,35 @@
     el.innerHTML = '<p style="color:var(--muted)">사냥터 분석 중...</p>';
     try {
       const charQ = _selectedChar ? `&character=${encodeURIComponent(_selectedChar)}` : '';
-      const data = await fetchJson(`/api/hunt-compare?days=30${charQ}`);
+      const idQ = _selectedChar ? buildIdentityQuery() : '';
+      const data = await fetchJson(`/api/hunt-compare?days=30${charQ}${idQ}`);
       const locs = data.locations || [];
       if (!locs.length) return el.innerHTML = '<p style="color:var(--muted)">최근 30일 사냥 기록 없음</p>';
-      let html = renderHuntMatrixSvg(locs);
+      let html = `<div style="font-size:12px;color:var(--muted);margin-bottom:10px">대상: <b>${esc(_selectedChar || '전체 캐릭터')}</b>${_selectedChar ? ` (${esc(_selectedAccount || '계정1')} · ${esc(_selectedServer || '서버 미상')})` : ''} · 최근 30일 사냥터 <b>${locs.length}</b>곳</div>`;
+      html += renderHuntMatrixSvg(locs);
       html += '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px">';
       html += '<thead><tr style="background:var(--surface-alt)">';
-      html += ['사냥터','세션','총 시간','경험치/h','아데나/h','총 아데나','경보'].map((h, i) =>
+      html += ['사냥터','세션','총 시간','%/h','경험치/h','아데나/h','총 아데나','최저 HP','경보 / 끊김'].map((h, i) =>
         `<th style="padding:10px 8px;text-align:${i===0?'left':'right'};color:var(--muted);font-weight:600">${h}</th>`).join('');
       html += '</tr></thead><tbody>';
       locs.forEach((l) => {
         const editedBadge = Number(l.edited_sessions) > 0
           ? ` <span style="font-size:11px;color:var(--accent-text)">(수정 ${l.edited_sessions}건)</span>`
           : '';
+        const pctHr = l.avg_percent_per_hour != null ? `${Number(l.avg_percent_per_hour).toFixed(4)}%` : '-';
+        const minHp = l.worst_min_hp_pct != null ? `${Number(l.worst_min_hp_pct).toFixed(1)}%` : '-';
+        const minHpCol = l.worst_min_hp_pct != null && Number(l.worst_min_hp_pct) < 35 ? 'var(--red-text)' : 'var(--text)';
+        const riskBad = Number(l.disconnects || 0) > 0 || Number(l.total_alarms || 0) >= 3 || (l.worst_min_hp_pct != null && Number(l.worst_min_hp_pct) < 30);
         html += `<tr style="border-bottom:1px solid var(--border)">
-          <td style="padding:10px 8px;font-weight:600">${esc(l.location)}${editedBadge}</td>
+          <td style="padding:10px 8px;font-weight:600">${esc(l.location)}${editedBadge} ${riskBad ? '<span style="font-size:10px;color:var(--red-text);margin-left:4px">[주의]</span>' : ''}</td>
           <td style="padding:10px 8px;text-align:right">${l.sessions}</td>
           <td style="padding:10px 8px;text-align:right">${l.total_hours}h</td>
+          <td style="padding:10px 8px;text-align:right;color:var(--green-text)">${esc(pctHr)}</td>
           <td style="padding:10px 8px;text-align:right;color:var(--green-text)">${l.avg_exp_per_hour != null ? fmt(l.avg_exp_per_hour) : '-'}</td>
           <td style="padding:10px 8px;text-align:right;color:var(--accent-text)">${l.avg_adena_per_hour != null ? fmt(l.avg_adena_per_hour) : '-'}</td>
           <td style="padding:10px 8px;text-align:right">${fmt(l.total_adena)}</td>
-          <td style="padding:10px 8px;text-align:right;color:${l.total_alarms > 0 ? 'var(--red-text)' : 'var(--muted)'}">${l.total_alarms}</td>
+          <td style="padding:10px 8px;text-align:right;color:${minHpCol}">${esc(minHp)}</td>
+          <td style="padding:10px 8px;text-align:right;color:${l.total_alarms > 0 || l.disconnects > 0 ? 'var(--red-text)' : 'var(--muted)'}">${l.total_alarms || 0} / ${l.disconnects || 0}</td>
         </tr>`;
       });
       html += '</tbody></table></div>';
@@ -1006,7 +1135,37 @@
 
       if (!merged.length) return el.innerHTML = '<p style="color:var(--muted)">장비·강화 이력 없음 (수집 후 표시됩니다)</p>';
 
-      let html = `<div style="font-size:13px;color:var(--muted);margin-bottom:12px"><b>${esc(_selectedChar)}</b> · ${esc(_selectedAccount || '계정1')} · ${esc(_selectedServer || '서버 미상')} · 장비 스냅샷 ${tl.length}건 · 변경 감지 ${equipmentEvents.length}건 · 인챈트 감지 ${enchants.length}건</div>`;
+      const okCnt = enchants.filter((e) => e.data.result === 'success').length;
+      const failCnt = enchants.filter((e) => e.data.result === 'fail').length;
+      const judgedCnt = okCnt + failCnt;
+      const successRate = judgedCnt > 0 ? `${Math.round((okCnt / judgedCnt) * 100)}%` : '-';
+      const scrollTypes = [...new Set(enchants.map((e) => String(e.data.scroll_name || '').trim()).filter(Boolean))];
+
+      let html = `
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;margin-bottom:14px">
+          <div style="background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:10px 12px">
+            <div style="font-size:11px;color:var(--muted)">장비 스냅샷</div>
+            <div class="mono" style="font-size:18px;font-weight:700;margin-top:2px">${tl.length}건</div>
+            <div style="font-size:11px;color:var(--muted)">변경 감지 ${equipmentEvents.length}건</div>
+          </div>
+          <div style="background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:10px 12px">
+            <div style="font-size:11px;color:var(--muted)">인챈트 시도</div>
+            <div class="mono" style="font-size:18px;font-weight:700;color:var(--accent-text);margin-top:2px">${enchants.length}건</div>
+            <div style="font-size:11px;color:var(--muted)">성공 ${okCnt} · 실패 ${failCnt}</div>
+          </div>
+          <div style="background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:10px 12px">
+            <div style="font-size:11px;color:var(--muted)">판정 성공률</div>
+            <div class="mono" style="font-size:18px;font-weight:700;color:var(--green-text);margin-top:2px">${esc(successRate)}</div>
+            <div style="font-size:11px;color:var(--muted)">성공/실패 확정 기준</div>
+          </div>
+          <div style="background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:10px 12px">
+            <div style="font-size:11px;color:var(--muted)">감지된 주문서</div>
+            <div class="mono" style="font-size:18px;font-weight:700;margin-top:2px">${scrollTypes.length}종</div>
+            <div style="font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(scrollTypes.join(', '))}">${esc(scrollTypes[0] || '미감지')}</div>
+          </div>
+        </div>
+        <div style="font-size:13px;color:var(--muted);margin-bottom:12px"><b>${esc(_selectedChar)}</b> · ${esc(_selectedAccount || '계정1')} · ${esc(_selectedServer || '서버 미상')} · 장비 스냅샷 ${tl.length}건 · 변경 감지 ${equipmentEvents.length}건 · 인챈트 감지 ${enchants.length}건</div>
+      `;
       if (tl.length >= 2) {
         const values = tl.map((entry) => Number(entry.data.enhance_sum || 0));
         const minValue = Math.min(...values);
@@ -1156,72 +1315,118 @@
       const maxLevel = Math.max(...chars.map((c) => c.level || 0), 1);
       const maxExp = Math.max(...chars.map((c) => c.exp_percent || 0), 0.001);
 
-      const radarSeries = chars.slice(0, 4).map((c) => ({
-        label: `${c.character_name} (${c.character_class || c.nickname})`,
-        stats: c,
-      }));
+      const validIds = new Set(chars.map((c) => Number(c.id)));
+      if (!_compareSelectedIds || !_compareSelectedIds.some((id) => validIds.has(id))) {
+        _compareSelectedIds = chars.slice(0, 4).map((c) => Number(c.id));
+      } else {
+        _compareSelectedIds = _compareSelectedIds.filter((id) => validIds.has(id)).slice(0, 4);
+      }
 
-      let html = `
-        <div style="background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:14px;margin-bottom:14px">
-          <div style="font-size:14px;font-weight:700;margin-bottom:8px">🕸 6스탯 비교 레이더 (상위 최대 4명)</div>
-          ${renderStatRadarSvg(radarSeries, 240)}
-        </div>
-        <div style="display:grid;gap:12px">
-      `;
+      const drawCompareView = () => {
+        const pickedChars = chars.filter((c) => _compareSelectedIds.includes(Number(c.id)));
+        const radarTargets = pickedChars.length ? pickedChars : chars.slice(0, 4);
+        const radarSeries = radarTargets.slice(0, 4).map((c) => ({
+          label: `${c.character_name} (${c.account_label || '계정1'} · ${c.character_class || c.nickname})`,
+          stats: c,
+        }));
 
-      chars.forEach((c) => {
-        const lvPct = ((c.level || 0) / maxLevel) * 100;
-        const expPct = ((c.exp_percent || 0) / maxExp) * 100;
-        const isMine = myIds.includes(c.id);
-        const onDot = c.is_online === 1
-          ? '<span class="online-dot is-on" title="접속 중"></span>'
-          : c.is_online === 0
-            ? '<span class="online-dot is-off" title="오프라인"></span>'
-            : '';
-        const loc = c.current_location || c.hunt_location || '';
-        const equipArr = parseJsonArr(c.equip_snapshot);
-        const hpOver = c.now_hp != null && c.max_hp != null && Number(c.now_hp) > Number(c.max_hp);
-        const hpLabel = c.now_hp != null || c.max_hp != null
-          ? `${fmt(c.now_hp ?? c.max_hp)} / ${fmt(c.max_hp)}${hpOver ? ' (버프)' : ''}`
-          : '-';
-        const mpLabel = c.now_mp != null || c.max_mp != null
-          ? `${fmt(c.now_mp ?? c.max_mp)} / ${fmt(c.max_mp)}`
-          : '-';
-
-        html += `
-          <div style="background:var(--surface-alt);padding:14px;border-radius:10px;border:2px solid ${isMine ? 'var(--accent)' : 'var(--border)'}">
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;flex-wrap:wrap">
-              <div>
-                <div style="font-weight:700">${onDot}${esc(c.character_name)} ${c.guild_name ? `<span style="color:var(--accent-text);font-size:12px">[${esc(c.guild_name)}]</span>` : ''} <span style="color:var(--muted);font-size:12px">(${esc(c.account_label)})${isMine ? ' · 내 캐릭터' : ''}</span></div>
-                <div style="color:var(--muted);font-size:12px">${esc(c.nickname)}${c.character_class ? ' · ' + esc(c.character_class) : ''}${loc ? ` · ${isTownLocation(loc) ? '🏠 ' : '⚔ '}${esc(loc)}` : ''}</div>
-              </div>
-              <div style="text-align:right">
-                <div style="font-size:20px;font-weight:700">Lv ${c.level || '-'}</div>
-                <div style="color:var(--green-text);font-size:12px">${c.exp_percent != null ? Number(c.exp_percent).toFixed(4) : '-'}%</div>
-              </div>
-            </div>
-            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;font-size:12px">
-              <div><span style="color:var(--muted)">아데나</span> <b>${fmt(c.total_adena)}</b></div>
-              <div><span style="color:var(--muted)">강화합</span> <b style="color:var(--accent-text)">+${c.equip_enhance_sum || 0}</b></div>
-              <div><span style="color:var(--muted)">AC / MR</span> <b>${c.ac ?? '-'} / ${c.mr ?? '-'}</b></div>
-              <div><span style="color:var(--muted)">HP</span> <b style="color:${hpOver ? 'var(--green-text)' : 'var(--text)'}">${esc(hpLabel)}</b></div>
-              <div><span style="color:var(--muted)">MP</span> <b>${esc(mpLabel)}</b></div>
-              <div><span style="color:var(--muted)">성향 / PK</span> <b>${esc(c.align || '-')} / ${c.pk_count ?? '-'}</b></div>
-            </div>
-            ${equipArr.length ? `<div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:10px">${equipArr.slice(0, 12).map(renderItemChip).join('')}</div>` : ''}
-            <div style="margin-top:10px">
-              <div style="color:var(--muted);font-size:11px">레벨</div>
-              <div style="background:var(--bg);border-radius:4px;height:8px;overflow:hidden"><div style="background:var(--accent);height:100%;width:${lvPct}%"></div></div>
-            </div>
-            <div style="margin-top:6px">
-              <div style="color:var(--muted);font-size:11px">경험치%</div>
-              <div style="background:var(--bg);border-radius:4px;height:8px;overflow:hidden"><div style="background:var(--green-text);height:100%;width:${expPct}%"></div></div>
+        let html = `
+          <div style="background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:12px 14px;margin-bottom:14px">
+            <div style="font-size:13px;font-weight:700;margin-bottom:8px">비교 대상 선택 (레이더 최대 4명)</div>
+            <div id="compareSelectBox" style="display:flex;flex-wrap:wrap;gap:8px">
+              ${chars.map((c) => {
+                const cid = Number(c.id);
+                const checked = _compareSelectedIds.includes(cid);
+                const isMine = myIds.includes(c.id);
+                return `<label style="display:inline-flex;align-items:center;gap:5px;padding:5px 9px;border-radius:8px;border:1px solid ${checked ? 'var(--accent)' : 'var(--border)'};background:${checked ? 'rgba(217,119,6,0.12)' : 'var(--surface-alt)'};font-size:12px;cursor:pointer">
+                  <input type="checkbox" data-cmp-id="${cid}"${checked ? ' checked' : ''} />
+                  <span>${esc(c.character_name)} <small style="color:var(--muted)">(${esc(c.account_label || '계정1')}${isMine ? '·내' : ''})</small></span>
+                </label>`;
+              }).join('')}
             </div>
           </div>
+          <div style="background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:14px;margin-bottom:14px">
+            <div style="font-size:14px;font-weight:700;margin-bottom:8px">🕸 6스탯 비교 레이더 (선택 최대 4명)</div>
+            ${renderStatRadarSvg(radarSeries, 240)}
+          </div>
+          <div style="display:grid;gap:12px">
         `;
-      });
-      html += '</div>';
-      el.innerHTML = html;
+
+        chars.forEach((c) => {
+          const lvPct = ((c.level || 0) / maxLevel) * 100;
+          const expPct = ((c.exp_percent || 0) / maxExp) * 100;
+          const isMine = myIds.includes(c.id);
+          const isPicked = _compareSelectedIds.includes(Number(c.id));
+          const onDot = c.is_online === 1
+            ? '<span class="online-dot is-on" title="접속 중"></span>'
+            : c.is_online === 0
+              ? '<span class="online-dot is-off" title="오프라인"></span>'
+              : '';
+          const loc = c.current_location || c.hunt_location || '';
+          const equipArr = parseJsonArr(c.equip_snapshot);
+          const hpOver = c.now_hp != null && c.max_hp != null && Number(c.now_hp) > Number(c.max_hp);
+          const hpLabel = c.now_hp != null || c.max_hp != null
+            ? `${fmt(c.now_hp ?? c.max_hp)} / ${fmt(c.max_hp)}${hpOver ? ' (버프)' : ''}`
+            : '-';
+          const mpLabel = c.now_mp != null || c.max_mp != null
+            ? `${fmt(c.now_mp ?? c.max_mp)} / ${fmt(c.max_mp)}`
+            : '-';
+
+          html += `
+            <div style="background:var(--surface-alt);padding:14px;border-radius:10px;border:2px solid ${isPicked ? 'var(--accent)' : 'var(--border)'};opacity:${isPicked ? 1 : 0.72}">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;flex-wrap:wrap">
+                <div>
+                  <div style="font-weight:700">${onDot}${esc(c.character_name)} ${c.guild_name ? `<span style="color:var(--accent-text);font-size:12px">[${esc(c.guild_name)}]</span>` : ''} <span style="color:var(--muted);font-size:12px">(${esc(c.account_label)})${isMine ? ' · 내 캐릭터' : ''}</span></div>
+                  <div style="color:var(--muted);font-size:12px">${esc(c.nickname)}${c.character_class ? ' · ' + esc(c.character_class) : ''}${loc ? ` · ${isTownLocation(loc) ? '🏠 ' : '⚔ '}${esc(loc)}` : ''}</div>
+                </div>
+                <div style="text-align:right">
+                  <div style="font-size:20px;font-weight:700">Lv ${c.level || '-'}</div>
+                  <div style="color:var(--green-text);font-size:12px">${c.exp_percent != null ? Number(c.exp_percent).toFixed(4) : '-'}%</div>
+                </div>
+              </div>
+              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;font-size:12px">
+                <div><span style="color:var(--muted)">아데나</span> <b>${fmt(c.total_adena)}</b></div>
+                <div><span style="color:var(--muted)">강화합</span> <b style="color:var(--accent-text)">+${c.equip_enhance_sum || 0}</b></div>
+                <div><span style="color:var(--muted)">AC / MR</span> <b>${c.ac ?? '-'} / ${c.mr ?? '-'}</b></div>
+                <div><span style="color:var(--muted)">HP</span> <b style="color:${hpOver ? 'var(--green-text)' : 'var(--text)'}">${esc(hpLabel)}</b></div>
+                <div><span style="color:var(--muted)">MP</span> <b>${esc(mpLabel)}</b></div>
+                <div><span style="color:var(--muted)">성향 / PK</span> <b>${esc(c.align || '-')} / ${c.pk_count ?? '-'}</b></div>
+              </div>
+              ${equipArr.length ? `<div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:10px">${equipArr.slice(0, 12).map(renderItemChip).join('')}</div>` : ''}
+              <div style="margin-top:10px">
+                <div style="color:var(--muted);font-size:11px">레벨</div>
+                <div style="background:var(--bg);border-radius:4px;height:8px;overflow:hidden"><div style="background:var(--accent);height:100%;width:${lvPct}%"></div></div>
+              </div>
+              <div style="margin-top:6px">
+                <div style="color:var(--muted);font-size:11px">경험치%</div>
+                <div style="background:var(--bg);border-radius:4px;height:8px;overflow:hidden"><div style="background:var(--green-text);height:100%;width:${expPct}%"></div></div>
+              </div>
+            </div>
+          `;
+        });
+        html += '</div>';
+        el.innerHTML = html;
+        el.querySelectorAll('[data-cmp-id]').forEach((cb) => {
+          cb.addEventListener('change', () => {
+            const cid = Number(cb.dataset.cmpId);
+            if (cb.checked) {
+              if (_compareSelectedIds.length >= 4) {
+                cb.checked = false;
+                return;
+              }
+              if (!_compareSelectedIds.includes(cid)) _compareSelectedIds.push(cid);
+            } else {
+              if (_compareSelectedIds.length <= 1) {
+                cb.checked = true;
+                return;
+              }
+              _compareSelectedIds = _compareSelectedIds.filter((id) => id !== cid);
+            }
+            drawCompareView();
+          });
+        });
+      };
+      drawCompareView();
     } catch (e) {
       el.innerHTML = `<p style="color:var(--red-text)">비교 오류: ${esc(e.message)}</p>`;
     }
@@ -1240,6 +1445,38 @@
       ensureRoot();
       await refreshCharSelector();
       renderTab(_activeTab);
-    }
+    },
+    selectCharacter: async function(characterName, accountLabel = '계정1', serverName = '', tabName = 'candles') {
+      this._inited = true;
+      ensureRoot();
+      await refreshCharSelector();
+      const wanted = `${accountLabel || '계정1'}||${serverName || ''}||${characterName || ''}`;
+      let idx = _myChars.findIndex((c) => identityOf(c) === wanted);
+      if (idx < 0 && characterName) {
+        idx = _myChars.findIndex((c) => String(c.character_name || '') === String(characterName));
+      }
+      if (idx >= 0) {
+        const picked = _myChars[idx];
+        _selectedChar = picked.character_name || '';
+        _selectedAccount = picked.account_label || '계정1';
+        _selectedServer = picked.server_name || '';
+        _selectedIdentity = identityOf(picked);
+        const sel = document.getElementById('phase2CharSelect');
+        if (sel) sel.value = String(idx);
+      } else if (characterName) {
+        _selectedChar = characterName;
+        _selectedAccount = accountLabel || '계정1';
+        _selectedServer = serverName || '';
+        _selectedIdentity = wanted;
+      }
+      if (tabName) {
+        _activeTab = tabName;
+        document.querySelectorAll('#phase2 .phase2-tabs button').forEach((b) => {
+          b.classList.toggle('active', b.dataset.tab === tabName);
+        });
+      }
+      renderTab(_activeTab);
+    },
+    restoreAssetsPanel: restoreAssetsPanelToRecords,
   };
 })();

@@ -1549,72 +1549,111 @@ def record_progress(page_text=''):
     notify_dashboard_data_changed(analytics=True)
 
 
-def detect_enchant_events(prev_items, cur_items):
-    """주문서 소모 + 장비 강화 변화 감지 → 이벤트 리스트 반환."""
+def _find_consumed_enchant_scroll(prev_items, cur_items):
+    """공백을 제거한 정규화 비교로 무기/갑옷/방어구 마법 주문서 소모를 감지한다."""
     import re
-    scroll_keywords = [
-        '무기마법주문서', '갑옷마법주문서',
-        '축복받은 무기 마법주문서', '축복받은 갑옷 마법주문서',
-        '축복받은무기마법주문서', '축복받은갑옷마법주문서',
-        '축복무기마법주문서', '축복갑옷마법주문서',
-    ]
-    # 1) 주문서 소모 감지
-    consumed_scroll = None
-    for kw in scroll_keywords:
-        prev_qty = int(prev_items.get(kw, 0))
-        cur_qty = int(cur_items.get(kw, 0))
-        if cur_qty < prev_qty:
-            consumed_scroll = kw
-            break
-    if not consumed_scroll:
-        return []
+    scroll_patterns = (
+        '축복받은무기마법주문서', '축복받은갑옷마법주문서', '축복받은방어구마법주문서',
+        '축복무기마법주문서', '축복갑옷마법주문서', '축복방어구마법주문서',
+        '저주받은무기마법주문서', '저주받은갑옷마법주문서', '저주받은방어구마법주문서',
+        '무기마법주문서', '갑옷마법주문서', '방어구마법주문서',
+    )
+    def norm_name(s):
+        return re.sub(r'\s+', '', str(s or ''))
+    prev_by_norm = {}
+    cur_by_norm = {}
+    for k, v in (prev_items or {}).items():
+        nk = norm_name(k)
+        prev_by_norm[nk] = prev_by_norm.get(nk, 0) + int(v or 0)
+    for k, v in (cur_items or {}).items():
+        nk = norm_name(k)
+        cur_by_norm[nk] = cur_by_norm.get(nk, 0) + int(v or 0)
+    for nk, p_qty in prev_by_norm.items():
+        if any(pat in nk for pat in scroll_patterns) or re.search(r'(무기|갑옷|방어구).*마법.*주문서', nk):
+            c_qty = cur_by_norm.get(nk, 0)
+            if c_qty < p_qty:
+                # 원본 표기 우선 반환
+                orig = next((str(k) for k in (prev_items or {}) if norm_name(k) == nk), nk)
+                return orig
+    return None
 
-    # 2) 장비 강화 변화
-    def extract_eq(items):
+
+def detect_enchant_events(prev_items, cur_items, prev_equip=None, cur_equip=None):
+    """주문서 소모 및 장비 +N 상승/소멸 변화 감지 → 이벤트 리스트 반환."""
+    import re
+    consumed_scroll = _find_consumed_enchant_scroll(prev_items, cur_items)
+
+    def extract_eq(items_source):
         eq = {}
-        for name, qty in items.items():
+        if isinstance(items_source, dict):
+            iterable = items_source.items()
+        elif isinstance(items_source, list):
+            iterable = [
+                (
+                    (it.get('name') if isinstance(it, dict) else str(it)),
+                    (it.get('quantity', 1) if isinstance(it, dict) else 1),
+                )
+                for it in items_source
+                if it
+            ]
+        else:
+            iterable = []
+        for raw_name, qty in iterable:
+            name = re.sub(r'\s+', ' ', str(raw_name or '')).strip()
             m = re.match(r'^\+(\d+)\s+(.+)$', name)
             if m:
-                eq[(m.group(2).strip(), int(m.group(1)))] = int(qty)
+                key = (m.group(2).strip(), int(m.group(1)))
+                eq[key] = eq.get(key, 0) + int(qty or 1)
         return eq
 
+    # 인벤+창고 합산 및 착용 장비 목록을 함께 비교한다
     prev_eq = extract_eq(prev_items)
     cur_eq = extract_eq(cur_items)
+    if prev_equip is not None and cur_equip is not None:
+        for k, v in extract_eq(prev_equip).items():
+            prev_eq[k] = prev_eq.get(k, 0) + v
+        for k, v in extract_eq(cur_equip).items():
+            cur_eq[k] = cur_eq.get(k, 0) + v
+
     events = []
 
-    # 성공: +N이 +N+1로 (N 감소 + N+1 증가)
+    # 1) 성공: 동일 장비명에서 +N 감소 & +(N+k) 증가 (축복 주문서 +1~+3 상승 포함)
     for (base, lvl), cur_qty in cur_eq.items():
         prev_qty = prev_eq.get((base, lvl), 0)
         if cur_qty > prev_qty and lvl > 0:
-            lower_prev = prev_eq.get((base, lvl - 1), 0)
-            lower_cur = cur_eq.get((base, lvl - 1), 0)
-            if lower_prev > lower_cur:
+            lower_levels = sorted(
+                [l for (b, l), pq in prev_eq.items() if b == base and l < lvl and pq > cur_eq.get((b, l), 0)],
+                reverse=True,
+            )
+            if lower_levels:
+                prev_lvl = lower_levels[0]
                 events.append({
                     'item_name': f'+{lvl} {base}',
-                    'scroll_name': consumed_scroll,
-                    'before_level': lvl - 1,
+                    'scroll_name': consumed_scroll or '장비 수치 상승 감지',
+                    'before_level': prev_lvl,
                     'after_level': lvl,
                     'result': 'success',
                 })
                 return events
 
-    # 실패: +N이 사라짐 (상위 레벨 등장 없음)
-    for (base, lvl), prev_qty in prev_eq.items():
-        cur_qty = cur_eq.get((base, lvl), 0)
-        if cur_qty < prev_qty:
-            has_higher = any(
-                b == base and l > lvl and cur_eq.get((b, l), 0) > prev_eq.get((b, l), 0)
-                for (b, l) in cur_eq.keys()
-            )
-            if not has_higher:
-                events.append({
-                    'item_name': f'+{lvl} {base}',
-                    'scroll_name': consumed_scroll,
-                    'before_level': lvl,
-                    'after_level': None,
-                    'result': 'fail',
-                })
-                return events
+    # 2) 실패: 주문서가 소모되었고 +N 장비가 상위 등급 없이 사라짐
+    if consumed_scroll:
+        for (base, lvl), prev_qty in prev_eq.items():
+            cur_qty = cur_eq.get((base, lvl), 0)
+            if cur_qty < prev_qty:
+                has_higher = any(
+                    b == base and l > lvl and cur_eq.get((b, l), 0) > prev_eq.get((b, l), 0)
+                    for (b, l) in cur_eq.keys()
+                )
+                if not has_higher:
+                    events.append({
+                        'item_name': f'+{lvl} {base}',
+                        'scroll_name': consumed_scroll,
+                        'before_level': lvl,
+                        'after_level': None,
+                        'result': 'fail',
+                    })
+                    return events
 
     return []
 
@@ -1638,12 +1677,24 @@ def record_item_totals(character_info=None):
         if prev_row:
             try: prev_items = json.loads(prev_row[0])
             except Exception: pass
+        eq_rows = c.execute(
+            "SELECT snapshot_json FROM equip_snapshots_history WHERE character_key=? ORDER BY id DESC LIMIT 2",
+            (char_key,),
+        ).fetchall()
+        cur_equip = None
+        prev_equip = None
+        if len(eq_rows) >= 2:
+            try:
+                cur_equip = json.loads(eq_rows[0][0])
+                prev_equip = json.loads(eq_rows[1][0])
+            except Exception:
+                cur_equip = prev_equip = None
         now = datetime.now().astimezone().isoformat(timespec='seconds')
         c.execute("INSERT INTO item_total_samples(captured_at,items_json,character_key,character_name,server_name) VALUES(?,?,?,?,?)",
                   (now, json.dumps(totals, ensure_ascii=False), char_key, info.get('character_name') or '', info.get('server_name') or ''))
         if prev_items:
             try:
-                events = detect_enchant_events(prev_items, totals)
+                events = detect_enchant_events(prev_items, totals, prev_equip=prev_equip, cur_equip=cur_equip)
                 if events:
                     for ev in events:
                         c.execute("INSERT OR IGNORE INTO enchant_events(character_name,account_label,item_name,scroll_name,before_level,after_level,result,detected_at,character_key,server_name) VALUES(?,?,?,?,?,?,?,?,?,?)",
@@ -1779,17 +1830,35 @@ def analytics_payload():
     ledger=list(reversed(merged))
     extended_row = None
     sub_chars = []
+    enchant_events = []
+    network_signals = {"unread_notifications": None, "captcha_required": False, "captcha_checked_at": ""}
     try:
         with db_connect(timeout=5) as c:
             c.row_factory = sqlite3.Row
             erow = c.execute("SELECT * FROM character_extended ORDER BY id DESC LIMIT 1").fetchone()
             if erow:
                 extended_row = dict(erow)
-            sub_chars = [
+            raw_subs = [
                 dict(r) for r in c.execute(
-                    "SELECT * FROM sub_characters ORDER BY is_active DESC, level DESC, character_name ASC"
+                    "SELECT * FROM sub_characters ORDER BY is_active DESC, COALESCE(is_online, 0) DESC, level DESC, character_name ASC"
                 ).fetchall()
             ]
+            sub_chars = _filter_sub_characters(raw_subs)
+            eq_sql = (
+                "SELECT character_name, item_name, scroll_name, before_level, after_level, result, detected_at "
+                "FROM enchant_events "
+            )
+            if current_key:
+                enchant_events = [
+                    dict(r) for r in c.execute(
+                        eq_sql + "WHERE character_key=? ORDER BY id DESC LIMIT 30", (current_key,)
+                    ).fetchall()
+                ]
+            else:
+                enchant_events = [
+                    dict(r) for r in c.execute(eq_sql + "ORDER BY id DESC LIMIT 30").fetchall()
+                ]
+            network_signals = latest_network_signals(c)
     except Exception:
         pass
     latest_dict = dict(latest) if latest else None
@@ -1797,7 +1866,8 @@ def analytics_payload():
     annotate_hunt_sessions_editability(sessions, samples)
     return {'samples':samples,'sessions':sessions,'hunt_groups':list(groups.values()),'latest':latest_dict,
             'items':combined,'item_changes':deltas,'item_change_session':item_change_session,'ledger':ledger[:1200],
-            'extended':extended_row,'sub_characters':sub_chars,'character_summary':char_summary}
+            'extended':extended_row,'sub_characters':sub_chars,'character_summary':char_summary,
+            'enchant_events':enchant_events,'network_signals':network_signals}
 
 
 
@@ -1855,6 +1925,95 @@ def fast_hunt_groups(sessions):
     return out
 
 
+def _filter_sub_characters(rows, min_level=10, limit=5):
+    """로컬 SQLite 전체 보관은 유지하되, 대시보드/동기화 노출은 Lv10+ 최대 5캐릭으로 제한."""
+    eligible = []
+    for r in (rows or []):
+        lv = r.get("level")
+        try:
+            lv_num = int(lv) if lv is not None else None
+        except Exception:
+            lv_num = None
+        if lv_num is not None and lv_num >= min_level:
+            eligible.append(r)
+    eligible.sort(
+        key=lambda r: (
+            -(1 if r.get("is_active") else 0),
+            -(1 if r.get("is_online") == 1 else 0),
+            -(int(r.get("level") or 0)),
+            str(r.get("character_name") or ""),
+        )
+    )
+    return eligible[:limit]
+
+
+def latest_network_signals(c):
+    """network_json에서 최신 PLAYNC 알림 개수(/common/count.json)와 캡차 상태(/captcha/info)를 추출."""
+    signals = {
+        "unread_notifications": None,
+        "notifications_checked_at": "",
+        "captcha_required": False,
+        "captcha_status": "",
+        "captcha_checked_at": "",
+    }
+    try:
+        noti_row = c.execute(
+            "SELECT captured_at, body FROM network_json WHERE host_path LIKE '%/api/common/count.json%' ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        if noti_row:
+            signals["notifications_checked_at"] = noti_row[0] or ""
+            try:
+                nb = json.loads(noti_row[1] or "{}")
+                if isinstance(nb, dict):
+                    for key in ("count", "unreadCount", "notiCount", "totalCount", "gnbNotiCount", "unread"):
+                        val = nb.get(key)
+                        if isinstance(val, (int, float)) and not isinstance(val, bool):
+                            signals["unread_notifications"] = int(val)
+                            break
+                    if signals["unread_notifications"] is None:
+                        data_node = nb.get("data") if isinstance(nb.get("data"), dict) else nb.get("result")
+                        if isinstance(data_node, dict):
+                            for key in ("count", "unreadCount", "notiCount", "totalCount", "unread"):
+                                val = data_node.get(key)
+                                if isinstance(val, (int, float)) and not isinstance(val, bool):
+                                    signals["unread_notifications"] = int(val)
+                                    break
+            except Exception:
+                pass
+    except Exception:
+        pass
+    try:
+        cap_row = c.execute(
+            "SELECT captured_at, body FROM network_json WHERE host_path LIKE '%captcha%' ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        if cap_row:
+            signals["captcha_checked_at"] = cap_row[0] or ""
+            try:
+                cb = json.loads(cap_row[1] or "{}")
+                if isinstance(cb, dict):
+                    need = False
+                    for key in ("required", "isRequired", "needCaptcha", "captchaRequired", "enabled", "need"):
+                        if key in cb and isinstance(cb[key], bool):
+                            need = cb[key]
+                            break
+                    data_node = cb.get("data") if isinstance(cb.get("data"), dict) else {}
+                    if not need and data_node:
+                        for key in ("required", "isRequired", "needCaptcha", "captchaRequired"):
+                            if isinstance(data_node.get(key), bool) and data_node.get(key):
+                                need = True
+                                break
+                    st_val = str(cb.get("status") or cb.get("captchaType") or data_node.get("status") or "").strip()
+                    if st_val.upper() in ("REQUIRED", "ACTIVE", "NEED_CAPTCHA", "CHALLENGE"):
+                        need = True
+                    signals["captcha_required"] = bool(need)
+                    signals["captcha_status"] = st_val
+            except Exception:
+                pass
+    except Exception:
+        pass
+    return signals
+
+
 def _build_character_summary(latest_dict, extended_dict):
     if not latest_dict and not extended_dict:
         return None
@@ -1865,7 +2024,9 @@ def _build_character_summary(latest_dict, extended_dict):
         "character_name": l_dict.get("character_name") or e_dict.get("character_name") or "",
         "server_name": l_dict.get("server_name") or e_dict.get("server_name") or "",
         "guild_name": l_dict.get("guild_name") or e_dict.get("guild_name") or "",
+        "party_name": e_dict.get("party_name") or "",
         "character_class": l_dict.get("character_class") or e_dict.get("character_class") or "",
+        "character_created_at": e_dict.get("character_created_at") or "",
         "gender_name": e_dict.get("gender_name") or "",
         "location": l_dict.get("location") or e_dict.get("location") or "",
         "level": l_dict.get("level"),
@@ -1880,6 +2041,8 @@ def _build_character_summary(latest_dict, extended_dict):
         "logout_time": l_dict.get("logout_time") or e_dict.get("logout_time") or "",
         "align": e_dict.get("align") or "",
         "align_point": e_dict.get("align_point"),
+        "lawful": e_dict.get("lawful"),
+        "weight": e_dict.get("weight"),
         "pk_count": e_dict.get("pk_count"),
     }
 
@@ -1996,20 +2159,38 @@ def fast_analytics_payload():
     # Enrich only with already-computed optional summaries; core charts and ledger never depend on them.
     with analytics_cache_lock:
         rich = analytics_cache.get('payload') or {}
-    # v1: 최신 확장 정보 + 부캐 목록
+    # v1: 최신 확장 정보 + 부캐 목록 (Lv10+, 최대 5캐릭터) + 인챈트/신호
     extended = None
     sub_characters = []
+    enchant_events = []
+    network_signals = {"unread_notifications": None, "captcha_required": False, "captcha_checked_at": ""}
     try:
         with db_connect(timeout=3) as c:
             c.row_factory = sqlite3.Row
             row = c.execute("SELECT * FROM character_extended ORDER BY id DESC LIMIT 1").fetchone()
             if row:
                 extended = dict(row)
-            sub_characters = [
+            raw_subs = [
                 dict(r) for r in c.execute(
-                    "SELECT * FROM sub_characters ORDER BY is_active DESC, level DESC, character_name ASC"
+                    "SELECT * FROM sub_characters ORDER BY is_active DESC, COALESCE(is_online, 0) DESC, level DESC, character_name ASC"
                 ).fetchall()
             ]
+            sub_characters = _filter_sub_characters(raw_subs)
+            eq_sql = (
+                "SELECT character_name, item_name, scroll_name, before_level, after_level, result, detected_at "
+                "FROM enchant_events "
+            )
+            if current_character_key:
+                enchant_events = [
+                    dict(r) for r in c.execute(
+                        eq_sql + "WHERE character_key=? ORDER BY id DESC LIMIT 30", (current_character_key,)
+                    ).fetchall()
+                ]
+            else:
+                enchant_events = [
+                    dict(r) for r in c.execute(eq_sql + "ORDER BY id DESC LIMIT 30").fetchall()
+                ]
+            network_signals = latest_network_signals(c)
     except Exception:
         pass
     heatmap = []
@@ -2068,6 +2249,8 @@ def fast_analytics_payload():
         'character_summary': character_summary,
         'heatmap': heatmap,
         'equip_history': equip_history, 'equipment_events': equipment_events,
+        'enchant_events': enchant_events,
+        'network_signals': network_signals,
         'advanced_monitor': advanced_monitor_dashboard_summary(),
         'fast_path': True
     }
@@ -2421,6 +2604,11 @@ class Handler(SimpleHTTPRequestHandler):
                 counts = dict(health_stats)
             payload["count"] = counts["snapshots"]
             payload["json_count"] = counts["network_json"]
+            try:
+                with db_connect(timeout=2) as c:
+                    payload["network_signals"] = latest_network_signals(c)
+            except Exception:
+                payload["network_signals"] = {"unread_notifications": None, "captcha_required": False}
             return self.send_json(payload)
         if self.path == "/api/responses":
             with db_connect() as c:

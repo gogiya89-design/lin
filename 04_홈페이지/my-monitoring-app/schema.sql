@@ -312,6 +312,7 @@ ALTER TABLE character_records ADD COLUMN align_point INTEGER;
 ALTER TABLE character_records ADD COLUMN inventory_snapshot TEXT NOT NULL DEFAULT '';
 ALTER TABLE character_records ADD COLUMN warehouse_snapshot TEXT NOT NULL DEFAULT '';
 ALTER TABLE character_records ADD COLUMN item_changes_json TEXT NOT NULL DEFAULT '';
+ALTER TABLE character_records ADD COLUMN party_name TEXT NOT NULL DEFAULT '';
 
 -- 계정 내 부캐 목록 (Stage 3)
 CREATE TABLE IF NOT EXISTS sub_characters (
