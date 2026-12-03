@@ -4,6 +4,7 @@ import fs from 'node:fs';
 
 const app = fs.readFileSync(new URL('../src/app.js', import.meta.url), 'utf8');
 const html = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+const phase2 = fs.readFileSync(new URL('../public/phase2.js', import.meta.url), 'utf8');
 
 test('asset overview endpoint is scoped to authenticated user and optional account label', () => {
   assert.match(app, /api\.get\('\/character-asset-overview', requireAuth/);
@@ -32,7 +33,8 @@ test('account aggregation reports valuation coverage and raw adena independently
 });
 
 test('records dashboard exposes account and period filters with character asset comparison table', () => {
-  assert.match(html, /data-rec-tab="assets"/);
+  assert.match(phase2, /data-tab="assets"/);
+  assert.match(html, /id="recPanelAssets"/);
   assert.match(html, /data-asset-overview-account="계정1"/);
   assert.match(html, /data-asset-overview-account="계정2"/);
   assert.match(html, /data-asset-overview-days="90"/);

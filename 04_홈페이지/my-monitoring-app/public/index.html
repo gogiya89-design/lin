@@ -591,6 +591,8 @@
     }
     .loc-pill.is-town { background: rgba(245, 158, 11, 0.14); color: var(--accent-text); border-color: rgba(245, 158, 11, 0.35); }
     .loc-pill.is-hunt { background: rgba(34, 197, 94, 0.14); color: var(--green-text); border-color: rgba(34, 197, 94, 0.35); }
+    .loc-pill.is-guild { color: var(--accent-text); border-color: rgba(251, 191, 36, 0.32); background: rgba(251, 191, 36, 0.08); }
+    .loc-pill.is-off { color: var(--muted); background: rgba(148, 163, 184, 0.08); }
     .item-chip {
       display: inline-flex;
       align-items: center;
@@ -694,41 +696,61 @@
       font-size: 13px;
     }
 
-    /* Records dashboard refresh: profile-led multi-account layout */
-    .records-overview{display:grid;grid-template-columns:minmax(390px,1.02fr) minmax(520px,1.38fr);gap:12px;margin-bottom:14px;align-items:stretch;padding:12px}
-    .records-profile{padding:6px;min-width:0;border:0;background:transparent;box-shadow:none}
-    .records-profile-head{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding-bottom:9px;border-bottom:1px solid var(--border);margin-bottom:10px}
-    .records-profile-head h3{font-size:16px;margin:0}
-    .records-profile-tabs{display:flex;gap:5px;flex-wrap:wrap}
-    .records-profile-tabs .seg-tab{font-size:11px;padding:5px 8px}
-    .records-profile-main{display:grid;grid-template-columns:minmax(0,1fr) 132px;gap:10px}
-    .records-profile-name{font-size:14px;font-weight:800;margin-bottom:3px}
-    .records-profile-meta{font-size:11px;color:var(--muted);margin-bottom:9px}
-    .records-level{display:flex;justify-content:space-between;align-items:end;background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:8px 10px;margin-bottom:8px}
-    .records-level strong{font-size:20px}.records-level span{font-weight:700;color:var(--green-text)}
-    .records-meter{margin:7px 0}.records-meter-head{display:flex;justify-content:space-between;font-size:11px;margin-bottom:3px}
-    .records-meter-track{height:7px;border-radius:9px;background:var(--surface-alt);overflow:hidden}.records-meter-track i{display:block;height:100%;background:#ef4444}.records-meter-track.mp i{background:#3b82f6}
-    .records-stat-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;margin-top:9px}
-    .records-stat{background:var(--bg);border:1px solid var(--border);border-radius:7px;padding:6px;text-align:center}.records-stat span{display:block;color:var(--muted);font-size:10px}.records-stat b{font-size:12px}
-    .records-rank{background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:9px;min-width:0;display:flex;flex-direction:column}
-    .records-rank h4{font-size:12px;margin:0 0 8px}.records-rank-content{flex:1;display:grid;align-content:center;gap:7px}
-    .records-rank-row{display:flex;justify-content:space-between;gap:5px;border-bottom:1px solid var(--border);padding:5px 0;font-size:11px}.records-rank-row b{color:var(--accent-text)}
-    .records-right{display:flex;flex-direction:column;gap:9px;min-width:0}
-    .records-activity{padding:9px 11px}.records-activity-head{display:flex;justify-content:space-between;gap:8px;align-items:center;font-size:12px;font-weight:700;margin-bottom:7px}
-    .records-timeline{display:grid;grid-template-columns:repeat(24,minmax(0,1fr));gap:3px}.records-hour{height:13px;border-radius:3px;background:var(--surface-alt);border:1px solid var(--border)}.records-hour.hunt{background:#16a34a}.records-hour.town{background:#d97706}.records-hour.off{background:#334155}
-    .records-hour-labels{display:grid;grid-template-columns:repeat(24,minmax(0,1fr));gap:3px;font-size:8px;color:var(--muted);text-align:center}
-    .records-right-bottom{display:grid;grid-template-columns:1.05fr .95fr;gap:9px;min-height:0;flex:1}
-    .records-mini-panel{padding:10px;min-width:0}.records-mini-panel h4{font-size:12px;margin:0 0 8px}
-    .records-equip-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}.records-equip{background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:6px;font-size:10px;min-width:0}.records-equip b{display:block;overflow-wrap:anywhere}.records-equip span{color:var(--muted);font-size:9px}
-    .records-subchar{padding:6px 0;border-bottom:1px solid var(--border);font-size:11px}.records-subchar:last-child{border-bottom:0}.records-subchar b{display:block}.records-subchar small{color:var(--muted)}
-    .records-summary{display:grid;grid-template-columns:1.4fr 1fr 1fr 1.05fr;gap:9px;margin-bottom:14px}.records-summary-card{padding:10px 12px;min-width:0}.records-summary-card h4{font-size:12px;margin:0 0 7px}
-    .records-adena-bar{height:9px;display:flex;overflow:hidden;border-radius:8px;background:var(--surface-alt);margin:8px 0}.records-adena-bar span{height:100%}
-    .records-adena-legend{display:flex;gap:8px;flex-wrap:wrap;font-size:10px;color:var(--muted)}.records-growth-line,.records-eta-line{padding:5px 0;border-bottom:1px solid var(--border);font-size:11px}.records-growth-line:last-child,.records-eta-line:last-child{border:0}.records-growth-line strong,.records-eta-line strong{color:var(--accent-text);font-size:13px}
-    .records-state-line{display:flex;justify-content:space-between;gap:6px;padding:6px 7px;background:var(--bg);border-radius:6px;margin-bottom:5px;font-size:11px}.records-state-line b{color:var(--green-text)}
-    .records-memo-input{width:130px;min-height:32px;resize:vertical;background:var(--bg);border:1px solid var(--border-strong);border-radius:6px;padding:5px 7px;font-size:11px}
-    @media(max-width:1120px){.records-overview{grid-template-columns:1fr}.records-summary{grid-template-columns:repeat(2,minmax(0,1fr))}}
-    @media(max-width:680px){.records-profile-main{grid-template-columns:minmax(0,1fr) 110px}.records-right-bottom{grid-template-columns:1fr 1fr}.records-summary{grid-template-columns:1fr}.records-profile-tabs{width:100%}.records-timeline{gap:2px}.records-hour-labels{font-size:7px}}
-    @media(max-width:460px){.records-profile-main{grid-template-columns:1fr}.records-rank{min-height:120px}.records-right-bottom{grid-template-columns:1fr}.records-stat-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+    /* Records dashboard: top identity+activity split + 4 horizontal blocks + 4 summary cards */
+    .records-overview{padding:16px;margin-bottom:14px}
+    .records-top-split{display:grid;grid-template-columns:minmax(380px,1.2fr) minmax(330px,0.8fr);gap:14px;align-items:start;padding-bottom:13px;border-bottom:1px solid var(--border)}
+    .records-identity-row{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+    .records-identity-name{font-size:20px;font-weight:800;letter-spacing:-0.01em;margin-right:2px}
+    .records-profile-meta{font-size:12px;color:var(--muted);margin-top:6px}
+    .records-activity{background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:10px 12px}
+    .records-activity-head{display:flex;justify-content:space-between;gap:8px;align-items:center;font-size:12px;font-weight:700;margin-bottom:7px;flex-wrap:wrap}
+    .records-timeline{display:grid;grid-template-columns:repeat(24,minmax(0,1fr));gap:3px}
+    .records-hour{height:16px;border-radius:3px;background:var(--surface-alt);border:1px solid var(--border)}
+    .records-hour.hunt{background:#16a34a;border-color:rgba(74,222,128,0.45)}
+    .records-hour.town{background:#d97706;border-color:rgba(251,191,36,0.45)}
+    .records-hour.off{background:#1e293b}
+    .records-hour-labels{display:grid;grid-template-columns:repeat(24,minmax(0,1fr));gap:3px;font-size:8px;color:var(--muted);text-align:center;margin-top:4px}
+    .records-blocks-4{display:grid;grid-template-columns:minmax(0,1.32fr) minmax(185px,0.68fr) minmax(0,1.05fr) minmax(0,1.15fr);gap:12px;margin-top:14px;align-items:stretch}
+    .records-sub-block{background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:12px;display:flex;flex-direction:column;min-width:0}
+    .records-sub-title{margin:0 0 10px;font-size:13px;font-weight:700;display:flex;justify-content:space-between;align-items:center;gap:6px}
+    .records-level{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:6px}
+    .records-level strong{font-size:22px;font-weight:800}.records-level span{font-weight:700;color:var(--green-text);font-size:14px}
+    .records-xp-track{height:10px;border-radius:999px;background:var(--surface-alt);border:1px solid var(--border);overflow:hidden;margin-bottom:11px}
+    .records-xp-fill{height:100%;border-radius:999px;background:linear-gradient(90deg,#16a34a,#4ade80);transition:width 0.25s ease}
+    .records-meter{margin:7px 0}.records-meter-head{display:flex;justify-content:space-between;font-size:11px;margin-bottom:3px;align-items:center}
+    .records-meter-track{height:8px;border-radius:999px;background:var(--surface-alt);border:1px solid var(--border);overflow:hidden}
+    .records-meter-track i{display:block;height:100%;border-radius:999px}
+    .records-stat-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-top:auto;padding-top:8px}
+    .records-stat{background:var(--surface);border:1px solid var(--border);border-radius:7px;padding:6px;text-align:center}.records-stat span{display:block;color:var(--muted);font-size:10px}.records-stat b{font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
+    .records-rank-content{flex:1;display:grid;gap:7px;grid-auto-rows:1fr}
+    .records-rank-card{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:9px 11px;display:flex;flex-direction:column;justify-content:center}
+    .records-rank-card small{font-size:11px;color:var(--muted)}.records-rank-card b{font-size:17px;color:var(--accent-text);margin-top:2px}
+    .records-equip-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;max-height:280px;overflow-y:auto}
+    .records-equip{background:var(--surface);border:1px solid var(--border);border-radius:7px;padding:7px 8px;font-size:11px;min-width:0;display:flex;flex-direction:column;justify-content:center;gap:2px}
+    .records-equip.is-swap{border-color:rgba(74,222,128,0.42);background:rgba(34,197,94,0.06)}
+    .records-equip.is-bless{border-color:rgba(56,189,248,0.45)}
+    .records-equip-name{font-weight:700;overflow-wrap:anywhere;display:flex;align-items:center;justify-content:space-between;gap:4px;font-size:11px}
+    .records-equip-slot{color:var(--muted);font-size:10px}
+    .records-other-list{display:grid;gap:6px;max-height:280px;overflow-y:auto}
+    .records-subchar{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:7px 9px;font-size:11px}
+    .records-subchar-top{display:flex;justify-content:space-between;align-items:center;gap:6px;font-weight:700;font-size:12px}
+    .records-subchar small{color:var(--muted);display:block;margin-top:2px;font-size:10px}
+    .records-summary{display:grid;grid-template-columns:1.55fr 1fr 1.05fr 1.05fr;gap:10px;margin-bottom:14px}
+    .records-summary-card{padding:12px;min-width:0}.records-summary-card h4{font-size:13px;margin:0 0 9px;display:flex;justify-content:space-between;align-items:center;gap:6px}
+    .records-adena-stack{display:flex;height:20px;border-radius:999px;overflow:hidden;background:var(--surface-alt);border:1px solid var(--border);margin-bottom:9px}
+    .records-adena-seg{display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:800;color:#08111b;white-space:nowrap;overflow:hidden;min-width:0}
+    .records-adena-row{display:grid;grid-template-columns:10px 1fr auto 46px;gap:8px;align-items:center;padding:5px 0;font-size:11px;border-bottom:1px solid rgba(148,163,184,0.1)}
+    .records-adena-row:last-of-type{border-bottom:0}
+    .records-adena-dot{width:10px;height:10px;border-radius:3px}
+    .records-adena-total{display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--border-strong);margin-top:6px;padding-top:7px;font-weight:800;color:var(--accent-text);font-size:12px}
+    .records-growth-line,.records-eta-line,.records-state-line{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--border);font-size:11px}
+    .records-growth-line:last-child,.records-eta-line:last-child,.records-state-line:last-child{border-bottom:0}
+    .records-eta-btns{display:inline-flex;gap:4px}
+    .records-eta-btn{border:1px solid var(--border-strong);background:var(--surface-alt);color:var(--muted);border-radius:6px;padding:3px 8px;font-size:11px;font-weight:600}
+    .records-eta-btn.active{background:rgba(217,119,6,0.2);border-color:var(--accent-text);color:var(--accent-text)}
+    .records-memo-input{width:150px;min-height:32px;background:var(--bg);border:1px solid var(--border-strong);border-radius:6px;padding:5px 8px;font-size:12px;color:var(--text)}
+    @media(max-width:1240px){.records-blocks-4{grid-template-columns:repeat(2,minmax(0,1fr))}.records-summary{grid-template-columns:repeat(2,minmax(0,1fr))}}
+    @media(max-width:860px){.records-top-split{grid-template-columns:1fr}.records-blocks-4{grid-template-columns:1fr}.records-summary{grid-template-columns:1fr}}
 
   </style>
 </head>
@@ -953,16 +975,33 @@
         </div>
 
         <div class="records-overview panel">
-          <section class="panel records-profile" id="recordsMainProfile">
-            <div class="records-profile-head"><h3 id="recordsProfileTitle">대표 캐릭터 상세 프로필</h3><div class="records-profile-tabs"><button type="button" class="seg-tab active" data-profile-detail-tab="status">상태 · 6스탯</button><button type="button" class="seg-tab" data-profile-detail-tab="equip">착용 장비</button><button type="button" class="seg-tab" data-profile-detail-tab="inv">인벤 · 창고 · 득템</button><button type="button" class="seg-tab" data-profile-detail-tab="activity">24h 활동 · 캔들</button></div></div>
-            <div id="recordsProfileContent"><div class="empty-state">대표 캐릭터 정보를 불러오는 중...</div></div>
-          </section>
-          <div class="records-right">
-            <section class="panel records-activity"><div class="records-activity-head"><span>◷ 최근 24시간 활동</span><span style="font-size:10px;color:var(--muted);font-weight:400">🟩 사냥 기록 · 🟧 현재 마을 · ⬛ 사냥 기록 없음</span></div><div class="records-timeline" id="recordsActivityTimeline"></div><div class="records-hour-labels" id="recordsActivityHours"></div></section>
-            <div class="records-right-bottom">
-              <section class="panel records-mini-panel"><h4>⚔ 계정1 대표 캐릭터 착용 장비</h4><div id="recordsMainEquipment" class="records-equip-grid"><div class="empty-state">장비 정보 없음</div></div></section>
-              <section class="panel records-mini-panel"><h4>👥 대표 외 보유 캐릭터</h4><div id="recordsOtherCharacters"><div class="empty-state">부캐 정보 없음</div></div></section>
-            </div>
+          <div class="records-top-split">
+            <div id="recordsIdentityBar"><div class="empty-state">대표 캐릭터 정보를 불러오는 중...</div></div>
+            <section class="records-activity">
+              <div class="records-activity-head"><span>⏱ 최근 24시간 활동</span><span style="font-size:10px;color:var(--muted);font-weight:400">🟩 사냥 기록 · 🟧 현재 마을 · ⬛ 사냥 기록 없음</span></div>
+              <div class="records-timeline" id="recordsActivityTimeline"></div>
+              <div class="records-hour-labels" id="recordsActivityHours"></div>
+            </section>
+          </div>
+
+          <div class="records-blocks-4">
+            <section class="records-sub-block" id="recordsMainProfile">
+              <h3 class="records-sub-title">🧙 캐릭터 상태</h3>
+              <div id="recordsProfileContent"><div class="empty-state">대표 캐릭터 정보를 불러오는 중...</div></div>
+            </section>
+            <section class="records-sub-block" id="recordsRankingBlock">
+              <h3 class="records-sub-title">🏆 랭킹</h3>
+              <div class="records-rank-content" id="recordsRankList"><div class="empty-state">랭킹 확인 중...</div></div>
+              <div style="font-size:10px;color:var(--muted);margin-top:8px">홈페이지 단원 랭킹 기준</div>
+            </section>
+            <section class="records-sub-block">
+              <h3 class="records-sub-title"><span>⚔ 계정1 대표 착용 장비</span><span id="recordsEquipSum" class="mono" style="font-size:11px;color:var(--accent-text)"></span></h3>
+              <div id="recordsMainEquipment" class="records-equip-grid"><div class="empty-state">장비 정보 없음</div></div>
+            </section>
+            <section class="records-sub-block">
+              <h3 class="records-sub-title">👥 대표 외 보유 캐릭터</h3>
+              <div id="recordsOtherCharacters" class="records-other-list"><div class="empty-state">부캐 정보 없음</div></div>
+            </section>
           </div>
         </div>
 
@@ -970,7 +1009,16 @@
           <section class="panel records-summary-card"><h4>💰 다계정 · 부캐 아데나 통합 분포</h4><div id="recordsAdenaSummary"><div class="empty-state">아데나 정보를 불러오는 중...</div></div></section>
           <section class="panel records-summary-card"><h4>📈 오늘 대표 캐릭터 성장</h4><div id="recordsGrowthSummary"></div></section>
           <section class="panel records-summary-card"><h4>🏠 대표 캐릭터 사냥 / 휴식</h4><div id="recordsHuntSummary"></div></section>
-          <section class="panel records-summary-card"><h4>🏁 7일 기준 레벨업 예상</h4><div id="recordsLevelEta"></div></section>
+          <section class="panel records-summary-card">
+            <h4>
+              <span>🎯 레벨업 예상</span>
+              <span class="records-eta-btns">
+                <button type="button" class="records-eta-btn active" data-eta-days="3">3일</button>
+                <button type="button" class="records-eta-btn" data-eta-days="7">7일</button>
+              </span>
+            </h4>
+            <div id="recordsLevelEta"></div>
+          </section>
         </div>
 
         <div class="hidden" aria-hidden="true">
@@ -980,14 +1028,10 @@
 
         <div class="panel" style="margin-bottom: 18px;">
           <div class="section-head" style="margin-bottom: 12px;">
-            <div class="seg-bar" role="tablist">
-              <button class="seg-tab active" type="button" data-rec-tab="chars">캐릭터 현황 (다계정)</button>
-              <button class="seg-tab" type="button" data-rec-tab="subchars">계정 내 부캐 (Lv.10+ · 최대 5캐릭)</button>
-              <button class="seg-tab" type="button" data-rec-tab="daily">일별 성장 요약 (30일)</button>
-              <button class="seg-tab" type="button" data-rec-tab="sessions">사냥 구간 · 위험도 (30일)</button>
-              <button class="seg-tab" type="button" data-rec-tab="assets">자산 비교</button>
+            <div>
+              <h3 style="margin: 0; font-size: 16px;">캐릭터 현황 (다계정)</h3>
+              <p class="section-sub" style="margin: 2px 0 0; font-size: 12px;">계정 내 부캐 · 일별 성장 · 사냥 구간 · 자산 비교는 📊 상세 분석 메뉴로 통합되었습니다.</p>
             </div>
-            <button id="refreshMyRecordsBtn" class="btn btn-secondary btn-sm" type="button">새로고침</button>
           </div>
 
           <div id="recPanelChars">
@@ -1002,7 +1046,7 @@
                     <th>사냥터 · 시간당</th>
                     <th>오늘 성장</th>
                     <th>HP / MP</th>
-                    <th>임시 메모</th>
+                    <th>한 줄 메모</th>
                     <th>최근 갱신</th>
                     <th>관리</th>
                   </tr>
@@ -1011,7 +1055,45 @@
               </table>
             </div>
           </div>
+        </div>
 
+        <details class="panel" style="margin-top: 14px;">
+          <summary style="cursor: pointer; font-weight: 700; font-size: 15px;">🔑 PC 통합 프로그램 연동 토큰 · 전송 규격 설정</summary>
+          <div style="margin-top: 12px;">
+            <div class="section-head" style="margin-bottom: 10px;">
+              <div>
+                <h3 style="margin: 0; font-size: 16px;">PC 통합 프로그램 연동 토큰</h3>
+                <p class="section-sub">GameLog + LinMonitor 통합 런처에서 이 토큰을 입력하면 계정1·계정2 요약이 자동 동기화됩니다.</p>
+              </div>
+              <div class="inline-actions">
+                <button id="toggleTokenBtn" class="btn btn-secondary btn-sm" type="button">토큰 보기</button>
+                <button id="copyTokenBtn" class="btn btn-secondary btn-sm" type="button">토큰 복사</button>
+                <button id="copyAiPromptBtn" class="btn btn-secondary btn-sm" type="button">AI 연동 지시문 복사</button>
+                <button id="rotateTokenBtn" class="btn btn-danger btn-sm" type="button">재발급</button>
+              </div>
+            </div>
+            <div class="mono" id="uploadTokenValue" style="font-size: 13px; color: var(--accent-text); overflow-wrap: anywhere;"></div>
+            <details style="margin-top: 12px;">
+              <summary style="cursor: pointer; font-size: 13px; color: var(--muted);">PC 클라이언트 다계정 일괄 전송 규격 보기 (POST /api/ingest)</summary>
+              <pre id="ingestExample" class="code-block"></pre>
+            </details>
+          </div>
+        </details>
+      </section>
+
+      <!-- Phase 2: Analysis View -->
+      <section id="analysisView" class="hidden">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">📊 상세 분석</h2>
+            <p class="section-sub">캔들 · 24h 활동, 히트맵, 성장 예측, 사냥터 비교, 장비·강화 타임라인, 캐릭터 비교, 부캐·일별·사냥구간·자산 보고서</p>
+          </div>
+        </div>
+        <div id="unifiedSearchCard" class="panel" style="margin-bottom:16px;padding:14px 18px">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px"><div><strong style="font-size:14px">🔍 다계정 통합 아이템 검색 (장비 · 인벤토리 · 일반창고)</strong><div style="font-size:11px;color:var(--muted)">연동된 모든 계정의 스냅샷에서 아이템명·강화·수량·등록 시세를 검색합니다.</div></div><div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"><div class="seg-bar" role="tablist"><button type="button" class="seg-tab active" data-unisearch-src="all">전체</button><button type="button" class="seg-tab" data-unisearch-src="equip">착용장비</button><button type="button" class="seg-tab" data-unisearch-src="inv">인벤토리</button><button type="button" class="seg-tab" data-unisearch-src="wh">일반창고</button></div><input id="unifiedItemSearch" class="input" type="search" placeholder="예: 주문서, 요정족 활, 물약..." style="max-width:260px;min-height:34px;padding:6px 10px;font-size:13px" /></div></div><div id="unifiedSearchResults"></div>
+        </div>
+        <div id="phase2"></div>
+        <div id="recordsHostedPanels" class="hidden" aria-hidden="true">
           <div id="recPanelDaily" class="hidden">
             <div id="dailyTrendBars" class="trend-bars hidden"></div>
             <div class="table-wrap" style="margin-top: 0;">
@@ -1094,43 +1176,6 @@
             </div>
           </div>
         </div>
-
-        <details class="panel" style="margin-top: 14px;">
-          <summary style="cursor: pointer; font-weight: 700; font-size: 15px;">🔑 PC 통합 프로그램 연동 토큰 · 전송 규격 설정</summary>
-          <div style="margin-top: 12px;">
-            <div class="section-head" style="margin-bottom: 10px;">
-              <div>
-                <h3 style="margin: 0; font-size: 16px;">PC 통합 프로그램 연동 토큰</h3>
-                <p class="section-sub">GameLog + LinMonitor 통합 런처에서 이 토큰을 입력하면 계정1·계정2 요약이 자동 동기화됩니다.</p>
-              </div>
-              <div class="inline-actions">
-                <button id="toggleTokenBtn" class="btn btn-secondary btn-sm" type="button">토큰 보기</button>
-                <button id="copyTokenBtn" class="btn btn-secondary btn-sm" type="button">토큰 복사</button>
-                <button id="copyAiPromptBtn" class="btn btn-secondary btn-sm" type="button">AI 연동 지시문 복사</button>
-                <button id="rotateTokenBtn" class="btn btn-danger btn-sm" type="button">재발급</button>
-              </div>
-            </div>
-            <div class="mono" id="uploadTokenValue" style="font-size: 13px; color: var(--accent-text); overflow-wrap: anywhere;"></div>
-            <details style="margin-top: 12px;">
-              <summary style="cursor: pointer; font-size: 13px; color: var(--muted);">PC 클라이언트 다계정 일괄 전송 규격 보기 (POST /api/ingest)</summary>
-              <pre id="ingestExample" class="code-block"></pre>
-            </details>
-          </div>
-        </details>
-      </section>
-
-      <!-- Phase 2: Analysis View -->
-      <section id="analysisView" class="hidden">
-        <div class="section-head">
-          <div>
-            <h2 class="section-title">📊 상세 분석</h2>
-            <p class="section-sub">캔들 · 24h 활동 타임라인, 히트맵, 성장 예측, 사냥터 비교, 장비·강화 타임라인, 캐릭터 비교</p>
-          </div>
-        </div>
-        <div id="unifiedSearchCard" class="panel" style="margin-bottom:16px;padding:14px 18px">
-          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px"><div><strong style="font-size:14px">🔍 다계정 통합 아이템 검색 (장비 · 인벤토리 · 일반창고)</strong><div style="font-size:11px;color:var(--muted)">연동된 모든 계정의 스냅샷에서 아이템명·강화·수량·등록 시세를 검색합니다.</div></div><div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"><div class="seg-bar" role="tablist"><button type="button" class="seg-tab active" data-unisearch-src="all">전체</button><button type="button" class="seg-tab" data-unisearch-src="equip">착용장비</button><button type="button" class="seg-tab" data-unisearch-src="inv">인벤토리</button><button type="button" class="seg-tab" data-unisearch-src="wh">일반창고</button></div><input id="unifiedItemSearch" class="input" type="search" placeholder="예: 주문서, 요정족 활, 물약..." style="max-width:260px;min-height:34px;padding:6px 10px;font-size:13px" /></div></div><div id="unifiedSearchResults"></div>
-        </div>
-        <div id="phase2"></div>
       </section>
 
       <!-- Master Admin View -->
@@ -1468,7 +1513,6 @@
     let previewAsUser = false;
     let todayKstDate = '';
     let rankSort = 'level';
-    let recTab = 'chars';
     let adminRecTab = 'chars';
     let adminSearchQuery = '';
     setTimeout(() => { if (typeof initViewMode === 'function') initViewMode(); }, 0);
@@ -3748,24 +3792,6 @@
       });
     }
 
-    document.querySelectorAll('[data-rec-tab]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        recTab = btn.dataset.recTab;
-        if (recTab === 'assets' && window.Phase2?.restoreAssetsPanel) {
-          window.Phase2.restoreAssetsPanel();
-        }
-        document.querySelectorAll('[data-rec-tab]').forEach((b) => {
-          b.classList.toggle('active', b.dataset.recTab === recTab);
-        });
-        $('#recPanelChars').classList.toggle('hidden', recTab !== 'chars');
-        $('#recPanelSubchars').classList.toggle('hidden', recTab !== 'subchars');
-        $('#recPanelDaily').classList.toggle('hidden', recTab !== 'daily');
-        $('#recPanelSessions').classList.toggle('hidden', recTab !== 'sessions');
-        $('#recPanelAssets').classList.toggle('hidden', recTab !== 'assets');
-        if (recTab === 'assets') { renderAssetOverview(); renderAssetMonthlyReport(); }
-      });
-    });
-
     function buildIngestExampleObj() {
       const tok = tokenRevealed ? currentUser?.upload_token || '' : '<내_연동_토큰>';
       return {
@@ -4039,7 +4065,7 @@
         const locIsTown = curLoc !== '-' && isTownLocation(curLoc);
         const huntNode = el('div', {}, [
           el('div', {}, [
-            curLoc !== '-' ? el('span', { className: `loc-pill ${locIsTown ? 'is-town' : 'is-hunt'}`, text: `${locIsTown ? '마을' : '사냥'} · ${curLoc}` }) : '-',
+            curLoc !== '-' ? el('span', { className: `loc-pill ${locIsTown ? 'is-town' : 'is-hunt'}`, text: curLoc }) : '-',
           ]),
           r.exp_per_hour != null ? el('div', { className: 'mono', style: 'font-size:11px; color:var(--muted); margin-top:2px;', text: `${Number(r.exp_per_hour).toFixed(0)} EXP/h` }) : null,
         ]);
@@ -4057,7 +4083,7 @@
           el('div', { className: `state-${st}`, text: monitorStateLabel(st) }),
           hpParts.length ? el('div', { style: 'font-size:11px; color:var(--muted);', text: hpParts.join(' · ') }) : null,
         ]);
-        const memoText = [r.highlight_items, r.summary_memo].filter(Boolean).join(' · ') || '';
+        const memoText = r.summary_memo || '';
 
         const actionBtns = [];
         if (!isMain) {
@@ -4138,7 +4164,7 @@
           el('td', {}, huntNode),
           el('td', { className: 'num-col', text: todayParts.join(' / ') || '-' }),
           el('td', { style: 'font-size:11px;color:var(--muted);', text: hpParts.join(' · ') || '-' }),
-          el('td', {}, (() => { const input=el('textarea',{className:'records-memo-input',rows:'2',maxlength:'300',placeholder:'임시 메모'}); input.value=memoText; input.addEventListener('change',async()=>{try{await apiFetch(`/api/records/${r.id}`,{method:'PATCH',body:JSON.stringify({summary_memo:input.value})});r.summary_memo=input.value;}catch(err){showBanner('globalAlert',err.message,'error');}}); return input; })()),
+          el('td', {}, (() => { const input=el('input',{type:'text',className:'records-memo-input',maxlength:'300',placeholder:'한 줄 메모'}); input.value=memoText; input.addEventListener('change',async()=>{try{await apiFetch(`/api/records/${r.id}`,{method:'PATCH',body:JSON.stringify({summary_memo:input.value})});r.summary_memo=input.value;}catch(err){showBanner('globalAlert',err.message,'error');}}); return input; })()),
           el('td', { text: fmtDate(r.updated_at) }),
           el('td', {}, el('div', { className: 'inline-actions' }, actionBtns))
         );
@@ -4468,7 +4494,7 @@
       openModal(existing ? '캐릭터 요약 기록 수정' : '캐릭터 요약 기록 등록', form);
     }
 
-    $('#refreshMyRecordsBtn').addEventListener('click', loadMyDashboard);
+    $('#refreshMyRecordsBtn')?.addEventListener('click', loadMyDashboard);
 
     function renderAdenaDistBar(records, subChars) {
       const box = $('#adenaDistBarBox');
@@ -5032,18 +5058,26 @@
       });
     });
 
+    let recordsEtaDays = 3;
+
     function renderRecordsOverview() {
       const records = cachedMyRecords || [];
       const subs = cachedMySubChars || [];
       const mains = ['계정1', '계정2'].map((account) => records.find((r) => (r.account_label || '계정1') === account && Number(r.is_main) === 1) || records.find((r) => (r.account_label || '계정1') === account)).filter(Boolean);
       const main = mains.find((r) => (r.account_label || '계정1') === '계정1') || mains[0] || records[0];
+      const idBar = $('#recordsIdentityBar');
       const profile = $('#recordsProfileContent');
-      const profileTitle = $('#recordsProfileTitle');
+      const rankList = $('#recordsRankList');
+      const equipSumEl = $('#recordsEquipSum');
       const esc = (v) => escHtml(v == null ? '-' : String(v));
       if (!main) {
+        if (idBar) idBar.innerHTML = '<div class="empty-state">연동된 대표 캐릭터 기록이 없습니다.</div>';
         profile.innerHTML = '<div class="empty-state">연동된 대표 캐릭터 기록이 없습니다.</div>';
+        if (rankList) rankList.innerHTML = '<div class="empty-state">랭킹 정보 없음</div>';
+        if (equipSumEl) equipSumEl.textContent = '';
         $('#recordsMainEquipment').innerHTML = '<div class="empty-state">장비 정보 없음</div>';
         $('#recordsOtherCharacters').innerHTML = '<div class="empty-state">부캐 정보 없음</div>';
+        $('#recordsAdenaSummary').innerHTML = '<div class="empty-state">아데나 정보 없음</div>';
         $('#recordsGrowthSummary').innerHTML = '<div class="empty-state">성장 기록 없음</div>';
         $('#recordsHuntSummary').innerHTML = '<div class="empty-state">상태 기록 없음</div>';
         $('#recordsLevelEta').innerHTML = '<div class="empty-state">예상 정보 없음</div>';
@@ -5051,18 +5085,78 @@
         $('#recordsActivityHours').innerHTML = '';
         return;
       }
-      profileTitle.textContent = `${main.character_name} 상세 프로필`;
+
       const loc = main.current_location || main.hunt_location || '-';
       const town = loc !== '-' && isTownLocation(loc);
-      const online = main.is_online === 1 ? '접속 중' : main.is_online === 0 ? '오프라인' : '접속 상태 미상';
+      const ageDays = main.character_created_at ? Math.max(0, Math.floor((Date.now() - new Date(main.character_created_at).getTime()) / 86400000)) : null;
+      const onBadge = main.is_online === 1
+        ? '<span class="loc-pill is-hunt"><span class="online-dot is-on" style="margin-right:2px"></span>접속 중</span>'
+        : main.is_online === 0
+          ? '<span class="loc-pill is-off"><span class="online-dot is-off" style="margin-right:2px"></span>오프라인</span>'
+          : '<span class="loc-pill is-off">상태 미확인</span>';
+      const locBadge = loc !== '-'
+        ? `<span class="loc-pill ${town ? 'is-town' : 'is-hunt'}">${town ? '🏠 마을/대기' : '⚔ 사냥 중'} · ${esc(loc)}</span>`
+        : '';
+
+      if (idBar) {
+        idBar.innerHTML = `
+          <div class="records-identity-row">
+            <strong class="records-identity-name">${esc(main.character_name)}</strong>
+            ${main.guild_name ? `<span class="loc-pill is-guild">[${esc(main.guild_name)}]</span>` : ''}
+            ${main.party_name ? `<span class="loc-pill">파티 ${esc(main.party_name)}</span>` : ''}
+            ${main.character_class ? `<span class="loc-pill">${esc(main.character_class)}${main.gender_name ? ` (${esc(main.gender_name)})` : ''}</span>` : ''}
+            ${onBadge}
+            ${locBadge}
+          </div>
+          <div class="records-profile-meta">
+            ${esc(main.server_name || '서버 미지정')} · ${esc(main.account_label || '계정1')}
+            ${ageDays != null ? ` · 생성 D+${ageDays}일` : ''}
+            · 로그인 ${esc(main.login_time ? fmtDate(main.login_time) : '-')}
+            · 로그아웃 ${esc(main.logout_time ? fmtDate(main.logout_time) : '-')}
+          </div>
+        `;
+      }
+
       const hp = main.now_hp ?? main.max_hp;
       const mp = main.now_mp ?? main.max_mp;
+      const hpOver = hp != null && main.max_hp != null && Number(hp) > Number(main.max_hp);
+      const mpOver = mp != null && main.max_mp != null && Number(mp) > Number(main.max_mp);
       const hpPct = hp != null && Number(main.max_hp) > 0 ? Math.min(100, Math.max(0, Number(hp) / Number(main.max_hp) * 100)) : 0;
       const mpPct = mp != null && Number(main.max_mp) > 0 ? Math.min(100, Math.max(0, Number(mp) / Number(main.max_mp) * 100)) : 0;
-      const hpBuff = hp != null && main.max_hp != null && Number(hp) > Number(main.max_hp) ? ` (버프 +${fmtNum(Number(hp)-Number(main.max_hp))})` : '';
-      const mpBuff = mp != null && main.max_mp != null && Number(mp) > Number(main.max_mp) ? ` (버프 +${fmtNum(Number(mp)-Number(main.max_mp))})` : '';
+      const hpBuff = hpOver ? ` <b style="color:var(--green-text)">(버프 +${fmtNum(Number(hp)-Number(main.max_hp))})</b>` : '';
+      const mpBuff = mpOver ? ` <b style="color:#38bdf8">(버프 +${fmtNum(Number(mp)-Number(main.max_mp))})</b>` : '';
+      const xpPct = main.exp_percent == null ? 0 : Math.min(100, Math.max(0, Number(main.exp_percent)));
       const align = Number(main.align_point ?? main.lawful ?? 0);
       const alignPct = Math.max(0, Math.min(100, (align + 32768) / 65535 * 100));
+
+      profile.innerHTML = `
+        <div class="records-level">
+          <strong>Lv.${esc(main.level)}</strong>
+          <span class="mono">${main.exp_percent == null ? '-' : Number(main.exp_percent).toFixed(4)+'%'}</span>
+        </div>
+        <div class="records-xp-track" title="경험치 ${xpPct.toFixed(4)}%"><div class="records-xp-fill" style="width:${xpPct}%"></div></div>
+        <div class="records-meter">
+          <div class="records-meter-head"><span style="color:var(--muted)">HP${hpBuff}</span><b class="mono">${fmtNum(hp)} / ${fmtNum(main.max_hp)}</b></div>
+          <div class="records-meter-track"><i style="width:${hpPct}%;background:${hpOver ? '#22c55e' : '#ef4444'}"></i></div>
+        </div>
+        <div class="records-meter">
+          <div class="records-meter-head"><span style="color:var(--muted)">MP${mpBuff}</span><b class="mono">${fmtNum(mp)} / ${fmtNum(main.max_mp)}</b></div>
+          <div class="records-meter-track"><i style="width:${mpPct}%;background:#3b82f6"></i></div>
+        </div>
+        <div style="display:flex;justify-content:space-between;font-size:11px;margin:9px 0 3px">
+          <span style="color:var(--muted)">성향 (${esc(main.align || 'NEUTRAL')})</span>
+          <b class="mono">${main.align_point != null || main.lawful != null ? fmtSignedNum(align) : '-'} · PK ${esc(main.pk_count)}</b>
+        </div>
+        <div class="align-spectrum"><div class="align-thumb" style="left:${alignPct}%"></div></div>
+        <div style="display:flex;justify-content:space-between;font-size:10px;color:var(--muted);margin-bottom:8px"><span>카오틱 -32,768</span><span>0</span><span>라우풀 +32,767</span></div>
+        <div class="records-stat-grid">
+          <div class="records-stat"><span>AC</span><b>${esc(main.ac)}</b></div>
+          <div class="records-stat"><span>MR</span><b>${esc(main.mr)}</b></div>
+          <div class="records-stat"><span>강화합</span><b style="color:var(--accent-text)">+${fmtNum(main.equip_enhance_sum || 0)}</b></div>
+          <div class="records-stat"><span>파티</span><b>${esc(main.party_name || '-')}</b></div>
+        </div>
+      `;
+
       const rankForCurrentUser = (entries) => {
         const visible = (entries || []).filter((entry) => !entry.is_hidden);
         const own = visible.find((entry) => String(entry.user_id) === String(currentUser?.id));
@@ -5074,18 +5168,13 @@
         ['대표 레벨', rankForCurrentUser(cachedRecordsRankings.level)],
         ['오늘 경험치', rankForCurrentUser(cachedRecordsRankings.today_exp)],
       ];
-      profile.innerHTML = `
-        <div class="records-profile-name">${esc(main.character_name)} <span style="color:var(--muted);font-weight:500">[${esc(main.guild_name || '혈맹 없음')}] ${esc(main.character_class || '')}</span> <span style="color:${main.is_online===1?'var(--green-text)':'var(--muted)'}">${esc(online)}</span> <span style="color:var(--muted);font-weight:500">${town?'🏠 마을/대기':'⚔ 사냥'} · ${esc(loc)}</span></div>
-        <div class="records-profile-meta">${esc(main.server_name)} · ${esc(main.account_label || '계정1')} · 로그인 ${esc(main.login_time ? fmtDate(main.login_time) : '-')} · 로그아웃 ${esc(main.logout_time ? fmtDate(main.logout_time) : '-')}</div>
-        <div class="records-profile-main"><div>
-          <div class="records-level"><div><small style="color:var(--muted)">캐릭터 레벨</small><br><strong>Lv.${esc(main.level)}</strong></div><span>${main.exp_percent == null ? '-' : Number(main.exp_percent).toFixed(4)+'%'}</span></div>
-          <div class="records-meter"><div class="records-meter-head"><span>HP${hpBuff}</span><b class="mono">${fmtNum(hp)} / ${fmtNum(main.max_hp)}</b></div><div class="records-meter-track"><i style="width:${hpPct}%"></i></div></div>
-          <div class="records-meter"><div class="records-meter-head"><span>MP${mpBuff}</span><b class="mono">${fmtNum(mp)} / ${fmtNum(main.max_mp)}</b></div><div class="records-meter-track mp"><i style="width:${mpPct}%"></i></div></div>
-          <div style="font-size:10px;color:var(--muted);margin:8px 0 3px">성향 (${esc(main.align || 'NEUTRAL')}) <b style="color:var(--text)">${main.align_point != null || main.lawful != null ? fmtSignedNum(align) : '-'} · PK ${esc(main.pk_count)}</b></div><div class="records-meter-track" style="height:5px"><i style="width:${alignPct}%;background:#38bdf8"></i></div><div style="display:flex;justify-content:space-between;font-size:9px;color:var(--muted)"><span>카오틱 -32,768</span><span>라우풀 +32,767</span></div>
-          <div class="records-stat-grid"><div class="records-stat"><span>AC</span><b>${esc(main.ac)}</b></div><div class="records-stat"><span>MR</span><b>${esc(main.mr)}</b></div><div class="records-stat"><span>강화합</span><b>+${fmtNum(main.equip_enhance_sum || 0)}</b></div><div class="records-stat"><span>파티</span><b>${esc(main.party_name)}</b></div></div>
-        </div><aside class="records-rank"><h4>🏆 랭킹 · 순위 정보</h4><div class="records-rank-content">${rankFields.map(([label,value])=>`<div class="records-rank-row"><span>${esc(label)}</span><b>${value == null ? '비공개' : `${value}위`}</b></div>`).join('')}<small style="color:var(--muted);font-size:9px">홈페이지 단원 랭킹 기준</small></div></aside></div>`;
+      if (rankList) {
+        rankList.innerHTML = rankFields
+          .map(([label, value]) => `<div class="records-rank-card"><small>${esc(label)}</small><b class="mono">${value == null ? '비공개' : `${value}위`}</b></div>`)
+          .join('');
+      }
 
-      // Recent activity bars are built from the actual hunting-session intervals for the selected representative.
+      // 24h activity bars from actual hunting sessions for selected main
       const timeline = $('#recordsActivityTimeline');
       const hours = $('#recordsActivityHours');
       timeline.innerHTML = ''; hours.innerHTML = '';
@@ -5094,45 +5183,154 @@
       for (let i=0;i<24;i++) {
         const hourStart = now - (24-i)*3600_000;
         const hourEnd = hourStart + 3600_000;
-        let active = recentSessions.some((x) => { const a=new Date(x.started_at).getTime(); const b=x.ended_at?new Date(x.ended_at).getTime():now; return Number.isFinite(a) && a < hourEnd && b > hourStart; });
+        const active = recentSessions.some((x) => { const a=new Date(x.started_at).getTime(); const b=x.ended_at?new Date(x.ended_at).getTime():now; return Number.isFinite(a) && a < hourEnd && b > hourStart; });
         const cell=document.createElement('div'); cell.className='records-hour '+(active?'hunt':(i===23 && town?'town':'off')); cell.title=`${new Date(hourStart).toLocaleString('ko-KR',{hour:'2-digit'})} · ${active?'사냥 기록':(i===23&&town?'마을/대기':'활동 기록 없음')}`; timeline.appendChild(cell);
         const label=document.createElement('div'); label.textContent=new Date(hourStart).getHours()+'시'; hours.appendChild(label);
       }
-      const equip = parseJsonArr(main.equip_snapshot);
-      $('#recordsMainEquipment').innerHTML = equip.length ? equip.slice(0,12).map((raw)=>{const it=typeof raw==='string'?{name:raw}:raw||{};return `<div class="records-equip"><b>${esc(it.name || '이름 미상')}</b><span>${it.enchant!=null?'+'+esc(it.enchant)+' · ':''}${esc(it.body_part || it.slot || '장비')}</span></div>`}).join('') : '<div class="empty-state">대표 캐릭터 착용 장비가 수집되지 않았습니다.</div>';
+
+      // Equipment + inventory +4/+ swap items (no redundant "+6 · 장비")
+      const equip = parseJsonArr(main.equip_snapshot).map((raw) => (typeof raw === 'string' ? { name: raw } : (raw || {}))).filter((it) => String(it.name || '').trim());
+      const invArr = parseJsonArr(main.inventory_snapshot).map((raw) => (typeof raw === 'string' ? { name: raw } : (raw || {}))).filter((it) => String(it.name || '').trim());
+      const invSwap = invArr.filter((it) => Boolean(it.swap) || (it.enchant != null && Number(it.enchant) >= 4)).map((it) => ({ ...it, swap: true, _fromInv: true }));
+      const combinedEquip = [...equip, ...invSwap];
+      if (equipSumEl) equipSumEl.textContent = main.equip_enhance_sum ? `강화합 +${fmtNum(main.equip_enhance_sum)}` : '';
+      $('#recordsMainEquipment').innerHTML = combinedEquip.length ? combinedEquip.slice(0, 18).map((it) => {
+        const rawSlot = String(it.body_part || it.slot || '').trim();
+        const slot = rawSlot && rawSlot !== '장비' ? rawSlot : (it._fromInv ? '인벤 스왑' : '');
+        const bless = String(it.bless || '').trim();
+        const blessCls = bless === '축복' ? ' is-bless' : '';
+        const swapCls = it.swap ? ' is-swap' : '';
+        const sub = [slot, bless && bless !== '일반' ? bless : ''].filter(Boolean).join(' · ');
+        return `<div class="records-equip${swapCls}${blessCls}">
+          <div class="records-equip-name"><span>${esc(it.name)}</span>${it.swap ? '<span style="color:var(--green-text);font-size:10px;flex:none">(스왑)</span>' : ''}</div>
+          ${sub ? `<span class="records-equip-slot">${esc(sub)}</span>` : ''}
+        </div>`;
+      }).join('') : '<div class="empty-state">대표 캐릭터 착용 장비가 수집되지 않았습니다.</div>';
+
+      // Other characters
       const mainNames = new Set(mains.map((r)=>`${r.account_label||'계정1'}|${r.server_name||''}|${r.character_name}`));
-      const others = [ ...records.filter((r)=>!mainNames.has(`${r.account_label||'계정1'}|${r.server_name||''}|${r.character_name}`)).map((r)=>({character_name:r.character_name,server_name:r.server_name,guild_name:r.guild_name,character_class:r.character_class,level:r.level,account_label:r.account_label})), ...subs.filter((sc)=>!mainNames.has(`${sc.account_label||'계정1'}|${sc.server_name||''}|${sc.character_name}`)).map((sc)=>({...sc})) ];
-      const uniqueOthers = [...new Map(others.map((x)=>[`${x.account_label||'계정1'}|${x.server_name||''}|${x.character_name}`,x])).values()];
-      $('#recordsOtherCharacters').innerHTML = uniqueOthers.length ? uniqueOthers.slice(0,12).map((x)=>`<div class="records-subchar"><b>${esc(x.character_name)} <span style="float:right;color:var(--accent-text)">Lv.${esc(x.level)}</span></b><small>${esc(x.account_label||'계정1')} · ${esc(x.server_name)} · ${esc(x.guild_name||'무소속')} · ${esc(x.character_class)}</small></div>`).join('') : '<div class="empty-state">대표 캐릭터 외 등록된 캐릭터가 없습니다.</div>';
-
-      // Combined adena distribution across all linked accounts and inactive subcharacters.
-      const adenaBox=$('#recordsAdenaSummary');
-      const totals=[
-        {label:'대표 인벤',value:mains.reduce((v,r)=>v+Number(r.inven_adena||0),0),color:'#fbbf24'},
-        {label:'대표 창고',value:mains.reduce((v,r)=>v+Number(r.warehouse_adena||0),0),color:'#38bdf8'},
-        {label:'기타 연동 캐릭터',value:records.filter(r=>!mains.includes(r)).reduce((v,r)=>v+Number(r.total_adena||0),0),color:'#4ade80'},
-        {label:'부캐 보유',value:subs.filter(sc=>!records.some(r=>r.character_name===sc.character_name && (r.account_label||'계정1')===(sc.account_label||'계정1'))).reduce((v,sc)=>v+Number(sc.adena||0),0),color:'#a78bfa'},
+      const others = [
+        ...records.filter((r)=>!mainNames.has(`${r.account_label||'계정1'}|${r.server_name||''}|${r.character_name}`)).map((r)=>({character_name:r.character_name,server_name:r.server_name,guild_name:r.guild_name,character_class:r.character_class,level:r.level,account_label:r.account_label,is_online:r.is_online})),
+        ...subs.filter((sc)=>!mainNames.has(`${sc.account_label||'계정1'}|${sc.server_name||''}|${sc.character_name}`)).map((sc)=>({...sc})),
       ];
-      const total=totals.reduce((v,x)=>v+x.value,0);
-      adenaBox.innerHTML = total>0 ? `<div style="display:flex;justify-content:space-between;gap:6px;font-size:11px"><span>전체 계정 · 부캐 합산</span><b class="mono" style="color:var(--accent-text)">${fmtNum(total)}</b></div><div class="records-adena-bar">${totals.filter(x=>x.value>0).map(x=>`<span style="width:${x.value/total*100}%;background:${x.color}"></span>`).join('')}</div><div class="records-adena-legend">${totals.filter(x=>x.value>0).map(x=>`<span>${x.label} ${fmtNum(x.value)}</span>`).join('')}</div>` : '<div class="empty-state">아데나 데이터가 없습니다.</div>';
+      const uniqueOthers = [...new Map(others.map((x)=>[`${x.account_label||'계정1'}|${x.server_name||''}|${x.character_name}`,x])).values()];
+      $('#recordsOtherCharacters').innerHTML = uniqueOthers.length ? uniqueOthers.slice(0, 14).map((x) => {
+        const dot = x.is_online === 1 ? '<span class="online-dot is-on"></span>' : x.is_online === 0 ? '<span class="online-dot is-off"></span>' : '';
+        return `<div class="records-subchar">
+          <div class="records-subchar-top"><span>${dot}${esc(x.character_name)} <span class="loc-pill" style="padding:1px 5px;font-size:10px">${esc(x.account_label||'계정1')}</span></span><span class="mono" style="color:var(--accent-text)">Lv.${esc(x.level)}</span></div>
+          <small>${esc(x.server_name)} · ${esc(x.guild_name||'무소속')} · ${esc(x.character_class)}</small>
+        </div>`;
+      }).join('') : '<div class="empty-state">대표 캐릭터 외 등록된 캐릭터가 없습니다.</div>';
 
-      $('#recordsGrowthSummary').innerHTML = mains.length ? mains.map(r=>`<div class="records-growth-line"><b>${esc(r.character_name)}</b> <strong style="float:right">${r.today_exp_percent==null?'-':fmtPct(r.today_exp_percent,true)}</strong><div style="font-size:10px;color:var(--muted)">${esc(r.account_label||'계정1')} 대표 · ${r.today_exp_gain!=null?fmtNum(r.today_exp_gain)+' EXP':'오늘 성장 기록'}</div></div>`).join('') : '<div class="empty-state">성장 기록 없음</div>';
-      $('#recordsHuntSummary').innerHTML = mains.length ? mains.map(r=>{const location=r.current_location||r.hunt_location||'';const isTown=location&&isTownLocation(location);const exp=Number(r.today_exp_percent||0);const state=isTown?(exp>0?'마을 경유':'휴식'):(exp>0?'사냥 중':'사냥터 대기');return `<div class="records-state-line"><span>${esc(r.character_name)} · ${esc(r.account_label||'계정1')}</span><b>${state}</b></div>`}).join('') : '<div class="empty-state">상태 기록 없음</div>';
-      const today=new Date();
-      $('#recordsLevelEta').innerHTML = mains.length ? mains.map(r=>{const daily=(cachedMyDaily||[]).filter(d=>d.character_name===r.character_name && (d.account_label||'계정1')===(r.account_label||'계정1') && (d.server_name||'')===(r.server_name||'')).sort((a,b)=>String(a.summary_date).localeCompare(String(b.summary_date))).slice(-7);if(daily.length<7)return `<div class="records-eta-line"><b>${esc(r.character_name)}</b><div style="color:var(--muted);font-size:10px">7일 데이터 수집 중 (${daily.length}/7일)</div></div>`;const totalPct=daily.reduce((v,d)=>v+Number(d.exp_gain_percent||0),0);const rate=totalPct/7;if(!rate||r.exp_percent==null||r.exp_percent>=100)return `<div class="records-eta-line"><b>${esc(r.character_name)}</b><div style="color:var(--muted);font-size:10px">성장 추세 확인 중</div></div>`;const days=Math.max(0,Math.ceil((100-Number(r.exp_percent))/rate));const eta=new Date(today);eta.setDate(eta.getDate()+days);return `<div class="records-eta-line"><b>${esc(r.character_name)} Lv.${esc(r.level)}</b><strong>${eta.getMonth()+1}월 ${eta.getDate()}일 달성 예정</strong></div>`}).join('') : '<div class="empty-state">예상 정보 없음</div>';
+      // Summary 1: Single stacked bar adena distribution (Account1 main / Account2 main / All Subchars + Grand Total)
+      const adenaBox = $('#recordsAdenaSummary');
+      const main1 = mains.find((r) => (r.account_label || '계정1') === '계정1') || null;
+      const main2 = mains.find((r) => (r.account_label || '계정1') === '계정2') || null;
+      const mainVal = (r) => {
+        if (!r) return 0;
+        const inv = r.inven_adena != null ? Number(r.inven_adena) : null;
+        const wh = r.warehouse_adena != null ? Number(r.warehouse_adena) : null;
+        if (inv != null || wh != null) return (inv || 0) + (wh || 0);
+        return Number(r.total_adena || 0);
+      };
+      const c1Val = mainVal(main1);
+      const c2Val = mainVal(main2);
+      const otherRecsVal = records.filter((r) => !mains.includes(r)).reduce((v, r) => v + Number(r.total_adena || 0), 0);
+      const subOnlyVal = subs.filter((sc) => !records.some((r) => r.character_name === sc.character_name && (r.account_label || '계정1') === (sc.account_label || '계정1'))).reduce((v, sc) => v + Number(sc.adena || 0), 0);
+      const subAllVal = otherRecsVal + subOnlyVal;
+      const grandTotal = c1Val + c2Val + subAllVal;
+      const segments = [
+        { label: '계정1 대표 합', sub: main1 ? `인벤 ${fmtNum(main1.inven_adena)} + 창고 ${fmtNum(main1.warehouse_adena)}` : '미연동', value: c1Val, color: '#4ade80', hasData: Boolean(main1) },
+        { label: '계정2 대표 합', sub: main2 ? `인벤 ${fmtNum(main2.inven_adena)} + 창고 ${fmtNum(main2.warehouse_adena)}` : '미연동', value: c2Val, color: '#fbbf24', hasData: Boolean(main2) },
+        { label: '부캐 전체 합', sub: '계정 내 기타 · 부캐 보유', value: subAllVal, color: '#60a5fa', hasData: subAllVal > 0 || subs.length > 0 },
+      ];
+      adenaBox.innerHTML = grandTotal > 0 ? `
+        <div class="records-adena-stack">
+          ${segments.filter((x) => x.value > 0).map((x) => {
+            const pct = (x.value / grandTotal) * 100;
+            return `<span class="records-adena-seg" style="width:${pct.toFixed(2)}%;background:${x.color}" title="${esc(x.label)} ${pct.toFixed(1)}%">${pct >= 10 ? pct.toFixed(1) + '%' : ''}</span>`;
+          }).join('')}
+        </div>
+        ${segments.map((x) => {
+          const pctStr = x.value > 0 ? `${((x.value / grandTotal) * 100).toFixed(1)}%` : '—';
+          return `<div class="records-adena-row">
+            <span class="records-adena-dot" style="background:${x.color}"></span>
+            <div><span>${esc(x.label)}</span><span style="display:block;font-size:10px;color:var(--muted)">${esc(x.sub)}</span></div>
+            <b class="mono">${x.hasData ? fmtNum(x.value) : '미집계'}</b>
+            <span class="mono" style="text-align:right;font-weight:700;color:${x.color}">${pctStr}</span>
+          </div>`;
+        }).join('')}
+        <div class="records-adena-total"><span>최종 총합</span><span class="mono">${fmtNum(grandTotal)}</span></div>
+      ` : '<div class="empty-state">아데나 데이터가 없습니다.</div>';
+
+      // Summary 2: Today Growth
+      $('#recordsGrowthSummary').innerHTML = mains.length ? mains.map((r) => `
+        <div class="records-growth-line">
+          <div><b>${esc(r.account_label || '계정1')} · ${esc(r.character_name)}</b><div style="font-size:10px;color:var(--muted)">${r.today_exp_gain != null ? `${fmtNum(r.today_exp_gain)} EXP` : '오늘 성장 기록'}</div></div>
+          <strong class="mono" style="color:var(--green-text)">${r.today_exp_percent == null ? '-' : fmtPct(r.today_exp_percent, true)}</strong>
+        </div>
+      `).join('') : '<div class="empty-state">성장 기록 없음</div>';
+
+      // Summary 3: 3-state Hunt / Rest / Offline (10-minute recent record + exp gain check)
+      $('#recordsHuntSummary').innerHTML = mains.length ? mains.map((r) => {
+        const location = r.current_location || r.hunt_location || '';
+        const updatedMs = r.updated_at ? Date.parse(r.updated_at) : NaN;
+        const minsAgo = Number.isFinite(updatedMs) ? Math.max(0, (now - updatedMs) / 60000) : null;
+        const hasOpenSession = (cachedMySessions || []).some((s) =>
+          s.character_name === r.character_name
+          && (s.account_label || '계정1') === (r.account_label || '계정1')
+          && (s.server_name || '') === (r.server_name || '')
+          && !s.ended_at
+        );
+        const recentExpUp = hasOpenSession || (Number(r.exp_per_hour || 0) > 0 && !isTownLocation(location));
+        let label = '미접속';
+        let color = 'var(--muted)';
+        if (r.is_online === 1) {
+          if (minsAgo != null && minsAgo <= 15 && recentExpUp) {
+            label = `사냥중${location ? ` · ${location}` : ''}`;
+            color = 'var(--green-text)';
+          } else {
+            label = `휴식중${location ? ` · ${location}` : ''}`;
+            color = 'var(--accent-text)';
+          }
+        }
+        return `<div class="records-state-line"><span><b>${esc(r.character_name)}</b> <small style="color:var(--muted)">${esc(r.account_label || '계정1')}</small></span><b style="color:${color}">${esc(label)}</b></div>`;
+      }).join('') : '<div class="empty-state">상태 기록 없음</div>';
+
+      // Summary 4: Level-Up ETA (3d / 7d toggle, calculates immediately from available records)
+      const today = new Date();
+      $('#recordsLevelEta').innerHTML = mains.length ? mains.map((r) => {
+        const daily = (cachedMyDaily || [])
+          .filter((d) => d.character_name === r.character_name && (d.account_label || '계정1') === (r.account_label || '계정1') && (d.server_name || '') === (r.server_name || ''))
+          .sort((a, b) => String(a.summary_date).localeCompare(String(b.summary_date)))
+          .slice(-recordsEtaDays);
+        let rate = 0;
+        let usedDays = daily.length;
+        if (daily.length > 0) {
+          const totalPct = daily.reduce((v, d) => v + Number(d.exp_gain_percent || 0), 0);
+          rate = totalPct / daily.length;
+        } else if (r.today_exp_percent != null && Number(r.today_exp_percent) > 0) {
+          rate = Number(r.today_exp_percent);
+          usedDays = 1;
+        }
+        if (!rate || r.exp_percent == null || r.exp_percent >= 100) {
+          return `<div class="records-eta-line"><div><b>${esc(r.character_name)}</b><span style="display:block;color:var(--muted);font-size:10px">성장 기록 대기</span></div><span style="color:var(--muted)">-</span></div>`;
+        }
+        const days = Math.max(1, Math.ceil((100 - Number(r.exp_percent)) / rate));
+        const eta = new Date(today);
+        eta.setDate(eta.getDate() + days);
+        return `<div class="records-eta-line">
+          <div><b>${esc(r.character_name)} Lv.${esc(r.level)}</b><span style="display:block;color:var(--muted);font-size:10px">확보된 ${usedDays}일 평균 +${rate.toFixed(2)}%/일</span></div>
+          <strong class="mono" style="color:var(--accent-text)">${eta.getMonth()+1}월 ${eta.getDate()}일 (${days}일 후)</strong>
+        </div>`;
+      }).join('') : '<div class="empty-state">예상 정보 없음</div>';
     }
 
-    document.querySelectorAll('[data-profile-detail-tab]').forEach((button) => {
-      button.addEventListener('click', () => {
-        const account = button.dataset.profileDetailTab;
-        const main = (cachedMyRecords || []).find((r) => (r.account_label || '계정1') === '계정1' && Number(r.is_main) === 1)
-          || (cachedMyRecords || []).find((r) => (r.account_label || '계정1') === '계정1')
-          || (cachedMyRecords || []).find((r) => Number(r.is_main) === 1)
-          || (cachedMyRecords || [])[0];
-        if (!main) return;
-        openCharacterDetailModal(main, { isPublicView: false });
-        const tab = document.querySelector(`#modalBody [data-ctab="${account}"]`);
-        if (tab) tab.click();
+    document.querySelectorAll('[data-eta-days]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        recordsEtaDays = Number(btn.dataset.etaDays) || 3;
+        document.querySelectorAll('[data-eta-days]').forEach((b) => b.classList.toggle('active', b === btn));
+        renderRecordsOverview();
       });
     });
 
@@ -5167,6 +5365,7 @@
         showBanner('globalAlert', err.message, 'error');
       }
     }
+    window.loadMyDashboard = loadMyDashboard;
 
     document.querySelectorAll('[data-admin-rec]').forEach((btn) => {
       btn.addEventListener('click', () => {

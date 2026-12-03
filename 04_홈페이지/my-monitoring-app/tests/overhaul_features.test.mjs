@@ -80,7 +80,7 @@ test('홈페이지 UI에는 무게 게이지가 없고 신기능(신선도/수�
   assert.match(indexHtml, /id="unifiedSearchCard"/);
   assert.match(indexHtml, /id="unifiedItemSearch"/);
   assert.match(indexHtml, /상세 분석에서 전체 보기/);
-  assert.match(indexHtml, /Lv\.10\+ · 최대 5캐릭/);
+  assert.match(phase2Js, /Lv\.10\+ · 최대 5캐릭/);
 
   assert.match(phase2Js, /data-tab="assets"/);
   assert.match(phase2Js, /selectCharacter:/);

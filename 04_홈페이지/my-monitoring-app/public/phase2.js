@@ -67,13 +67,20 @@
   const buildIdentityQuery = () =>
     `&account_label=${encodeURIComponent(_selectedAccount || '계정1')}&server_name=${encodeURIComponent(_selectedServer || '')}`;
 
-  function restoreAssetsPanelToRecords() {
-    const panel = document.getElementById('recPanelAssets');
-    const anchor = document.getElementById('recPanelAssetsAnchor');
-    if (panel && anchor && panel.parentElement !== anchor) {
-      anchor.appendChild(panel);
-      const isRecordsAssetsActive = document.querySelector('[data-rec-tab="assets"]')?.classList.contains('active');
-      panel.classList.toggle('hidden', !isRecordsAssetsActive);
+  function restoreHostedPanels() {
+    const hostedRoot = document.getElementById('recordsHostedPanels');
+    const assetsAnchor = document.getElementById('recPanelAssetsAnchor');
+    const assetPanel = document.getElementById('recPanelAssets');
+    if (assetPanel && assetsAnchor && assetPanel.parentElement !== assetsAnchor) {
+      assetsAnchor.appendChild(assetPanel);
+    }
+    if (assetPanel) assetPanel.classList.add('hidden');
+    for (const id of ['recPanelSubchars', 'recPanelDaily', 'recPanelSessions']) {
+      const p = document.getElementById(id);
+      if (p) {
+        if (hostedRoot && p.parentElement !== hostedRoot) hostedRoot.appendChild(p);
+        p.classList.add('hidden');
+      }
     }
   }
 
@@ -414,6 +421,9 @@
             <button data-tab="hunt-compare" class="seg-tab" type="button">🗺 사냥터 비교</button>
             <button data-tab="equip-timeline" class="seg-tab" type="button">⚔ 장비 · 강화 타임라인</button>
             <button data-tab="compare" class="seg-tab" type="button">🤝 캐릭터 비교</button>
+            <button data-tab="subchars" class="seg-tab" type="button">👥 계정 내 부캐</button>
+            <button data-tab="daily" class="seg-tab" type="button">📅 일별 성장 요약 (30일)</button>
+            <button data-tab="sessions" class="seg-tab" type="button">⚔ 사냥 구간 · 위험도 (30일)</button>
             <button data-tab="assets" class="seg-tab" type="button">💰 자산 · 월간 보고서</button>
           </div>
           <div style="display:flex;gap:8px;align-items:center">
@@ -446,6 +456,9 @@
       const refBtn = document.getElementById('phase2RefreshBtn');
       if (refBtn) {
         refBtn.onclick = async () => {
+          if (['subchars', 'daily', 'sessions', 'assets'].includes(_activeTab)) {
+            await window.loadMyDashboard?.();
+          }
           await refreshCharSelector();
           renderTab(_activeTab);
         };
@@ -453,6 +466,38 @@
       _rootReady = true;
     }
     return root;
+  }
+
+  async function renderHostedSectionTab(panelId, title, subtitle) {
+    const el = document.getElementById('phase2-content');
+    const panel = document.getElementById(panelId);
+    if (!panel) {
+      el.innerHTML = `<p style="color:var(--muted)">${esc(title)} 패널을 찾을 수 없습니다.</p>`;
+      return;
+    }
+    const needsLoad = (
+      (panelId === 'recPanelSubchars' && !document.getElementById('mySubcharsContainer')?.innerHTML.trim()) ||
+      (panelId === 'recPanelDaily' && !document.getElementById('myDailyBody')?.innerHTML.trim()) ||
+      (panelId === 'recPanelSessions' && !document.getElementById('mySessionsBody')?.innerHTML.trim())
+    );
+    if (needsLoad && typeof window.loadMyDashboard === 'function') {
+      el.innerHTML = `<p style="color:var(--muted)">${esc(title)} 데이터를 불러오는 중...</p>`;
+      await window.loadMyDashboard();
+    }
+    el.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px">
+        <div>
+          <div style="font-size:14px;font-weight:700">${esc(title)}</div>
+          <div style="font-size:11px;color:var(--muted)">${esc(subtitle)}</div>
+        </div>
+      </div>
+      <div id="phase2HostedMount"></div>
+    `;
+    const host = document.getElementById('phase2HostedMount');
+    if (host) {
+      host.appendChild(panel);
+      panel.classList.remove('hidden');
+    }
   }
 
   function renderAssetsTab() {
@@ -481,7 +526,7 @@
   }
 
   function renderTab(name) {
-    if (name !== 'assets') restoreAssetsPanelToRecords();
+    restoreHostedPanels();
     switch (name) {
       case 'candles': return renderCandlesAndActivity();
       case 'heatmap': return renderHeatmap();
@@ -489,6 +534,9 @@
       case 'hunt-compare': return renderHuntCompare();
       case 'equip-timeline': return renderEquipTimeline();
       case 'compare': return renderCompare();
+      case 'subchars': return renderHostedSectionTab('recPanelSubchars', '👥 계정 내 부캐 (Lv.10+ · 최대 5캐릭)', '계정별 대표 외 부캐릭터 현황을 확인합니다.');
+      case 'daily': return renderHostedSectionTab('recPanelDaily', '📅 일별 성장 요약 (30일)', '최근 7일 추이와 일자별 경험치·아데나·사냥 시간 요약을 확인합니다.');
+      case 'sessions': return renderHostedSectionTab('recPanelSessions', '⚔ 사냥 구간 · 위험도 (30일)', '사냥터별 구간 기록과 경보·끊김·위험도를 확인합니다.');
       case 'assets': return renderAssetsTab();
     }
   }
@@ -1477,6 +1525,6 @@
       }
       renderTab(_activeTab);
     },
-    restoreAssetsPanel: restoreAssetsPanelToRecords,
+    restoreAssetsPanel: restoreHostedPanels,
   };
 })();

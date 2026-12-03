@@ -1,0 +1,1204 @@
+<!doctype html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>린클 서커스단 — 내 연동 · 기록 개편 배치안 (GitHub 코드 기반)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #0b111a;
+      --surface: #131c29;
+      --surface-alt: #182334;
+      --card-inner: #0f1723;
+      --border: rgba(148, 163, 184, 0.18);
+      --border-strong: rgba(148, 163, 184, 0.34);
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #d97706;
+      --accent-text: #fbbf24;
+      --green-text: #4ade80;
+      --green: #22c55e;
+      --red-text: #f87171;
+      --red: #ef4444;
+      --blue-text: #60a5fa;
+      --blue: #3b82f6;
+      --cyan-text: #38bdf8;
+      --font-sans: 'Plus Jakarta Sans', 'Apple SD Gothic Neo', 'Malgun Gothic', system-ui, sans-serif;
+      --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+    button, input { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    .mono, .num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+
+    /* Top bar matching real app */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(11, 17, 26, 0.94);
+      backdrop-filter: blur(8px);
+      border-bottom: 1px solid var(--border);
+    }
+    .topbar-inner {
+      max-width: 1440px;
+      margin: 0 auto;
+      padding: 10px 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .brand { font-size: 16px; font-weight: 800; color: var(--accent-text); letter-spacing: -0.01em; }
+    .nav-links { display: flex; gap: 6px; flex-wrap: wrap; }
+    .nav-link {
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      border-radius: 8px;
+      padding: 6px 12px;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .nav-link.active {
+      background: var(--surface-alt);
+      border-color: var(--border);
+      color: var(--text);
+    }
+
+    .container { max-width: 1440px; margin: 0 auto; padding: 18px 18px 42px; }
+
+    /* Proposal toolbar */
+    .proposal-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      background: rgba(217, 119, 6, 0.09);
+      border: 1px solid rgba(217, 119, 6, 0.38);
+      border-radius: 10px;
+      padding: 10px 14px;
+      margin-bottom: 16px;
+      font-size: 12px;
+    }
+    .proposal-bar strong { color: var(--accent-text); font-size: 13px; }
+    .proposal-actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+
+    .section-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+    }
+    .section-title { margin: 0; font-size: 21px; font-weight: 800; letter-spacing: -0.01em; }
+    .section-sub { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
+
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 15px;
+      min-width: 0;
+    }
+
+    /* Original index.html loc-pill & online-dot styles preserved faithfully */
+    .loc-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 8px;
+      border-radius: 6px;
+      background: var(--surface-alt);
+      border: 1px solid var(--border-strong);
+      color: var(--text);
+      white-space: nowrap;
+    }
+    .loc-pill.is-town {
+      background: rgba(245, 158, 11, 0.14);
+      color: var(--accent-text);
+      border-color: rgba(245, 158, 11, 0.38);
+    }
+    .loc-pill.is-hunt {
+      background: rgba(34, 197, 94, 0.14);
+      color: var(--green-text);
+      border-color: rgba(34, 197, 94, 0.38);
+    }
+    .loc-pill.is-guild {
+      color: var(--accent-text);
+      border-color: rgba(251, 191, 36, 0.3);
+      background: rgba(251, 191, 36, 0.08);
+    }
+    .loc-pill.is-off {
+      color: var(--muted);
+      background: rgba(148, 163, 184, 0.08);
+      border-color: var(--border);
+    }
+    .online-dot {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      flex: none;
+    }
+    .online-dot.is-on { background: var(--green); box-shadow: 0 0 0 2px rgba(34, 197, 94, 0.25); }
+    .online-dot.is-off { background: #64748b; }
+
+    /* Top Master Overview Block */
+    .master-card { padding: 16px; margin-bottom: 14px; }
+    .top-split {
+      display: grid;
+      grid-template-columns: minmax(420px, 1.2fr) minmax(360px, 0.8fr);
+      gap: 16px;
+      align-items: start;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+    }
+    .identity-row {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .identity-name {
+      font-size: 20px;
+      font-weight: 800;
+      letter-spacing: -0.01em;
+      margin-right: 2px;
+    }
+    .identity-meta {
+      margin-top: 7px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    /* Right-Top 24h Activity (compact & independent height) */
+    .activity-box {
+      background: var(--card-inner);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 11px 13px;
+    }
+    .activity-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 8px;
+    }
+    .activity-head h3 { margin: 0; font-size: 13px; font-weight: 700; }
+    .activity-legend { font-size: 10px; color: var(--muted); }
+    .timeline-24 {
+      display: grid;
+      grid-template-columns: repeat(24, minmax(0, 1fr));
+      gap: 3px;
+    }
+    .t-cell {
+      height: 18px;
+      border-radius: 3px;
+      background: #233043;
+      border: 1px solid rgba(148, 163, 184, 0.14);
+    }
+    .t-cell.hunt { background: #16a34a; border-color: rgba(74, 222, 128, 0.45); }
+    .t-cell.town { background: #d97706; border-color: rgba(251, 191, 36, 0.45); }
+    .t-cell.off { background: #1e293b; }
+    .t-hours {
+      display: flex;
+      justify-content: space-between;
+      margin-top: 5px;
+      font-size: 10px;
+      color: var(--muted);
+    }
+
+    /* 4 Horizontal Blocks */
+    .blocks-4 {
+      display: grid;
+      grid-template-columns: minmax(0, 1.32fr) minmax(200px, 0.68fr) minmax(0, 1.05fr) minmax(0, 1.15fr);
+      gap: 12px;
+      margin-top: 14px;
+      align-items: stretch;
+    }
+    .sub-block {
+      background: var(--card-inner);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 13px;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+    .sub-block-title {
+      margin: 0 0 11px;
+      font-size: 13px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    /* Block 1: Status + XP Bar + HP/MP Buff + Align Spectrum + Stats */
+    .lv-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+    .lv-head strong { font-size: 23px; font-weight: 800; }
+    .lv-head .xp-pct { font-size: 15px; font-weight: 700; color: var(--green-text); }
+    .xp-track {
+      height: 11px;
+      border-radius: 999px;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      overflow: hidden;
+      margin-bottom: 12px;
+    }
+    .xp-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #16a34a, #4ade80);
+      transition: width 0.25s ease;
+    }
+    .rpg-meter { margin-bottom: 9px; }
+    .rpg-meter-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+      margin-bottom: 4px;
+    }
+    .rpg-bar-track {
+      height: 9px;
+      border-radius: 999px;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      overflow: hidden;
+    }
+    .rpg-bar-fill { height: 100%; border-radius: 999px; }
+
+    /* Align spectrum restored from openCharacterDetailModal */
+    .align-box { margin: 10px 0 11px; }
+    .align-head {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11px;
+      margin-bottom: 4px;
+    }
+    .align-spectrum {
+      position: relative;
+      height: 8px;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #ef4444 0%, #64748b 50%, #38bdf8 100%);
+      border: 1px solid var(--border);
+    }
+    .align-thumb {
+      position: absolute;
+      top: -3px;
+      width: 6px;
+      height: 12px;
+      margin-left: -3px;
+      border-radius: 3px;
+      background: #fff;
+      box-shadow: 0 0 4px rgba(0,0,0,0.6);
+    }
+    .align-ends {
+      display: flex;
+      justify-content: space-between;
+      font-size: 10px;
+      color: var(--muted);
+      margin-top: 3px;
+    }
+
+    .stat-4 {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 6px;
+      margin-top: auto;
+    }
+    .stat-cell {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 6px;
+      text-align: center;
+    }
+    .stat-cell span { display: block; font-size: 10px; color: var(--muted); }
+    .stat-cell b { display: block; font-size: 13px; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    /* Block 2: Rankings (real GitHub /api/rankings categories) */
+    .rank-list {
+      display: grid;
+      gap: 8px;
+      flex: 1;
+      grid-auto-rows: 1fr;
+    }
+    .rank-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+    }
+    .rank-card small { font-size: 11px; color: var(--muted); }
+    .rank-card b { font-size: 19px; color: var(--accent-text); margin-top: 2px; }
+    .block-note { font-size: 11px; color: var(--muted); margin-top: 9px; }
+
+    /* Block 3: Equipment (clean names, no "+6 · 장비", 2-col compact + swap badge) */
+    .equip-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 6px;
+      max-height: 290px;
+      overflow-y: auto;
+    }
+    .equip-item {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 9px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 2px;
+      min-width: 0;
+    }
+    .equip-item.is-swap {
+      border-color: rgba(74, 222, 128, 0.38);
+      background: rgba(34, 197, 94, 0.06);
+    }
+    .equip-item.is-bless { border-color: rgba(56, 189, 248, 0.45); }
+    .equip-name {
+      font-size: 12px;
+      font-weight: 700;
+      overflow-wrap: anywhere;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px;
+    }
+    .swap-badge {
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--green-text);
+      flex: none;
+    }
+    .equip-slot { font-size: 10px; color: var(--muted); }
+
+    /* Block 4: Other characters */
+    .other-list {
+      display: grid;
+      gap: 6px;
+      max-height: 290px;
+      overflow-y: auto;
+    }
+    .other-row {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 4px 8px;
+      align-items: center;
+    }
+    .other-name {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 13px;
+      font-weight: 700;
+      min-width: 0;
+    }
+    .other-meta { font-size: 11px; color: var(--muted); grid-column: 1 / -1; }
+    .other-lv { font-size: 13px; font-weight: 700; color: var(--accent-text); }
+
+    /* Summary 4 Cards */
+    .summary-4 {
+      display: grid;
+      grid-template-columns: 1.55fr 1fr 1.05fr 1.05fr;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    .summary-card { padding: 14px; }
+    .summary-card h3 {
+      margin: 0 0 10px;
+      font-size: 13px;
+      font-weight: 700;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+
+    /* Single stacked adena bar (green / yellow / blue) */
+    .adena-stack {
+      display: flex;
+      height: 22px;
+      border-radius: 999px;
+      overflow: hidden;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      margin-bottom: 10px;
+    }
+    .adena-seg {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 10px;
+      font-weight: 800;
+      color: #09111b;
+      white-space: nowrap;
+      overflow: hidden;
+      transition: width 0.25s ease;
+    }
+    .seg-c1 { background: #4ade80; }
+    .seg-c2 { background: #fbbf24; }
+    .seg-sub { background: #60a5fa; }
+    .adena-row {
+      display: grid;
+      grid-template-columns: 10px 1fr auto 48px;
+      gap: 8px;
+      align-items: center;
+      padding: 5px 0;
+      font-size: 12px;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.1);
+    }
+    .adena-row:last-of-type { border-bottom: 0; }
+    .adena-dot { width: 10px; height: 10px; border-radius: 3px; }
+    .adena-sub-detail { display: block; font-size: 10px; color: var(--muted); }
+    .adena-total {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-top: 1px solid var(--border-strong);
+      margin-top: 7px;
+      padding-top: 8px;
+      font-weight: 800;
+      color: var(--accent-text);
+      font-size: 13px;
+    }
+
+    .kv-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 0;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.12);
+      font-size: 12px;
+    }
+    .kv-row:last-of-type { border-bottom: 0; }
+    .kv-sub { font-size: 10px; color: var(--muted); display: block; }
+
+    .btn-xs {
+      border: 1px solid var(--border-strong);
+      background: var(--surface-alt);
+      color: var(--text);
+      border-radius: 6px;
+      padding: 4px 9px;
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .btn-xs.active {
+      background: rgba(217, 119, 6, 0.2);
+      border-color: var(--accent-text);
+      color: var(--accent-text);
+    }
+    .btn-xs.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    .btn-group { display: inline-flex; gap: 4px; }
+
+    /* Bottom Single Table: 캐릭터 현황 (다계정) */
+    .table-head-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
+    .table-head-row h3 { margin: 0; font-size: 15px; font-weight: 700; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; min-width: 980px; font-size: 12px; }
+    th, td { padding: 10px 9px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
+    th { color: var(--muted); font-weight: 600; font-size: 11px; background: var(--card-inner); }
+    .num-col { text-align: right; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+    .memo-input {
+      width: 155px;
+      background: var(--bg);
+      border: 1px solid var(--border-strong);
+      border-radius: 6px;
+      padding: 6px 8px;
+      font-size: 12px;
+      color: var(--text);
+    }
+    .memo-input:focus { border-color: var(--accent-text); outline: none; }
+
+    /* Architecture diff note card */
+    .arch-card {
+      margin-top: 16px;
+      background: var(--card-inner);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 13px 15px;
+      font-size: 12px;
+    }
+    .arch-card h4 { margin: 0 0 8px; font-size: 13px; color: var(--accent-text); }
+    .arch-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 10px;
+    }
+    .arch-item {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 9px 11px;
+    }
+    .arch-item b { display: block; margin-bottom: 3px; font-size: 12px; }
+    .arch-item span { color: var(--muted); font-size: 11px; }
+
+    @media (max-width: 1280px) {
+      .blocks-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .summary-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 920px) {
+      .top-split { grid-template-columns: 1fr; }
+      .blocks-4 { grid-template-columns: 1fr; }
+      .summary-4 { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">린클 서커스단</div>
+      <nav class="nav-links" aria-label="주요 메뉴">
+        <button class="nav-link" type="button">공지사항</button>
+        <button class="nav-link" type="button">자유게시판</button>
+        <button class="nav-link" type="button">단원 랭킹</button>
+        <button class="nav-link active" type="button">내 연동 · 기록</button>
+        <button class="nav-link" type="button">📊 상세 분석 (부캐 · 일별 · 사냥구간 통합)</button>
+      </nav>
+      <div class="proposal-actions">
+        <button class="btn-xs" id="toggleScenarioBtn" type="button">예시 다계정 · 버프 상태 전환</button>
+        <button class="btn-xs primary" id="downloadHtmlBtn" type="button">HTML 파일 저장</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="proposal-bar">
+      <div>
+        <strong>GitHub 코드 기준 개편 배치안</strong>
+        <span style="color:var(--muted); margin-left:8px;">실제 GitHub 소스(`index.html`, `phase2.js`, `src/app.js`) 데이터 구조와 CSS 규칙을 반영한 미리보기입니다.</span>
+      </div>
+      <div class="proposal-actions">
+        <a class="btn-xs" href="/">실제 포털로 이동</a>
+      </div>
+    </div>
+
+    <div class="section-head">
+      <div>
+        <h2 class="section-title">내 연동 · 다계정 요약 대시보드</h2>
+        <p class="section-sub">대표 캐릭터 상태와 최근 24시간 활동, 랭킹·장비·보유 캐릭터 및 통합 아데나를 한 화면에서 확인합니다.</p>
+      </div>
+    </div>
+
+    <!-- TOP MASTER PANEL -->
+    <section class="panel master-card">
+      <!-- Top Row: Left Identity (with original loc-pill badges) + Right 24h Activity -->
+      <div class="top-split">
+        <div>
+          <div class="identity-row" id="identityRow"></div>
+          <div class="identity-meta" id="identityMeta"></div>
+        </div>
+
+        <section class="activity-box">
+          <div class="activity-head">
+            <h3>⏱ 최근 24시간 활동</h3>
+            <span class="activity-legend">🟩 사냥 기록 · 🟧 현재 마을 · ⬛ 기록 없음</span>
+          </div>
+          <div class="timeline-24" id="timeline24"></div>
+          <div class="t-hours"><span>00시</span><span>06시</span><span>12시</span><span>18시</span><span>현재</span></div>
+        </section>
+      </div>
+
+      <!-- 4 Horizontal Blocks -->
+      <div class="blocks-4">
+        <!-- Block 1: Character Status -->
+        <section class="sub-block">
+          <h3 class="sub-block-title">🧙 캐릭터 상태</h3>
+          <div class="lv-head">
+            <strong id="charLv">Lv.44</strong>
+            <span class="xp-pct mono" id="charXpPct">58.1433%</span>
+          </div>
+          <div class="xp-track" title="레벨 내 경험치 진행률">
+            <div class="xp-fill" id="xpFill" style="width: 58.1433%;"></div>
+          </div>
+
+          <div class="rpg-meter">
+            <div class="rpg-meter-head">
+              <span id="hpLabel" style="color:var(--muted)">HP</span>
+              <b class="mono" id="hpVal">356 / 356</b>
+            </div>
+            <div class="rpg-bar-track">
+              <div class="rpg-bar-fill" id="hpBar" style="width:100%; background:var(--red);"></div>
+            </div>
+          </div>
+
+          <div class="rpg-meter">
+            <div class="rpg-meter-head">
+              <span id="mpLabel" style="color:var(--muted)">MP</span>
+              <b class="mono" id="mpVal">178 / 112</b>
+            </div>
+            <div class="rpg-bar-track">
+              <div class="rpg-bar-fill" id="mpBar" style="width:100%; background:var(--blue);"></div>
+            </div>
+          </div>
+
+          <div class="align-box">
+            <div class="align-head">
+              <span style="color:var(--muted)" id="alignLabel">성향 (NEUTRAL)</span>
+              <b class="mono" id="alignVal">0 · PK 0</b>
+            </div>
+            <div class="align-spectrum"><div class="align-thumb" id="alignThumb" style="left:50%;"></div></div>
+            <div class="align-ends"><span>카오틱 -32,768</span><span>0</span><span>라우풀 +32,767</span></div>
+          </div>
+
+          <div class="stat-4" id="stat4"></div>
+        </section>
+
+        <!-- Block 2: Rankings (real /api/rankings keys) -->
+        <section class="sub-block">
+          <h3 class="sub-block-title">🏆 랭킹</h3>
+          <div class="rank-list" id="rankList"></div>
+          <div class="block-note">홈페이지 단원 랭킹 기준 (비공개/미집계 시 임의 숫자 미표시)</div>
+        </section>
+
+        <!-- Block 3: Equipment + Inventory Swap (+4+) -->
+        <section class="sub-block">
+          <h3 class="sub-block-title">
+            <span>⚔ 계정1 대표 착용 장비</span>
+            <span class="mono" style="font-size:11px; color:var(--accent-text);" id="equipEnhanceSum">강화합 +36</span>
+          </h3>
+          <div class="equip-grid" id="equipGrid"></div>
+          <div class="block-note">중복 `+강화 · 장비` 제거 · 인벤 +4 이상 장비는 <b style="color:var(--green-text)">(스왑)</b> 표시</div>
+        </section>
+
+        <!-- Block 4: Other Characters -->
+        <section class="sub-block">
+          <h3 class="sub-block-title">👥 대표 외 보유 캐릭터</h3>
+          <div class="other-list" id="otherList"></div>
+        </section>
+      </div>
+    </section>
+
+    <!-- SUMMARY 4 CARDS -->
+    <section class="summary-4">
+      <!-- Card 1: Combined Adena (1 single stacked bar + account1/2 inv+wh + subchars + total) -->
+      <section class="panel summary-card">
+        <h3>
+          <span>💰 다계정 · 부캐 아데나 통합 분포</span>
+          <span class="mono" style="font-size:11px; color:var(--muted);" id="adenaShareTitle">단일 막대 점유율</span>
+        </h3>
+        <div class="adena-stack" id="adenaStack"></div>
+        <div id="adenaLegend"></div>
+        <div class="adena-total">
+          <span>최종 총합</span>
+          <span class="mono" id="adenaGrandTotal">0</span>
+        </div>
+      </section>
+
+      <!-- Card 2: Today Growth -->
+      <section class="panel summary-card">
+        <h3><span>📈 오늘 대표 캐릭터 성장</span></h3>
+        <div id="growthBox"></div>
+      </section>
+
+      <!-- Card 3: Hunt / Rest / Offline (10-min + exp rule) -->
+      <section class="panel summary-card">
+        <h3><span>🏠 대표 캐릭터 사냥 / 휴식</span></h3>
+        <div id="huntStateBox"></div>
+        <div class="block-note">최근 10분 내 기록 + 경험치 증가 여부 · 미접속 구분</div>
+      </section>
+
+      <!-- Card 4: Level-Up ETA (3d / 7d toggle, uses available days immediately) -->
+      <section class="panel summary-card">
+        <h3>
+          <span>🎯 레벨업 예상</span>
+          <span class="btn-group">
+            <button class="btn-xs active" type="button" data-eta-days="3">3일</button>
+            <button class="btn-xs" type="button" data-eta-days="7">7일</button>
+          </span>
+        </h3>
+        <div id="etaBox"></div>
+        <div class="block-note" id="etaNote">선택 기간 내 확보된 기록만으로 즉시 계산</div>
+      </section>
+    </section>
+
+    <!-- BOTTOM SINGLE TABLE: 캐릭터 현황 (다계정) -->
+    <section class="panel">
+      <div class="table-head-row">
+        <div>
+          <h3>캐릭터 현황 (다계정)</h3>
+          <div class="section-sub">임시 메모는 `summary_memo`만 단독 편집(득템 문자열 혼합 제거) · 사냥터는 간결하게 장소명만 표시</div>
+        </div>
+        <span class="loc-pill">부캐 · 일별 요약 · 사냥 구간 · 자산 비교 → 📊 상세 분석으로 통합</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>구분</th>
+              <th>캐릭터 · 서버</th>
+              <th class="num-col">레벨 (%)</th>
+              <th class="num-col">인벤 / 창고 / 합산 아데나</th>
+              <th>사냥터 · 시간당</th>
+              <th class="num-col">오늘 성장</th>
+              <th>HP / MP</th>
+              <th>한 줄 메모</th>
+              <th>최근 갱신</th>
+              <th>관리</th>
+            </tr>
+          </thead>
+          <tbody id="recordsTableBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- GitHub Alignment Summary -->
+    <section class="arch-card">
+      <h4>GitHub 코드(`public/index.html` · `public/phase2.js` · `src/app.js`) 대조 및 개선 포인트</h4>
+      <div class="arch-grid">
+        <div class="arch-item">
+          <b>1. 원래 상세 모달(`openCharacterDetailModal`) 규칙 복원</b>
+          <span>`● 접속 중` 녹색 `.loc-pill.is-hunt`, `🏠 마을/대기` 노란 `.loc-pill.is-town`, `[혈맹]`·`클래스` 작은 네모 블록, HP/MP `(버프 +XX)` 색상·게이지, `성향 스펙트럼 바`를 그대로 이식했습니다.</span>
+        </div>
+        <div class="arch-item">
+          <b>2. GitHub 실제 API 키와 일치시킨 4블록</b>
+          <span>`🏆 랭킹`은 임의 명칭 대신 실제 `/api/rankings`의 `단원 포인트 · 대표 레벨 · 오늘 경험치`를 사용하고, `⚔ 착용 장비`는 2열 그리드로 10~14개 장비와 `+4 이상 (스왑)`을 수용합니다.</span>
+        </div>
+        <div class="arch-item">
+          <b>3. 아데나 통합 · 3일/7일 예상 · 10분 사냥 판정</b>
+          <span>아데나는 계정1·계정2 각각의 `인벤 + 창고` 내역과 부캐 합을 1개 누적 막대(%)로 표시하고, 레벨업 예상은 데이터 부족 대기 문구 없이 확보된 일수로 즉시 계산합니다.</span>
+        </div>
+        <div class="arch-item">
+          <b>4. 중복 탭 정리 & 한 줄 메모 분리</b>
+          <span>`계정 내 부캐`, `일별 요약`, `사냥 구간`, `자산 비교` 탭은 `📊 상세 분석`에 통합하여 하단을 `캐릭터 현황 (다계정)` 단일 표로 정리하고, 메모란에 `highlight_items`가 섞이지 않게 분리했습니다.</span>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    (function () {
+      'use strict';
+
+      const fmt = (n) => (n == null || !Number.isFinite(Number(n)) ? '-' : Math.round(Number(n)).toLocaleString('ko-KR'));
+      const fmtSigned = (n) => (n == null || !Number.isFinite(Number(n)) ? '-' : `${Number(n) > 0 ? '+' : ''}${Math.round(Number(n)).toLocaleString('ko-KR')}`);
+
+      const SCENARIOS = {
+        liveLike: {
+          label: '실제 수집 예시 (계정1 활성 · HP/MP 버프)',
+          main: {
+            character_name: '국민의힘',
+            guild_name: '은원',
+            character_class: '요정',
+            party_name: '',
+            server_name: '데포로쥬',
+            account_label: '계정1',
+            is_online: 1,
+            location: '기란 마을',
+            is_town: true,
+            minutes_ago: 4,
+            recent_exp_gained: false,
+            login_time: '12. 03. 오전 09:54',
+            logout_time: '-',
+            level: 44,
+            exp_percent: 58.1433,
+            now_hp: 392,
+            max_hp: 356,
+            now_mp: 178,
+            max_mp: 112,
+            align: 'LAWFUL',
+            align_point: 18420,
+            pk_count: 0,
+            ac: -54,
+            mr: 62,
+            equip_enhance_sum: 36,
+            inven_adena: 62620,
+            warehouse_adena: 883835,
+            exp_per_hour: 0,
+            today_exp_percent: 0.42,
+            today_exp_gain: 184200,
+            summary_memo: '저녁 물약 보충 후 기란 대기',
+            updated_at: '12.04 01:00',
+          },
+          account2: {
+            character_name: '심리전',
+            server_name: '데포로쥬',
+            account_label: '계정2',
+            is_online: 1,
+            location: '버땅',
+            is_town: false,
+            minutes_ago: 3,
+            recent_exp_gained: true,
+            level: 42,
+            exp_percent: 71.2014,
+            now_hp: 410,
+            max_hp: 410,
+            now_mp: 95,
+            max_mp: 95,
+            inven_adena: 124500,
+            warehouse_adena: 285500,
+            exp_per_hour: 142000,
+            today_exp_percent: 0.68,
+            today_exp_gain: 215000,
+            summary_memo: '버땅 자동 사냥 중',
+            updated_at: '12.04 01:02',
+          },
+          rankings: [
+            { label: '단원 포인트', value: '3위' },
+            { label: '대표 레벨', value: '2위' },
+            { label: '오늘 경험치', value: '4위' },
+          ],
+          equipment: [
+            { name: '+6 장궁', slot: '무기' },
+            { name: '+6 엘름의 축복', slot: '투구', bless: '축복' },
+            { name: '+4 요정족 티셔츠', slot: '티셔츠' },
+            { name: '+4 보호 망토', slot: '망토' },
+            { name: '+4 요정족 판금 갑옷', slot: '갑옷' },
+            { name: '+4 강철 장갑', slot: '장갑' },
+            { name: '+4 강철 부츠', slot: '부츠' },
+            { name: '+4 민첩의 반지', slot: '반지', swap: true },
+            { name: '+5 마법 망토', slot: '인벤 보관', swap: true },
+          ],
+          others: [
+            { name: '심리전', account: '계정2', server: '데포로쥬', guild: '은원', cls: '군주', lv: 42, online: 1 },
+            { name: '보조요정', account: '계정1', server: '데포로쥬', guild: '무소속', cls: '요정', lv: 35, online: 0 },
+            { name: '창고캐릭', account: '계정1', server: '데포로쥬', guild: '무소속', cls: '마법사', lv: 18, online: 0 },
+          ],
+          subAdenaSum: 190000,
+          dailyPctHistory: [
+            { char: '국민의힘', lv: 44, expPct: 58.1433, days3: [0.38, 0.42], days7: [0.31, 0.35, 0.40, 0.38, 0.42] },
+            { char: '심리전', lv: 42, expPct: 71.2014, days3: [0.64, 0.68], days7: [0.55, 0.60, 0.64, 0.68] },
+          ],
+        },
+        singleOffline: {
+          label: '오프라인 · 비공개 랭킹 · 단일 계정 예시',
+          main: {
+            character_name: '국민의힘',
+            guild_name: '은원',
+            character_class: '요정',
+            party_name: '',
+            server_name: '데포로쥬',
+            account_label: '계정1',
+            is_online: 0,
+            location: '기란 마을',
+            is_town: true,
+            minutes_ago: 38,
+            recent_exp_gained: false,
+            login_time: '12. 03. 오전 09:54',
+            logout_time: '12. 03. 오후 11:20',
+            level: 44,
+            exp_percent: 58.1433,
+            now_hp: 356,
+            max_hp: 356,
+            now_mp: 178,
+            max_mp: 112,
+            align: 'NEUTRAL',
+            align_point: 0,
+            pk_count: 0,
+            ac: null,
+            mr: null,
+            equip_enhance_sum: 36,
+            inven_adena: 62620,
+            warehouse_adena: 883835,
+            exp_per_hour: 0,
+            today_exp_percent: 0.0,
+            today_exp_gain: 0,
+            summary_memo: '',
+            updated_at: '12.03 23:20',
+          },
+          account2: null,
+          rankings: [
+            { label: '단원 포인트', value: '비공개' },
+            { label: '대표 레벨', value: '비공개' },
+            { label: '오늘 경험치', value: '비공개' },
+          ],
+          equipment: [
+            { name: '+6 장궁', slot: '무기' },
+            { name: '+6 엘름의 축복', slot: '투구' },
+            { name: '+4 요정족 티셔츠', slot: '티셔츠' },
+            { name: '+4 보호 망토', slot: '망토' },
+          ],
+          others: [
+            { name: '보조요정', account: '계정1', server: '데포로쥬', guild: '무소속', cls: '요정', lv: 35, online: 0 },
+          ],
+          subAdenaSum: 0,
+          dailyPctHistory: [
+            { char: '국민의힘', lv: 44, expPct: 58.1433, days3: [0.42], days7: [0.35, 0.42] },
+          ],
+        },
+      };
+
+      let scenarioKey = 'liveLike';
+      let etaDays = 3;
+
+      function renderAll() {
+        const sc = SCENARIOS[scenarioKey];
+        const m = sc.main;
+
+        // 1. Identity header using exact openCharacterDetailModal .loc-pill rules
+        const onPill = m.is_online === 1
+          ? '<span class="loc-pill is-hunt"><span class="online-dot is-on"></span>접속 중</span>'
+          : '<span class="loc-pill is-off"><span class="online-dot is-off"></span>오프라인</span>';
+        const locPill = m.is_town
+          ? `<span class="loc-pill is-town">🏠 마을/대기 · ${m.location}</span>`
+          : `<span class="loc-pill is-hunt">⚔ 사냥 중 · ${m.location}</span>`;
+
+        document.getElementById('identityRow').innerHTML = `
+          <span class="identity-name">${m.character_name}</span>
+          ${m.guild_name ? `<span class="loc-pill is-guild">[${m.guild_name}]</span>` : ''}
+          ${m.party_name ? `<span class="loc-pill">파티 ${m.party_name}</span>` : ''}
+          ${m.character_class ? `<span class="loc-pill">${m.character_class}</span>` : ''}
+          ${onPill}
+          ${locPill}
+        `;
+        document.getElementById('identityMeta').textContent =
+          `${m.server_name} · ${m.account_label} · 로그인 ${m.login_time} · 로그아웃 ${m.logout_time}`;
+
+        // 2. 24h timeline
+        const pattern = ['town','hunt','hunt','hunt','town','town','off','off','hunt','hunt','hunt','off','off','off','hunt','hunt','hunt','hunt','town','off','off','hunt','hunt', m.is_online ? (m.is_town ? 'town' : 'hunt') : 'off'];
+        document.getElementById('timeline24').innerHTML = pattern
+          .map((cls, idx) => `<span class="t-cell ${cls}" title="${String(idx).padStart(2, '0')}시"></span>`)
+          .join('');
+
+        // 3. Block 1: Status + XP Gauge + HP/MP Buff + Align Spectrum + Stats
+        document.getElementById('charLv').textContent = `Lv.${m.level}`;
+        document.getElementById('charXpPct').textContent = `${m.exp_percent.toFixed(4)}%`;
+        document.getElementById('xpFill').style.width = `${Math.min(100, Math.max(0, m.exp_percent))}%`;
+
+        const hpOver = m.now_hp > m.max_hp;
+        const hpPct = Math.min(100, (m.now_hp / m.max_hp) * 100);
+        document.getElementById('hpLabel').innerHTML = `HP ${hpOver ? `<b style="color:var(--green-text)">(버프 +${fmt(m.now_hp - m.max_hp)})</b>` : ''}`;
+        document.getElementById('hpVal').textContent = `${fmt(m.now_hp)} / ${fmt(m.max_hp)}`;
+        const hpBar = document.getElementById('hpBar');
+        hpBar.style.width = `${hpPct}%`;
+        hpBar.style.background = hpOver ? '#22c55e' : '#ef4444';
+
+        const mpOver = m.now_mp > m.max_mp;
+        const mpPct = Math.min(100, (m.now_mp / m.max_mp) * 100);
+        document.getElementById('mpLabel').innerHTML = `MP ${mpOver ? `<b style="color:#38bdf8">(버프 +${fmt(m.now_mp - m.max_mp)})</b>` : ''}`;
+        document.getElementById('mpVal').textContent = `${fmt(m.now_mp)} / ${fmt(m.max_mp)}`;
+        document.getElementById('mpBar').style.width = `${mpPct}%`;
+
+        const alignPct = Math.max(0, Math.min(100, ((m.align_point + 32768) / 65535) * 100));
+        document.getElementById('alignLabel').textContent = `성향 (${m.align})`;
+        document.getElementById('alignVal').textContent = `${fmtSigned(m.align_point)} · PK ${m.pk_count ?? '-'}`;
+        document.getElementById('alignThumb').style.left = `${alignPct}%`;
+
+        document.getElementById('stat4').innerHTML = [
+          ['AC', m.ac ?? '-'],
+          ['MR', m.mr ?? '-'],
+          ['강화합', `+${m.equip_enhance_sum}`],
+          ['파티', m.party_name || '-'],
+        ].map(([k, v]) => `<div class="stat-cell"><span>${k}</span><b class="mono">${v}</b></div>`).join('');
+
+        // 4. Block 2: Rankings
+        document.getElementById('rankList').innerHTML = sc.rankings
+          .map((rk) => `<div class="rank-card"><small>${rk.label}</small><b class="mono">${rk.value}</b></div>`)
+          .join('');
+
+        // 5. Block 3: Equipment (no redundant "+6 · 장비")
+        document.getElementById('equipEnhanceSum').textContent = `강화합 +${m.equip_enhance_sum}`;
+        document.getElementById('equipGrid').innerHTML = sc.equipment.map((eq) => `
+          <div class="equip-item ${eq.swap ? 'is-swap' : ''} ${eq.bless === '축복' ? 'is-bless' : ''}">
+            <div class="equip-name">
+              <span>${eq.name}</span>
+              ${eq.swap ? '<span class="swap-badge">(스왑)</span>' : ''}
+            </div>
+            <div class="equip-slot">${eq.slot}${eq.bless ? ` · ${eq.bless}` : ''}</div>
+          </div>
+        `).join('');
+
+        // 6. Block 4: Other Characters
+        document.getElementById('otherList').innerHTML = sc.others.map((ch) => `
+          <div class="other-row">
+            <div class="other-name">
+              <span class="online-dot ${ch.online ? 'is-on' : 'is-off'}"></span>
+              <span>${ch.name}</span>
+              <span class="loc-pill" style="padding:1px 6px;font-size:10px;">${ch.account}</span>
+            </div>
+            <span class="other-lv mono">Lv.${ch.lv}</span>
+            <div class="other-meta">${ch.server} · ${ch.guild} · ${ch.cls}</div>
+          </div>
+        `).join('');
+
+        // 7. Summary Card 1: Single stacked bar Adena distribution
+        const c1Inven = m.inven_adena || 0;
+        const c1Wh = m.warehouse_adena || 0;
+        const c1Sum = c1Inven + c1Wh;
+        const c2Inven = sc.account2 ? sc.account2.inven_adena : null;
+        const c2Wh = sc.account2 ? sc.account2.warehouse_adena : null;
+        const c2Sum = sc.account2 ? (c2Inven + c2Wh) : 0;
+        const subSum = sc.subAdenaSum || 0;
+        const grandTotal = c1Sum + c2Sum + subSum;
+
+        const segments = [
+          { cls: 'seg-c1', color: '#4ade80', label: '계정1 대표 합', sub: `인벤 ${fmt(c1Inven)} + 창고 ${fmt(c1Wh)}`, val: c1Sum, active: c1Sum > 0 },
+          { cls: 'seg-c2', color: '#fbbf24', label: '계정2 대표 합', sub: sc.account2 ? `인벤 ${fmt(c2Inven)} + 창고 ${fmt(c2Wh)}` : '미연동', val: c2Sum, active: c2Sum > 0 },
+          { cls: 'seg-sub', color: '#60a5fa', label: '부캐 전체 합', sub: '계정1·계정2 보유 부캐', val: subSum, active: subSum > 0 },
+        ];
+        document.getElementById('adenaStack').innerHTML = segments
+          .filter((s) => s.active && grandTotal > 0)
+          .map((s) => {
+            const pct = (s.val / grandTotal) * 100;
+            return `<div class="adena-seg ${s.cls}" style="width:${pct.toFixed(2)}%">${pct >= 10 ? pct.toFixed(1) + '%' : ''}</div>`;
+          }).join('');
+        document.getElementById('adenaLegend').innerHTML = segments.map((s) => {
+          const pctStr = s.active && grandTotal > 0 ? `${((s.val / grandTotal) * 100).toFixed(1)}%` : '—';
+          return `<div class="adena-row">
+            <span class="adena-dot" style="background:${s.color}"></span>
+            <div><span>${s.label}</span><span class="adena-sub-detail">${s.sub}</span></div>
+            <b class="mono">${s.active ? fmt(s.val) : '미집계'}</b>
+            <span class="mono" style="text-align:right;font-weight:700;color:${s.color}">${pctStr}</span>
+          </div>`;
+        }).join('');
+        document.getElementById('adenaGrandTotal').textContent = fmt(grandTotal);
+
+        // 8. Summary Card 2: Today Growth
+        const mains = [m, sc.account2].filter(Boolean);
+        document.getElementById('growthBox').innerHTML = mains.map((r) => `
+          <div class="kv-row">
+            <div><b>${r.account_label} · ${r.character_name}</b><span class="kv-sub">${fmt(r.today_exp_gain)} EXP</span></div>
+            <b class="mono" style="color:var(--green-text)">+${r.today_exp_percent.toFixed(2)}%</b>
+          </div>
+        `).join('');
+
+        // 9. Summary Card 3: Hunt / Rest / Offline (10-min + exp delta rule)
+        document.getElementById('huntStateBox').innerHTML = mains.map((r) => {
+          let label = '미접속';
+          let color = 'var(--muted)';
+          if (r.is_online === 1 && r.minutes_ago <= 10) {
+            if (r.recent_exp_gained) {
+              label = `사냥중 · ${r.location}`;
+              color = 'var(--green-text)';
+            } else {
+              label = `휴식중 · ${r.location}`;
+              color = 'var(--accent-text)';
+            }
+          }
+          return `<div class="kv-row">
+            <b>${r.character_name}</b>
+            <b style="color:${color}">${label}</b>
+          </div>`;
+        }).join('');
+
+        // 10. Summary Card 4: Level-Up ETA (3d / 7d, immediate calc on available days)
+        document.getElementById('etaBox').innerHTML = sc.dailyPctHistory.map((item) => {
+          const arr = etaDays === 3 ? item.days3 : item.days7;
+          const avg = arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 0;
+          let etaStr = '성장 기록 대기';
+          if (avg > 0) {
+            const daysLeft = Math.max(1, Math.ceil((100 - item.expPct) / avg));
+            const dt = new Date(2026, 11, 4);
+            dt.setDate(dt.getDate() + daysLeft);
+            etaStr = `${dt.getMonth() + 1}월 ${dt.getDate()}일 (${daysLeft}일 후)`;
+          }
+          return `<div class="kv-row">
+            <div><b>${item.char} Lv.${item.lv}</b><span class="kv-sub">확보된 ${arr.length}일 평균 +${avg.toFixed(2)}%/일</span></div>
+            <b class="mono" style="color:var(--accent-text)">${etaStr}</b>
+          </div>`;
+        }).join('');
+
+        // 11. Bottom Table: 캐릭터 현황 (다계정)
+        document.getElementById('recordsTableBody').innerHTML = mains.map((r, idx) => {
+          const hpOverRow = r.now_hp > r.max_hp;
+          const mpOverRow = r.now_mp > r.max_mp;
+          const totalAd = (r.inven_adena || 0) + (r.warehouse_adena || 0);
+          return `<tr>
+            <td>${r.account_label} · 대표</td>
+            <td>
+              <div style="display:flex;align-items:center;gap:6px;font-weight:700;">
+                <span class="online-dot ${r.is_online ? 'is-on' : 'is-off'}"></span>
+                <span>${r.character_name}</span>
+              </div>
+              <div style="font-size:11px;color:var(--muted)">${r.server_name}</div>
+            </td>
+            <td class="num-col">Lv.${r.level} (${r.exp_percent.toFixed(4)}%)</td>
+            <td class="num-col">${fmt(r.inven_adena)} / ${fmt(r.warehouse_adena)} · 합 ${fmt(totalAd)}</td>
+            <td>
+              <span class="loc-pill ${r.is_town ? 'is-town' : 'is-hunt'}">${r.location}</span>
+              ${r.exp_per_hour ? `<div class="mono" style="font-size:11px;color:var(--muted);margin-top:2px;">${fmt(r.exp_per_hour)} EXP/h</div>` : ''}
+            </td>
+            <td class="num-col" style="color:var(--green-text)">+${r.today_exp_percent.toFixed(2)}%</td>
+            <td style="font-size:11px;color:var(--muted)" class="mono">
+              HP ${fmt(r.now_hp)}/${fmt(r.max_hp)}${hpOverRow ? ` (+${fmt(r.now_hp - r.max_hp)})` : ''} ·
+              MP ${fmt(r.now_mp)}/${fmt(r.max_mp)}${mpOverRow ? ` (+${fmt(r.now_mp - r.max_mp)})` : ''}
+            </td>
+            <td><input class="memo-input" type="text" maxlength="300" value="${r.summary_memo}" placeholder="한 줄 메모 입력" /></td>
+            <td style="color:var(--muted)">${r.updated_at}</td>
+            <td><button class="btn-xs" type="button">수정</button> <button class="btn-xs" type="button">삭제</button></td>
+          </tr>`;
+        }).join('');
+      }
+
+      document.querySelectorAll('[data-eta-days]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          etaDays = Number(btn.dataset.etaDays);
+          document.querySelectorAll('[data-eta-days]').forEach((b) => b.classList.toggle('active', b === btn));
+          renderAll();
+        });
+      });
+
+      document.getElementById('toggleScenarioBtn').addEventListener('click', () => {
+        scenarioKey = scenarioKey === 'liveLike' ? 'singleOffline' : 'liveLike';
+        renderAll();
+      });
+
+      document.getElementById('downloadHtmlBtn').addEventListener('click', () => {
+        const html = '<!doctype html>\n' + document.documentElement.outerHTML;
+        const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = '내연동기록_개편배치안.html';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+      });
+
+      renderAll();
+    })();
+  </script>
+</body>
+</html>
