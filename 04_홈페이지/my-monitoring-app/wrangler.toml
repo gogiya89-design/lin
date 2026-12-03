@@ -1,0 +1,18 @@
+name = "lin"
+main = "src/worker.js"
+compatibility_date = "2025-02-01"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+
+# 1. Cloudflare D1 생성 후 아래 database_id를 발급받은 ID로 교체하세요:
+#    npx wrangler d1 create circus-db
+[[d1_databases]]
+binding = "DB"
+database_name = "circus-db"
+database_id = "5714a084-c923-4d40-bc93-5cc33cc76b0b"
+
+# 매일 새벽 4시(KST, UTC 19:00) 자유게시판 30일 경과 글·댓글 자동 삭제
+[triggers]
+crons = ["0 19 * * *"]

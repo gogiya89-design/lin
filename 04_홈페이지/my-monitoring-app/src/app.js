@@ -1,0 +1,4870 @@
+import { Hono } from 'hono';
+import { hashPassword, randomToken, sha256Hex, verifyPassword } from './crypto.js';
+import { calculateCharacterAssetValuation } from './asset_valuation.js';
+import { normalizeAssetSnapshot, diffAssetSnapshots, analyzeAssetValueChange, buildAssetTrendSeries } from './asset_history.js';
+
+const CONSENT_INFO_NOTICE = '가입은 서커스단장이 직접 승인해야 로그인이 가능하고 반려 처리될 수 있습니다. 한줄메모를 남겨 누구인지 혹은 요청사항을 기재하여 주시기 바랍니다.';
+
+const CONSENT_CHECKBOX_1 = '홈페이지 서비스 및 프로그램 개선 등 각종 사유로 정보 수집 및 이용권한을 운영진에게도 공유하는 것에 대해 동의합니다.';
+
+const CONSENT_CHECKBOX_2 = '그 외에도 법적인 부분에서 불가능한 것을 제외한 운영진의 판단에 의해 정보건 이용불가처리건 뭐든 그냥 다 동의합니다.';
+
+const FREE_RETENTION_DAYS = 30;
+const SESSION_TTL_DAYS = 30;
+const SESSION_COOKIE_NAME = 'circus_session';
+const MAX_LOGIN_FAILURES = 5;
+const LOGIN_LOCK_MINUTES = 5;
+const CURRENT_SCHEMA_VERSION = '22';
+const MAX_ATTACHMENT_BYTES = 512 * 1024;
+const REFERRAL_TARGET_DAYS = 30;
+const REFERRAL_REWARD_POINTS = 100;
+const BONE_HELMET_THRESHOLDS = [0, 7, 15, 30, 60, 100, 200, 350, 600, 1000];
+
+const VALID_MONITOR_STATES = new Set([
+  'normal', 'warning', 'disconnected', 'login_needed', 'stagnant',
+]);
+
+const VALID_RISK_LEVELS = new Set(['safe', 'caution', 'danger']);
+
+const migratedDbs = new WeakSet();
+
+function nowIso() { return new Date().toISOString(); }
+
+function addDaysIso(days) { return new Date(Date.now() + days * 86400_000).toISOString(); }
+
+function addMinutesIso(minutes) { return new Date(Date.now() + minutes * 60_000).toISOString(); }
+
+function kstDateStr(offsetDays = 0) {
+  const ms = Date.now() + 9 * 3600_000 + offsetDays * 86400_000;
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
+function toIntOrNull(val) {
+  if (val === null || val === undefined || val === '') return null;
+  const n = Number(val);
+  return Number.isFinite(n) ? Math.round(n) : null;
+}
+
+function toFloatOrNull(val, decimals = 4) {
+  if (val === null || val === undefined || val === '') return null;
+  const n = Number(val);
+  return Number.isFinite(n) ? Number(n.toFixed(decimals)) : null;
+}
+
+function toBoolIntOrNull(val) {
+  if (val === null || val === undefined || val === '') return null;
+  if (typeof val === 'boolean') return val ? 1 : 0;
+  if (typeof val === 'number') return Number.isFinite(val) ? (val ? 1 : 0) : null;
+  const s = String(val).trim().toLowerCase();
+  if (s === '1' || s === 'true' || s === 'yes') return 1;
+  if (s === '0' || s === 'false' || s === 'no') return 0;
+  return null;
+}
+
+function isTownLocation(loc) {
+  return /마을|아지트|여관|광장/i.test(String(loc || '').trim());
+}
+
+function isValidHuntName(loc) {
+  const s = String(loc || '').trim();
+  if (!s || s === '사냥터 미지정' || s === '사냥터 미입력' || s === '(미지정)') return false;
+  return !isTownLocation(s);
+}
+
+function cleanSnapshotItem(it) {
+  if (typeof it === 'string') return it.slice(0, 120);
+  if (!it || typeof it !== 'object') return null;
+  const out = { name: String(it.name || '').trim().slice(0, 100) };
+  if (!out.name) return null;
+  if (it.quantity !== undefined && it.quantity !== null) out.quantity = Math.max(0, toIntOrNull(it.quantity) ?? 1);
+  if (it.enchant !== undefined && it.enchant !== null) out.enchant = toIntOrNull(it.enchant);
+  if (it.bless) out.bless = String(it.bless).trim().slice(0, 16);
+  if (it.bless_code !== undefined && it.bless_code !== null) out.bless_code = toIntOrNull(it.bless_code);
+  if (it.category) out.category = String(it.category).trim().slice(0, 40);
+  if (it.body_part) out.body_part = String(it.body_part).trim().slice(0, 40);
+  if (it.base_name) out.base_name = String(it.base_name).trim().slice(0, 100);
+  if (it.item_key) out.item_key = String(it.item_key).trim().slice(0, 80);
+  if (it.identity_version !== undefined && it.identity_version !== null) out.identity_version = Math.max(1, toIntOrNull(it.identity_version) ?? 1);
+  if (it.item_id !== undefined && it.item_id !== null && String(it.item_id).trim()) out.item_id = String(it.item_id).trim().slice(0, 80);
+  if (it.instance_id !== undefined && it.instance_id !== null && String(it.instance_id).trim()) out.instance_id = String(it.instance_id).trim().slice(0, 100);
+  if (it.ident !== undefined && it.ident !== null) out.ident = Boolean(it.ident);
+  if (it.swap === true || Number(it.swap) === 1) out.swap = true;
+  return out;
+}
+
+function stripIconsFromJsonString(raw) {
+  if (!raw || typeof raw !== 'string') return raw || '';
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('[')) return raw;
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (!Array.isArray(parsed)) return raw;
+    return JSON.stringify(parsed.map(cleanSnapshotItem).filter(Boolean));
+  } catch {
+    return raw;
+  }
+}
+
+function sanitizeJsonSnapshot(raw, maxLen = 10000, maxItems = 80) {
+  if (!raw) return '';
+  let arr = null;
+  if (Array.isArray(raw)) {
+    arr = raw;
+  } else if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return '';
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (Array.isArray(parsed)) arr = parsed;
+      else return trimmed.slice(0, maxLen);
+    } catch {
+      return trimmed.slice(0, maxLen);
+    }
+  } else {
+    return '';
+  }
+  const source = Number.isFinite(maxItems) ? arr.slice(0, Math.max(0, maxItems)) : arr;
+  const cleanArr = source.map(cleanSnapshotItem).filter(Boolean);
+  let serialized = JSON.stringify(cleanArr);
+  if (Number.isFinite(maxLen)) {
+    while (serialized.length > maxLen && cleanArr.length > 0) {
+      cleanArr.pop();
+      serialized = JSON.stringify(cleanArr);
+    }
+  }
+  return serialized;
+}
+
+function validateUsername(raw) {
+  const val = String(raw || '').trim();
+  if (!/^[a-zA-Z0-9가-힣_-]{2,24}$/.test(val)) {
+    return null;
+  }
+  return val;
+}
+
+function validateNickname(raw) {
+  const val = String(raw || '').trim().replace(/\s+/g, ' ');
+  if (val.length < 2 || val.length > 20) return null;
+  if (/[<>]/.test(val)) return null;
+  return val;
+}
+
+function base64ToBytes(rawBase64) {
+  let b64 = String(rawBase64 || '').trim();
+  const commaIdx = b64.indexOf(',');
+  if (b64.startsWith('data:') && commaIdx !== -1) {
+    b64 = b64.slice(commaIdx + 1);
+  }
+  b64 = b64.replace(/\s+/g, '');
+  if (!b64 || b64.length > Math.ceil((MAX_ATTACHMENT_BYTES * 4) / 3) + 16) {
+    return null;
+  }
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(b64) || b64.length % 4 !== 0) {
+    return null;
+  }
+  try {
+    const bin = atob(b64);
+    if (bin.length === 0 || bin.length > MAX_ATTACHMENT_BYTES) return null;
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i += 1) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    return bytes;
+  } catch {
+    return null;
+  }
+}
+
+function bytesToBase64(bytes) {
+  let bin = '';
+  const chunk = 8192;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
+
+function detectSafeImageMime(bytes) {
+  if (!bytes || bytes.length < 4) return null;
+  if (bytes.length >= 14 && bytes[0] === 0x42 && bytes[1] === 0x4d) {
+    return { mime: 'image/bmp', ext: '.bmp' };
+  }
+  if (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 &&
+    bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a
+  ) {
+    return { mime: 'image/png', ext: '.png' };
+  }
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return { mime: 'image/jpeg', ext: '.jpg' };
+  }
+  if (
+    bytes.length >= 6 &&
+    bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 &&
+    bytes[3] === 0x38 && (bytes[4] === 0x37 || bytes[4] === 0x39) && bytes[5] === 0x61
+  ) {
+    return { mime: 'image/gif', ext: '.gif' };
+  }
+  if (
+    bytes.length >= 12 &&
+    bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+    bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50
+  ) {
+    return { mime: 'image/webp', ext: '.webp' };
+  }
+  return null;
+}
+
+function sanitizeAttachmentFilename(rawName, fallbackExt) {
+  const base = String(rawName || '')
+    .split(/[/\\]/)
+    .pop()
+    .replace(/[\x00-\x1f<>:"|?*]/g, '')
+    .trim()
+    .slice(0, 80);
+  if (!base) return `image${fallbackExt}`;
+  const lower = base.toLowerCase();
+  const validExts = ['.bmp', '.png', '.jpg', '.jpeg', '.gif', '.webp'];
+  const hasValidExt = validExts.some((ext) => lower.endsWith(ext));
+  return hasValidExt ? base : `${base}${fallbackExt}`;
+}
+
+function parseAndValidateAttachment(rawAtt) {
+  if (!rawAtt || typeof rawAtt !== 'object') {
+    return { error: '첨부 파일 형식이 올바르지 않습니다.' };
+  }
+  const bytes = base64ToBytes(rawAtt.dataBase64);
+  if (!bytes) {
+    return { error: '이미지 파일은 최대 512KB까지 업로드할 수 있습니다.' };
+  }
+  const detected = detectSafeImageMime(bytes);
+  if (!detected) {
+    return { error: 'BMP, PNG, JPG, GIF, WEBP 이미지 파일만 첨부할 수 있습니다.' };
+  }
+  const filename = sanitizeAttachmentFilename(rawAtt.filename, detected.ext);
+  return {
+    attachment: {
+      filename,
+      mime_type: detected.mime,
+      size_bytes: bytes.length,
+      data_base64: bytesToBase64(bytes),
+    },
+  };
+}
+
+function computeBoneHelmetLevel(points) {
+  const p = Math.max(0, Number(points) || 0);
+  let lv = 0;
+  for (let i = 0; i < BONE_HELMET_THRESHOLDS.length; i += 1) {
+    if (p >= BONE_HELMET_THRESHOLDS[i]) lv = i;
+  }
+  return Math.min(9, lv);
+}
+
+async function generateUniqueReferralCode(db) {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    const rnd = new Uint8Array(8);
+    crypto.getRandomValues(rnd);
+    let code = '';
+    for (let i = 0; i < 8; i += 1) {
+      code += alphabet[rnd[i] % alphabet.length];
+    }
+    const existing = await db
+      .prepare('SELECT id FROM users WHERE upper(referral_code) = upper(?) LIMIT 1')
+      .bind(code)
+      .first();
+    if (!existing) return code;
+  }
+  return randomToken(6).toUpperCase().slice(0, 8);
+}
+
+function sanitizeUser(row) {
+  if (!row) return null;
+  const pts = Number(row.points ?? 0);
+  return {
+    id: row.id,
+    username: row.username,
+    nickname: row.nickname,
+    role: row.role,
+    status: row.status,
+    fun_level: Number(row.fun_level ?? 1),
+    points: pts,
+    helmet_level: computeBoneHelmetLevel(pts),
+    active_days_count: Number(row.active_days_count ?? 0),
+    last_checkin_date: row.last_checkin_date || '',
+    referral_code: row.referral_code || '',
+    invited_by_user_id: row.invited_by_user_id || null,
+    referral_rewarded_at: row.referral_rewarded_at || null,
+    signup_memo: row.signup_memo || '',
+    admin_note: row.admin_note || '',
+    upload_token: row.upload_token,
+    created_at: row.created_at,
+    last_login_at: row.last_login_at || null,
+  };
+}
+
+// BEGIN ensureAdvancedMonitorTable
+const ADVANCED_MONITOR_COLUMNS = [
+  'id', 'user_id', 'account_label', 'server_name', 'character_id', 'character_uid', 'character_name', 'summary_date',
+  'monitor_state', 'min_hp_pct', 'min_mp_pct', 'pet_min_hp_pct', 'hp_sample_count', 'mp_sample_count', 'pet_sample_count',
+  'alarm_count', 'hp_alarm_count', 'mp_alarm_count', 'pet_alarm_count', 'monster_alarm_count', 'redblood_alarm_count',
+  'disconnect_count', 'max_monster_count', 'max_redblood_count', 'updated_at',
+];
+
+const ADVANCED_MONITOR_CREATE_SQL = `CREATE TABLE IF NOT EXISTS advanced_monitor_daily (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      account_label TEXT NOT NULL DEFAULT '계정1',
+      server_name TEXT NOT NULL DEFAULT '',
+      character_id TEXT NOT NULL DEFAULT '',
+      character_uid TEXT NOT NULL DEFAULT '',
+      character_name TEXT NOT NULL,
+      summary_date TEXT NOT NULL,
+      monitor_state TEXT NOT NULL DEFAULT 'normal',
+      min_hp_pct REAL, min_mp_pct REAL, pet_min_hp_pct REAL,
+      hp_sample_count INTEGER NOT NULL DEFAULT 0,
+      mp_sample_count INTEGER NOT NULL DEFAULT 0,
+      pet_sample_count INTEGER NOT NULL DEFAULT 0,
+      alarm_count INTEGER NOT NULL DEFAULT 0,
+      hp_alarm_count INTEGER NOT NULL DEFAULT 0,
+      mp_alarm_count INTEGER NOT NULL DEFAULT 0,
+      pet_alarm_count INTEGER NOT NULL DEFAULT 0,
+      monster_alarm_count INTEGER NOT NULL DEFAULT 0,
+      redblood_alarm_count INTEGER NOT NULL DEFAULT 0,
+      disconnect_count INTEGER NOT NULL DEFAULT 0,
+      max_monster_count INTEGER NOT NULL DEFAULT 0,
+      max_redblood_count INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL,
+      UNIQUE(user_id, account_label, server_name, character_name, summary_date)
+    )`;
+
+// advanced_monitor_daily 는 "CREATE TABLE IF NOT EXISTS" 만으로는 구버전 테이블에 컬럼이 추가되지 않는다.
+// server_name 등 필수 컬럼이 없으면 테이블을 새 구조로 다시 만들고 기존 행은 공통 컬럼만 복사한다.
+async function ensureAdvancedMonitorTable(db) {
+  await db.prepare(ADVANCED_MONITOR_CREATE_SQL).run();
+
+  const colsRes = await db.prepare('PRAGMA table_info(advanced_monitor_daily)').all().catch(() => ({ results: [] }));
+  const oldCols = new Set((colsRes.results || []).map((c) => c.name));
+  const required = ['account_label', 'server_name', 'character_id', 'character_uid'];
+
+  if (oldCols.size && required.some((col) => !oldCols.has(col))) {
+    const legacy = 'advanced_monitor_daily_legacy';
+    const common = ADVANCED_MONITOR_COLUMNS.filter((col) => col !== 'id' && oldCols.has(col));
+    const insertCols = [...common];
+    const selectExprs = [...common];
+    if (!oldCols.has('updated_at')) {
+      insertCols.push('updated_at');
+      selectExprs.push("strftime('%Y-%m-%dT%H:%M:%fZ','now')");
+    }
+    const orderBy = oldCols.has('id') ? ' ORDER BY id DESC' : '';
+    const steps = [
+      `DROP TABLE IF EXISTS ${legacy}`,
+      'DROP INDEX IF EXISTS idx_advanced_monitor_character',
+      `ALTER TABLE advanced_monitor_daily RENAME TO ${legacy}`,
+      ADVANCED_MONITOR_CREATE_SQL, // RENAME 직후라 같은 이름의 테이블이 없으므로 그대로 재사용
+      `INSERT OR IGNORE INTO advanced_monitor_daily (${insertCols.join(', ')}) SELECT ${selectExprs.join(', ')} FROM ${legacy}${orderBy}`,
+      `DROP TABLE ${legacy}`,
+    ];
+    // D1은 prepare()가 지연 컴파일이라 batch(트랜잭션)로 한 번에 실행된다.
+    // 로컬 Node 어댑터처럼 prepare()에서 바로 컴파일하는 환경은 순서대로 실행한다.
+    let prepared = null;
+    try { prepared = steps.map((sql) => db.prepare(sql)); } catch { prepared = null; }
+    if (prepared && typeof db.batch === 'function') {
+      await db.batch(prepared);
+    } else {
+      for (const sql of steps) await db.prepare(sql).run();
+    }
+  }
+
+  await db.prepare(`CREATE INDEX IF NOT EXISTS idx_advanced_monitor_character
+    ON advanced_monitor_daily(user_id, account_label, server_name, character_name, summary_date DESC)`).run();
+}
+// END ensureAdvancedMonitorTable
+
+async function ensureSchemaMigrated(db) {
+  if (!db || migratedDbs.has(db)) return;
+
+  try {
+    const verRow = await db
+      .prepare("SELECT value FROM meta WHERE key = 'schema_version'")
+      .first()
+      .catch(() => null);
+    if (verRow?.value === CURRENT_SCHEMA_VERSION) {
+      migratedDbs.add(db);
+      return;
+    }
+
+    const userColsRes = await db.prepare('PRAGMA table_info(users)').all().catch(() => ({ results: [] }));
+    const userCols = new Set((userColsRes.results || []).map((c) => c.name));
+    const userAdditions = [
+      ['last_checkin_date', "TEXT NOT NULL DEFAULT ''"],
+      ['points', 'INTEGER NOT NULL DEFAULT 0'],
+      ['active_days_count', 'INTEGER NOT NULL DEFAULT 0'],
+      ['referral_code', "TEXT NOT NULL DEFAULT ''"],
+      ['invited_by_user_id', 'INTEGER'],
+      ['referral_rewarded_at', 'TEXT'],
+      ['notification_config_enc', "TEXT NOT NULL DEFAULT ''"],
+      ['notification_config_changed_at', 'TEXT'],
+      ['theme_preference', "TEXT NOT NULL DEFAULT 'dark'"],
+    ];
+    for (const [col, def] of userAdditions) {
+      if (!userCols.has(col)) {
+        await db
+          .prepare(`ALTER TABLE users ADD COLUMN ${col} ${def}`)
+          .run()
+          .catch(() => {});
+      }
+    }
+
+    const { results: missingRefUsers } = await db
+      .prepare("SELECT id FROM users WHERE referral_code IS NULL OR referral_code = ''")
+      .all()
+      .catch(() => ({ results: [] }));
+    for (const u of missingRefUsers || []) {
+      const code = await generateUniqueReferralCode(db);
+      await db
+        .prepare('UPDATE users SET referral_code = ? WHERE id = ?')
+        .bind(code, u.id)
+        .run()
+        .catch(() => {});
+    }
+
+    await db
+      .prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_referral_code ON users(referral_code) WHERE referral_code != ''")
+      .run()
+      .catch(() => {});
+    await db
+      .prepare('CREATE INDEX IF NOT EXISTS idx_users_invited_by ON users(invited_by_user_id)')
+      .run()
+      .catch(() => {});
+
+    const recColsRes = await db
+      .prepare('PRAGMA table_info(character_records)')
+      .all()
+      .catch(() => ({ results: [] }));
+    const recCols = new Set((recColsRes.results || []).map((c) => c.name));
+    const recAdditions = [
+      ['account_label', "TEXT NOT NULL DEFAULT '계정1'"],
+      ['is_main', 'INTEGER NOT NULL DEFAULT 0'],
+      ['inven_adena', 'INTEGER'],
+      ['warehouse_adena', 'INTEGER'],
+      ['today_exp_percent', 'REAL'],
+      ['percent_per_hour', 'REAL'],
+      ['today_adena_gain', 'INTEGER'],
+      ['monitor_state', "TEXT NOT NULL DEFAULT 'normal'"],
+      ['min_hp_pct', 'REAL'],
+      ['pet_min_hp_pct', 'REAL'],
+      ['highlight_items', "TEXT NOT NULL DEFAULT ''"],
+      ['alarm_count', 'INTEGER NOT NULL DEFAULT 0'],
+      ['disconnect_count', 'INTEGER NOT NULL DEFAULT 0'],
+      ['is_hidden', 'INTEGER NOT NULL DEFAULT 0'],
+      ['character_class', "TEXT NOT NULL DEFAULT ''"],
+      ['character_created_at', "TEXT NOT NULL DEFAULT ''"],
+      ['stat_str', 'INTEGER'],
+      ['stat_dex', 'INTEGER'],
+      ['stat_int', 'INTEGER'],
+      ['stat_con', 'INTEGER'],
+      ['stat_wis', 'INTEGER'],
+      ['stat_cha', 'INTEGER'],
+      ['ac', 'INTEGER'],
+      ['mr', 'INTEGER'],
+      ['max_hp', 'INTEGER'],
+      ['max_mp', 'INTEGER'],
+      ['pk_count', 'INTEGER'],
+      ['lawful', 'INTEGER'],
+      ['weight', 'INTEGER'],
+      ['equip_enhance_sum', 'INTEGER NOT NULL DEFAULT 0'],
+      ['equip_snapshot', "TEXT NOT NULL DEFAULT ''"],
+      ['hunt_location_ocr', "TEXT NOT NULL DEFAULT ''"],
+      ['character_id', "TEXT NOT NULL DEFAULT ''"],
+      ['character_uid', "TEXT NOT NULL DEFAULT ''"],
+      ['guild_name', "TEXT NOT NULL DEFAULT ''"],
+      ['gender_name', "TEXT NOT NULL DEFAULT ''"],
+      ['current_location', "TEXT NOT NULL DEFAULT ''"],
+      ['is_online', 'INTEGER'],
+      ['login_time', "TEXT NOT NULL DEFAULT ''"],
+      ['logout_time', "TEXT NOT NULL DEFAULT ''"],
+      ['now_hp', 'INTEGER'],
+      ['now_mp', 'INTEGER'],
+      ['align', "TEXT NOT NULL DEFAULT ''"],
+      ['align_point', 'INTEGER'],
+      ['inventory_snapshot', "TEXT NOT NULL DEFAULT ''"],
+      ['warehouse_snapshot', "TEXT NOT NULL DEFAULT ''"],
+      ['item_changes_json', "TEXT NOT NULL DEFAULT ''"],
+      ['party_name', "TEXT NOT NULL DEFAULT ''"],
+    ];
+    for (const [col, def] of recAdditions) {
+      if (!recCols.has(col)) {
+        await db
+          .prepare(`ALTER TABLE character_records ADD COLUMN ${col} ${def}`)
+          .run()
+          .catch(() => {});
+      }
+    }
+
+    await db.prepare(`CREATE TABLE IF NOT EXISTS character_identity_registry (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      character_uid TEXT NOT NULL, account_label TEXT NOT NULL DEFAULT '계정1',
+      server_name TEXT NOT NULL DEFAULT '', character_id TEXT NOT NULL DEFAULT '',
+      character_name TEXT NOT NULL DEFAULT '', first_seen_at TEXT NOT NULL, last_seen_at TEXT NOT NULL,
+      is_active INTEGER NOT NULL DEFAULT 1, UNIQUE(user_id, character_uid)
+    )`).run();
+    await db.prepare(`CREATE INDEX IF NOT EXISTS idx_character_identity_account
+      ON character_identity_registry(user_id, account_label, server_name, character_name)`).run();
+
+    await db
+      .prepare(
+        `CREATE TABLE IF NOT EXISTS daily_summaries (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          character_name TEXT NOT NULL DEFAULT '',
+          summary_date TEXT NOT NULL,
+          account_label TEXT NOT NULL DEFAULT '계정1',
+          server_name TEXT NOT NULL DEFAULT '',
+          end_level INTEGER,
+          exp_gain_percent REAL,
+          adena_gain INTEGER,
+          inven_adena INTEGER,
+          warehouse_adena INTEGER,
+          hunt_minutes INTEGER,
+          alarm_count INTEGER NOT NULL DEFAULT 0,
+          disconnect_count INTEGER NOT NULL DEFAULT 0,
+          highlights TEXT NOT NULL DEFAULT '',
+          updated_at TEXT NOT NULL,
+          UNIQUE(user_id, character_name, summary_date)
+        )`
+      )
+      .run();
+
+    await db
+      .prepare('CREATE INDEX IF NOT EXISTS idx_daily_user_date ON daily_summaries(user_id, summary_date DESC)')
+      .run();
+
+    await db
+      .prepare(
+        `CREATE TABLE IF NOT EXISTS hunt_sessions (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          character_name TEXT NOT NULL DEFAULT '',
+          account_label TEXT NOT NULL DEFAULT '계정1',
+          server_name TEXT NOT NULL DEFAULT '',
+          hunt_location TEXT NOT NULL DEFAULT '',
+          started_at TEXT NOT NULL,
+          ended_at TEXT NOT NULL DEFAULT '',
+          duration_minutes INTEGER NOT NULL DEFAULT 0,
+          exp_gain_percent REAL,
+          exp_per_hour REAL,
+          percent_per_hour REAL,
+          adena_gain INTEGER,
+          min_hp_pct REAL,
+          pet_min_hp_pct REAL,
+          alarm_count INTEGER NOT NULL DEFAULT 0,
+          had_disconnect INTEGER NOT NULL DEFAULT 0,
+          risk_level TEXT NOT NULL DEFAULT 'safe',
+          note TEXT NOT NULL DEFAULT '',
+          location_edited INTEGER NOT NULL DEFAULT 0,
+          original_location TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL,
+          UNIQUE(user_id, character_name, started_at)
+        )`
+      )
+      .run();
+
+    const huntColsRes = await db
+      .prepare('PRAGMA table_info(hunt_sessions)')
+      .all()
+      .catch(() => ({ results: [] }));
+    const huntCols = new Set((huntColsRes.results || []).map((c) => c.name));
+    for (const [col, def] of [
+      ['location_edited', 'INTEGER NOT NULL DEFAULT 0'],
+      ['original_location', "TEXT NOT NULL DEFAULT ''"],
+      ['percent_per_hour', 'REAL'],
+    ]) {
+      if (!huntCols.has(col)) {
+        await db
+          .prepare(`ALTER TABLE hunt_sessions ADD COLUMN ${col} ${def}`)
+          .run()
+          .catch(() => {});
+      }
+    }
+
+    await db
+      .prepare('CREATE INDEX IF NOT EXISTS idx_sessions_hunt_user ON hunt_sessions(user_id, started_at DESC)')
+      .run();
+
+    await db
+      .prepare(
+        `CREATE TABLE IF NOT EXISTS post_attachments (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          post_id INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+          filename TEXT NOT NULL,
+          mime_type TEXT NOT NULL,
+          size_bytes INTEGER NOT NULL,
+          data_base64 TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          UNIQUE(post_id)
+        )`
+      )
+      .run();
+
+    await db
+      .prepare('CREATE INDEX IF NOT EXISTS idx_attachments_post ON post_attachments(post_id)')
+      .run();
+
+    await db
+      .prepare(
+        `CREATE TABLE IF NOT EXISTS progress_heatmap (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          account_label TEXT NOT NULL DEFAULT '공용',
+          server_name TEXT NOT NULL DEFAULT '',
+          character_name TEXT NOT NULL DEFAULT '',
+          hour_bucket TEXT NOT NULL,
+          weekday INTEGER NOT NULL DEFAULT 0,
+          hour INTEGER NOT NULL DEFAULT 0,
+          exp_delta REAL NOT NULL DEFAULT 0,
+          adena_delta INTEGER NOT NULL DEFAULT 0,
+          sample_count INTEGER NOT NULL DEFAULT 1,
+          UNIQUE(user_id, account_label, server_name, character_name, hour_bucket)
+        )`
+      )
+      .run();
+
+    await db
+      .prepare('CREATE INDEX IF NOT EXISTS idx_heatmap_user_bucket ON progress_heatmap(user_id, hour_bucket)')
+      .run();
+
+    const heatColsRes = await db.prepare('PRAGMA table_info(progress_heatmap)').all().catch(() => ({ results: [] }));
+    const heatCols = new Set((heatColsRes.results || []).map((c) => c.name));
+    for (const [col, def] of [['account_label', "TEXT NOT NULL DEFAULT '공용'"], ['server_name', "TEXT NOT NULL DEFAULT ''"]]) {
+      if (!heatCols.has(col)) await db.prepare(`ALTER TABLE progress_heatmap ADD COLUMN ${col} ${def}`).run().catch(() => {});
+    }
+    await db.prepare("UPDATE progress_heatmap SET account_label = '공용' WHERE account_label IS NULL OR account_label = ''").run().catch(() => {});
+
+    await db
+      .prepare(
+        `CREATE TABLE IF NOT EXISTS equip_snapshots_history (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          character_name TEXT NOT NULL DEFAULT '',
+          snapshot_json TEXT NOT NULL DEFAULT '[]',
+          enhance_sum INTEGER NOT NULL DEFAULT 0,
+          captured_at TEXT NOT NULL
+        )`
+      )
+      .run();
+
+    await db
+      .prepare('CREATE INDEX IF NOT EXISTS idx_equip_hist_user_char ON equip_snapshots_history(user_id, character_name, captured_at DESC)')
+      .run();
+
+    await db.prepare(`CREATE TABLE IF NOT EXISTS equipment_change_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      account_label TEXT NOT NULL DEFAULT '계정1',
+      server_name TEXT NOT NULL DEFAULT '',
+      character_id TEXT NOT NULL DEFAULT '',
+      character_name TEXT NOT NULL DEFAULT '',
+      event_type TEXT NOT NULL DEFAULT 'equipment_changed',
+      item_name TEXT NOT NULL DEFAULT '',
+      previous_enchant INTEGER,
+      current_enchant INTEGER,
+      captured_at TEXT NOT NULL,
+      detail TEXT NOT NULL DEFAULT '',
+      UNIQUE(user_id, account_label, server_name, character_id, character_name, event_type, item_name, captured_at)
+    )`).run();
+    await db.prepare(`CREATE INDEX IF NOT EXISTS idx_equipment_events_user_character
+      ON equipment_change_events(user_id, account_label, server_name, character_name, captured_at DESC)`).run();
+
+    await db
+      .prepare(
+        `CREATE TABLE IF NOT EXISTS sub_characters (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          account_label TEXT NOT NULL DEFAULT '계정1',
+          character_id TEXT NOT NULL DEFAULT '',
+          character_name TEXT NOT NULL DEFAULT '',
+          server_name TEXT NOT NULL DEFAULT '',
+          character_class TEXT NOT NULL DEFAULT '',
+          gender_name TEXT NOT NULL DEFAULT '',
+          guild_name TEXT NOT NULL DEFAULT '',
+          level INTEGER,
+          exp_total INTEGER,
+          adena INTEGER,
+          location TEXT NOT NULL DEFAULT '',
+          login_time TEXT NOT NULL DEFAULT '',
+          logout_time TEXT NOT NULL DEFAULT '',
+          is_online INTEGER,
+          is_active INTEGER NOT NULL DEFAULT 0,
+          updated_at TEXT NOT NULL,
+          UNIQUE(user_id, account_label, character_name)
+        )`
+      )
+      .run();
+
+    await db
+      .prepare('CREATE INDEX IF NOT EXISTS idx_subchars_user ON sub_characters(user_id, is_active DESC, level DESC)')
+      .run();
+
+    await db
+      .prepare(
+        `CREATE TABLE IF NOT EXISTS progress_samples_log (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          character_name TEXT NOT NULL DEFAULT '',
+          account_label TEXT NOT NULL DEFAULT '계정1',
+          server_name TEXT NOT NULL DEFAULT '',
+          captured_at TEXT NOT NULL,
+          level INTEGER,
+          exp_percent REAL,
+          total_adena INTEGER,
+          location TEXT NOT NULL DEFAULT '',
+          is_online INTEGER,
+          UNIQUE(user_id, account_label, server_name, character_name, captured_at)
+        )`
+      )
+      .run();
+
+    const sampleColsRes = await db.prepare('PRAGMA table_info(progress_samples_log)').all().catch(() => ({ results: [] }));
+    const sampleCols = new Set((sampleColsRes.results || []).map((c) => c.name));
+    for (const [col, def] of [['account_label', "TEXT NOT NULL DEFAULT '계정1'"], ['server_name', "TEXT NOT NULL DEFAULT ''"]]) {
+      if (!sampleCols.has(col)) await db.prepare(`ALTER TABLE progress_samples_log ADD COLUMN ${col} ${def}`).run().catch(() => {});
+    }
+    await db.prepare('CREATE INDEX IF NOT EXISTS idx_samples_log_user_char ON progress_samples_log(user_id, account_label, server_name, character_name, captured_at DESC)').run();
+
+    // Normalize legacy account labels before rebuilding composite keys.
+    const existingTablesRes = await db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().catch(() => ({ results: [] }));
+    const existingTables = new Set((existingTablesRes.results || []).map((r) => r.name));
+    for (const table of ['character_records', 'daily_summaries', 'hunt_sessions', 'sub_characters', 'equip_snapshots_history', 'enchant_events', 'progress_samples_log', 'progress_heatmap']) {
+      if (!existingTables.has(table)) continue;
+      try {
+        await db.prepare(`UPDATE ${table} SET account_label = '계정1' WHERE account_label IN ('본캐', '기존계정', '')`).run().catch(() => {});
+        await db.prepare(`UPDATE ${table} SET account_label = '계정2' WHERE account_label IN ('쫄법', '쫄군주')`).run().catch(() => {});
+      } catch {}
+    }
+
+    const equipColsRes = await db.prepare('PRAGMA table_info(equip_snapshots_history)').all().catch(() => ({ results: [] }));
+    const equipCols = new Set((equipColsRes.results || []).map((c) => c.name));
+    for (const [col, def] of [['account_label', "TEXT NOT NULL DEFAULT '계정1'"], ['server_name', "TEXT NOT NULL DEFAULT ''"]]) {
+      if (!equipCols.has(col)) await db.prepare(`ALTER TABLE equip_snapshots_history ADD COLUMN ${col} ${def}`).run().catch(() => {});
+    }
+    await db.prepare('CREATE INDEX IF NOT EXISTS idx_equip_hist_identity ON equip_snapshots_history(user_id, account_label, server_name, character_name, captured_at DESC)').run();
+
+    const enchantColsRes = await db.prepare('PRAGMA table_info(enchant_events)').all().catch(() => ({ results: [] }));
+    const enchantCols = new Set((enchantColsRes.results || []).map((c) => c.name));
+    if (!enchantCols.has('account_label')) await db.prepare("ALTER TABLE enchant_events ADD COLUMN account_label TEXT NOT NULL DEFAULT ''").run().catch(() => {});
+    if (!enchantCols.has('server_name')) await db.prepare("ALTER TABLE enchant_events ADD COLUMN server_name TEXT NOT NULL DEFAULT ''").run().catch(() => {});
+
+    // Rebuild primary records and detail histories with account/server-scoped keys.
+    // D1 batch is transactional; all columns and row IDs are copied as-is.
+    const identityTables = [
+      ['character_records', 'idx_records_identity', ['user_id', 'account_label', 'server_name', 'character_name']],
+      ['daily_summaries', 'idx_daily_identity', ['user_id', 'account_label', 'server_name', 'character_name', 'summary_date']],
+      ['hunt_sessions', 'idx_hunt_identity', ['user_id', 'account_label', 'server_name', 'character_name', 'started_at']],
+      ['progress_samples_log', 'idx_samples_log_identity', ['user_id', 'account_label', 'server_name', 'character_name', 'captured_at']],
+      ['progress_heatmap', 'idx_heatmap_identity', ['user_id', 'account_label', 'server_name', 'character_name', 'hour_bucket']],
+      ['enchant_events', 'idx_enchant_identity', ['user_id', 'account_label', 'server_name', 'character_name', 'item_name', 'detected_at']],
+    ];
+    for (const [table, indexName, keyCols] of identityTables) {
+      const found = await db.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name = ?")
+        .bind(indexName).first().catch(() => null);
+      if (found) continue;
+      const colsRes = await db.prepare(`PRAGMA table_info(${table})`).all().catch(() => ({ results: [] }));
+      const cols = colsRes.results || [];
+      if (!cols.length) continue;
+      const q = (name) => '"' + String(name).replaceAll('"', '""') + '"';
+      const definitions = cols.map((c) => {
+        if (c.name === 'id' && Number(c.pk) === 1) return `${q(c.name)} INTEGER PRIMARY KEY AUTOINCREMENT`;
+        let def = `${q(c.name)} ${c.type || 'TEXT'}`;
+        if (Number(c.notnull) === 1) def += ' NOT NULL';
+        if (c.dflt_value !== null && c.dflt_value !== undefined) def += ` DEFAULT ${c.dflt_value}`;
+        if (c.name === 'user_id') def += ' REFERENCES users(id) ON DELETE CASCADE';
+        return def;
+      });
+      const names = cols.map((c) => q(c.name)).join(', ');
+      const keySql = keyCols.map(q).join(', ');
+      const orderBy = cols.some((c) => c.name === 'id') ? ' ORDER BY id DESC' : '';
+      const temp = `${table}_identity_new`;
+      const old = `${table}_identity_old`;
+      const sqlSteps = [
+        `DROP TABLE IF EXISTS ${old}`,
+        `DROP TABLE IF EXISTS ${temp}`,
+        `ALTER TABLE ${table} RENAME TO ${old}`,
+        `CREATE TABLE ${temp} (${definitions.join(', ')}, UNIQUE(${keySql}))`,
+        `INSERT OR IGNORE INTO ${temp} (${names}) SELECT ${names} FROM ${old}${orderBy}`,
+        `DROP TABLE ${old}`,
+        `ALTER TABLE ${temp} RENAME TO ${table}`,
+        `CREATE UNIQUE INDEX ${indexName} ON ${table}(${keySql})`,
+        ...(table === 'character_records' ? ['CREATE INDEX IF NOT EXISTS idx_records_user ON character_records(user_id, is_main DESC, updated_at DESC)'] : []),
+        ...(table === 'daily_summaries' ? ['CREATE INDEX IF NOT EXISTS idx_daily_user_date ON daily_summaries(user_id, summary_date DESC)'] : []),
+        ...(table === 'hunt_sessions' ? ['CREATE INDEX IF NOT EXISTS idx_sessions_hunt_user ON hunt_sessions(user_id, started_at DESC)'] : []),
+        ...(table === 'progress_samples_log' ? ['CREATE INDEX IF NOT EXISTS idx_samples_log_user_char ON progress_samples_log(user_id, account_label, server_name, character_name, captured_at DESC)'] : []),
+        ...(table === 'progress_heatmap' ? ['CREATE INDEX IF NOT EXISTS idx_heatmap_user_bucket ON progress_heatmap(user_id, hour_bucket)'] : []),
+        ...(table === 'enchant_events' ? ['CREATE INDEX IF NOT EXISTS idx_enchant_user_time ON enchant_events(user_id, detected_at DESC)'] : []),
+      ];
+      let usedBatch = false;
+      if (typeof db.batch === 'function') {
+        try {
+          await db.batch(sqlSteps.map((s) => db.prepare(s)));
+          usedBatch = true;
+        } catch (batchErr) {
+          if (!String(batchErr?.message || batchErr).includes('no such table')) throw batchErr;
+        }
+      }
+      if (!usedBatch) {
+        for (const s of sqlSteps) {
+          await db.prepare(s).run();
+        }
+      }
+    }
+
+    await db.prepare(`CREATE TABLE IF NOT EXISTS item_price_catalog (
+      item_key TEXT PRIMARY KEY,
+      identity_version INTEGER NOT NULL DEFAULT 1,
+      item_name TEXT NOT NULL DEFAULT '',
+      base_name TEXT NOT NULL DEFAULT '',
+      item_id TEXT NOT NULL DEFAULT '',
+      enchant INTEGER,
+      bless TEXT NOT NULL DEFAULT '',
+      bless_code TEXT,
+      price_status TEXT NOT NULL DEFAULT 'unpriced',
+      price_amount INTEGER,
+      currency TEXT NOT NULL DEFAULT 'KRW',
+      price_source TEXT NOT NULL DEFAULT '',
+      source_url TEXT NOT NULL DEFAULT '',
+      notes TEXT NOT NULL DEFAULT '',
+      updated_by INTEGER REFERENCES users(id),
+      updated_at TEXT NOT NULL
+    )`).run();
+    await db.prepare(`CREATE TABLE IF NOT EXISTS item_price_history (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      item_key TEXT NOT NULL,
+      identity_version INTEGER NOT NULL DEFAULT 1,
+      price_status TEXT NOT NULL DEFAULT 'unpriced',
+      price_amount INTEGER,
+      currency TEXT NOT NULL DEFAULT 'KRW',
+      price_source TEXT NOT NULL DEFAULT '',
+      source_url TEXT NOT NULL DEFAULT '',
+      notes TEXT NOT NULL DEFAULT '',
+      changed_by INTEGER REFERENCES users(id),
+      changed_at TEXT NOT NULL
+    )`).run();
+    await db.prepare('CREATE INDEX IF NOT EXISTS idx_item_price_history_key ON item_price_history(item_key, changed_at DESC)').run();
+    await db.prepare(`CREATE TABLE IF NOT EXISTS character_asset_snapshots (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      account_label TEXT NOT NULL DEFAULT '계정1', server_name TEXT NOT NULL DEFAULT '', character_name TEXT NOT NULL,
+      captured_at TEXT NOT NULL, snapshot_json TEXT NOT NULL, valuation_json TEXT NOT NULL DEFAULT '{}',
+      UNIQUE(user_id, account_label, server_name, character_name, captured_at)
+    )`).run();
+    await db.prepare('CREATE INDEX IF NOT EXISTS idx_asset_snapshots_character ON character_asset_snapshots(user_id, account_label, server_name, character_name, captured_at DESC)').run();
+
+    await db
+      .prepare(
+        "INSERT INTO meta(key, value) VALUES('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+      )
+      .bind(CURRENT_SCHEMA_VERSION)
+      .run();
+
+    migratedDbs.add(db);
+  } catch (err) {
+    console.error('Schema migration check note:', err?.message || err);
+  }
+}
+
+async function getMetaFlag(db, key, defaultValue = '0') {
+  const row = await db.prepare('SELECT value FROM meta WHERE key = ?').bind(key).first();
+  return row?.value ?? defaultValue;
+}
+
+export async function cleanupExpiredData(db, force = false) {
+  await ensureSchemaMigrated(db);
+  const now = nowIso();
+  if (!force) {
+    const lastRow = await db
+      .prepare("SELECT value FROM meta WHERE key = 'last_cleanup_at'")
+      .first();
+    if (lastRow?.value) {
+      const elapsedMs = Date.now() - new Date(lastRow.value).getTime();
+      if (Number.isFinite(elapsedMs) && elapsedMs < 10 * 60_000) {
+        return { skipped: true, deletedPosts: 0, deletedSessions: 0, deletedDaily: 0, deletedHuntSessions: 0, deletedAdvancedMonitor: 0 };
+      }
+    }
+  }
+
+  await db.prepare('PRAGMA foreign_keys = ON').run();
+  const postRes = await db
+    .prepare("DELETE FROM posts WHERE board_type = 'free' AND expires_at IS NOT NULL AND expires_at <= ?")
+    .bind(now)
+    .run();
+  const sessRes = await db.prepare('DELETE FROM sessions WHERE expires_at <= ?').bind(now).run();
+
+  const cutoffDate = kstDateStr(-FREE_RETENTION_DAYS);
+  const cutoffIso = addDaysIso(-FREE_RETENTION_DAYS);
+  const dailyRes = await db
+    .prepare('DELETE FROM daily_summaries WHERE summary_date < ?')
+    .bind(cutoffDate)
+    .run()
+    .catch(() => ({ meta: { changes: 0 } }));
+  const huntRes = await db
+    .prepare('DELETE FROM hunt_sessions WHERE created_at < ?')
+    .bind(cutoffIso)
+    .run()
+    .catch(() => ({ meta: { changes: 0 } }));
+  // LinMonitor daily aggregates are compact summaries; retain them for 365 days.
+  // Missing table on older deployments is harmless and does not block other cleanup.
+  const monitorCutoffDate = kstDateStr(-365);
+  const advancedMonitorRes = await db
+    .prepare('DELETE FROM advanced_monitor_daily WHERE summary_date < ?')
+    .bind(monitorCutoffDate)
+    .run()
+    .catch(() => ({ meta: { changes: 0 } }));
+  await db
+    .prepare('DELETE FROM progress_samples_log WHERE captured_at < ?')
+    .bind(cutoffIso)
+    .run()
+    .catch(() => ({ meta: { changes: 0 } }));
+
+  await db
+    .prepare("INSERT INTO meta(key, value) VALUES('last_cleanup_at', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+    .bind(now)
+    .run();
+
+  return {
+    skipped: false,
+    deletedPosts: Number(postRes?.meta?.changes ?? postRes?.changes ?? 0),
+    deletedSessions: Number(sessRes?.meta?.changes ?? sessRes?.changes ?? 0),
+    deletedDaily: Number(dailyRes?.meta?.changes ?? dailyRes?.changes ?? 0),
+    deletedHuntSessions: Number(huntRes?.meta?.changes ?? huntRes?.changes ?? 0),
+    deletedAdvancedMonitor: Number(advancedMonitorRes?.meta?.changes ?? advancedMonitorRes?.changes ?? 0),
+  };
+}
+
+async function ensureEnvMaster(db, env) {
+  const envPass = String(env?.MASTER_PASSWORD || '').trim();
+  if (!envPass) return;
+  const envUser = validateUsername(env?.MASTER_USERNAME || 'master') || 'master';
+  const envNick = validateNickname(env?.MASTER_NICKNAME || '서커스단장') || '서커스단장';
+  const existing = await db
+    .prepare("SELECT id, username, nickname, password_hash, referral_code FROM users WHERE role = 'master' LIMIT 1")
+    .first();
+  const now = nowIso();
+  if (!existing) {
+    const pwHash = await hashPassword(envPass);
+    const refCode = await generateUniqueReferralCode(db);
+    await db
+      .prepare(
+        `INSERT INTO users(username, nickname, password_hash, role, status, fun_level, points, active_days_count, referral_code, signup_memo, agreed_at, admin_note, upload_token, created_at, updated_at)
+         VALUES(?, ?, ?, 'master', 'active', 1, 0, 0, ?, '시스템 마스터(서커스단장)', ?, '', ?, ?, ?)`
+      )
+      .bind(envUser, envNick, pwHash, refCode, now, randomToken(24), now, now)
+      .run();
+  } else {
+    const matches = await verifyPassword(envPass, existing.password_hash);
+    if (!matches || existing.username !== envUser) {
+      const pwHash = await hashPassword(envPass);
+      await db
+        .prepare("UPDATE users SET username = ?, password_hash = ?, status = 'active', updated_at = ? WHERE id = ?")
+        .bind(envUser, pwHash, now, existing.id)
+        .run();
+    }
+    if (!existing.referral_code) {
+      const refCode = await generateUniqueReferralCode(db);
+      await db
+        .prepare('UPDATE users SET referral_code = ? WHERE id = ?')
+        .bind(refCode, existing.id)
+        .run();
+    }
+  }
+}
+
+function parseCookie(cookieHeader, name) {
+  const raw = String(cookieHeader || '');
+  if (!raw) return null;
+  const parts = raw.split(';');
+  for (const part of parts) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const k = part.slice(0, idx).trim();
+    if (k === name) {
+      try {
+        return decodeURIComponent(part.slice(idx + 1).trim());
+      } catch {
+        return part.slice(idx + 1).trim();
+      }
+    }
+  }
+  return null;
+}
+
+function setSessionCookie(c, rawToken, maxAgeSeconds) {
+  if (!rawToken || maxAgeSeconds <= 0) {
+    c.header(
+      'Set-Cookie',
+      `${SESSION_COOKIE_NAME}=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; Secure; SameSite=None; Partitioned`
+    );
+    return;
+  }
+  c.header(
+    'Set-Cookie',
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(rawToken)}; Path=/; Max-Age=${maxAgeSeconds}; HttpOnly; Secure; SameSite=None; Partitioned`
+  );
+}
+
+function verifyCookieCsrf(c) {
+  const origin = c.req.header('origin');
+  const expectedHost = (c.req.header('x-forwarded-host') || c.req.header('host') || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  let originMatches = false;
+  if (origin) {
+    try {
+      const originHost = new URL(origin).host.toLowerCase();
+      if (!expectedHost || originHost !== expectedHost) {
+        return false;
+      }
+      originMatches = true;
+    } catch {
+      return false;
+    }
+  }
+  const xrw = c.req.header('x-requested-with');
+  return xrw === 'XMLHttpRequest' || originMatches;
+}
+
+async function getSessionUser(c) {
+  const db = c.get('db');
+  const auth = c.req.header('authorization') || '';
+  let token = '';
+  let authMethod = 'bearer';
+  if (auth.startsWith('Bearer ')) {
+    token = auth.slice(7).trim();
+  } else {
+    token = parseCookie(c.req.header('cookie') || '', SESSION_COOKIE_NAME) || '';
+    authMethod = 'cookie';
+  }
+  if (!token || token.length < 32) return null;
+  const tokenHash = await sha256Hex(token);
+  const now = nowIso();
+  const row = await db
+    .prepare(
+      `SELECT u.*
+       FROM sessions s
+       JOIN users u ON u.id = s.user_id
+       WHERE s.token_hash = ? AND s.expires_at > ?`
+    )
+    .bind(tokenHash, now)
+    .first();
+  if (!row || row.status !== 'active') return null;
+  return { user: row, tokenHash, authMethod };
+}
+
+async function requireAuth(c, next) {
+  const authInfo = await getSessionUser(c);
+  if (!authInfo) {
+    return c.json({ error: '로그인이 필요합니다.' }, 401);
+  }
+  if (
+    authInfo.authMethod === 'cookie' &&
+    ['POST', 'PUT', 'PATCH', 'DELETE'].includes(c.req.method) &&
+    !verifyCookieCsrf(c)
+  ) {
+    return c.json({ error: '잘못된 요청 출처입니다.' }, 403);
+  }
+  c.set('user', authInfo.user);
+  c.set('tokenHash', authInfo.tokenHash);
+  await next();
+}
+
+async function requireMaster(c, next) {
+  const user = c.get('user');
+  if (!user || user.role !== 'master') {
+    return c.json({ error: '마스터(서커스단장) 권한이 필요합니다.' }, 403);
+  }
+  await next();
+}
+
+export function createApiRouter() {
+  const api = new Hono();
+
+  api.use('*', async (c, next) => {
+    c.header('Cache-Control', 'no-store');
+    c.header('X-Content-Type-Options', 'nosniff');
+    c.header('X-Robots-Tag', 'noindex, nofollow');
+    await ensureSchemaMigrated(c.get('db'));
+    await next();
+  });
+
+  // --- Auth & First-run Master Setup ---
+  api.get('/auth/status', async (c) => {
+    const db = c.get('db');
+    const env = c.get('env');
+    await ensureEnvMaster(db, env);
+    const masterRow = await db
+      .prepare("SELECT id FROM users WHERE role = 'master' LIMIT 1")
+      .first();
+    const hasMaster = Boolean(masterRow);
+    const authInfo = await getSessionUser(c);
+    const rankingPublic = (await getMetaFlag(db, 'ranking_public', '0')) === '1';
+
+    return c.json({
+      hasMaster,
+      requiresMasterSetup: !hasMaster && !String(env?.MASTER_PASSWORD || '').trim(),
+      envMasterManaged: Boolean(String(env?.MASTER_PASSWORD || '').trim()),
+      authenticated: Boolean(authInfo),
+      user: authInfo ? sanitizeUser(authInfo.user) : null,
+      rankingPublic,
+      canViewRankings: Boolean(authInfo),
+      todayKstDate: kstDateStr(0),
+      consentInfoNotice: CONSENT_INFO_NOTICE,
+      consentCheckboxes: [CONSENT_CHECKBOX_1, CONSENT_CHECKBOX_2],
+    });
+  });
+
+  api.post('/auth/setup', async (c) => {
+    const db = c.get('db');
+    const env = c.get('env');
+    if (String(env?.MASTER_PASSWORD || '').trim()) {
+      return c.json({ error: '환경변수 마스터 계정이 이미 설정되어 있습니다.' }, 409);
+    }
+    const existingMaster = await db
+      .prepare("SELECT id FROM users WHERE role = 'master' LIMIT 1")
+      .first();
+    if (existingMaster) {
+      return c.json({ error: '마스터 계정이 이미 등록되어 있습니다.' }, 409);
+    }
+    const body = await c.req.json().catch(() => ({}));
+    const username = validateUsername(body.username);
+    const nickname = validateNickname(body.nickname || '서커스단장');
+    const password = String(body.password || '');
+    const passwordConfirm = String(body.passwordConfirm || '');
+    if (!username) {
+      return c.json(
+        { error: '아이디는 2~24자의 영문, 숫자, 한글, _, - 만 사용할 수 있습니다.' },
+        400
+      );
+    }
+    if (!nickname) {
+      return c.json({ error: '닉네임은 2~20자로 입력해 주세요.' }, 400);
+    }
+    if (password.length < 6 || password.length > 64) {
+      return c.json({ error: '비밀번호는 6~64자로 입력해 주세요.' }, 400);
+    }
+    if (password !== passwordConfirm) {
+      return c.json({ error: '비밀번호 확인이 일치하지 않습니다.' }, 400);
+    }
+
+    const now = nowIso();
+    const pwHash = await hashPassword(password);
+    const uploadToken = randomToken(24);
+    const refCode = await generateUniqueReferralCode(db);
+    const insertRes = await db
+      .prepare(
+        `INSERT INTO users(username, nickname, password_hash, role, status, fun_level, points, active_days_count, referral_code, signup_memo, agreed_at, admin_note, upload_token, created_at, updated_at, last_login_at)
+         VALUES(?, ?, ?, 'master', 'active', 1, 0, 0, ?, '서커스단장 (마스터)', ?, '', ?, ?, ?, ?)`
+      )
+      .bind(username, nickname, pwHash, refCode, now, uploadToken, now, now, now)
+      .run();
+
+    const userId = Number(insertRes?.meta?.last_row_id ?? insertRes?.lastInsertRowid);
+    const rawToken = randomToken(32);
+    const tokenHash = await sha256Hex(rawToken);
+    await db
+      .prepare('INSERT INTO sessions(token_hash, user_id, expires_at, created_at) VALUES(?, ?, ?, ?)')
+      .bind(tokenHash, userId, addDaysIso(SESSION_TTL_DAYS), now)
+      .run();
+
+    await db
+      .prepare(
+        `INSERT INTO posts(board_type, author_id, title, content, pinned, created_at, updated_at, expires_at)
+         VALUES('notice', ?, '린클 서커스단 이용 안내', ?, 1, ?, ?, NULL)`
+      )
+      .bind(
+        userId,
+        '서커스단장의 린클세계에 오신 것을 환영합니다.\n\n1. 공지사항은 마스터만 작성하며 삭제되지 않고 영구 보관됩니다.\n2. 자유게시판 글과 댓글은 서버 용량 관리를 위해 작성일 기준 30일 후 자동 삭제됩니다.\n3. 모든 회원은 서로 닉네임으로만 표시되며, 아이디는 마스터에게만 보입니다.',
+        now,
+        now
+      )
+      .run();
+
+    const user = await db.prepare('SELECT * FROM users WHERE id = ?').bind(userId).first();
+    setSessionCookie(c, rawToken, SESSION_TTL_DAYS * 86400);
+    return c.json({ ok: true, token: rawToken, user: sanitizeUser(user) });
+  });
+
+  api.post('/auth/register', async (c) => {
+    const db = c.get('db');
+    const body = await c.req.json().catch(() => ({}));
+    const username = validateUsername(body.username);
+    const nickname = validateNickname(body.nickname);
+    const password = String(body.password || '');
+    const passwordConfirm = String(body.passwordConfirm || '');
+    const signupMemo = String(body.signupMemo || '').trim();
+    const referralCodeInput = String(body.referralCode || '').trim().toUpperCase();
+    const agreedShare = body.agreedShare === true;
+    const agreedTerms = body.agreedTerms === true;
+
+    if (!agreedShare || !agreedTerms) {
+      return c.json({ error: '안내된 모든 동의 항목에 체크하셔야 가입 신청이 가능합니다.' }, 400);
+    }
+    if (!username) {
+      return c.json(
+        { error: '아이디는 2~24자의 영문, 숫자, 한글, _, - 만 사용할 수 있습니다.' },
+        400
+      );
+    }
+    if (!nickname) {
+      return c.json({ error: '닉네임은 2~20자로 입력해 주세요.' }, 400);
+    }
+    if (password.length < 6 || password.length > 64) {
+      return c.json({ error: '비밀번호는 6~64자로 입력해 주세요.' }, 400);
+    }
+    if (password !== passwordConfirm) {
+      return c.json({ error: '비밀번호와 비밀번호 확인이 일치하지 않습니다.' }, 400);
+    }
+    if (!signupMemo || signupMemo.length > 200) {
+      return c.json(
+        { error: '한줄메모(누구인지 또는 요청사항)를 1~200자 이내로 입력해 주세요.' },
+        400
+      );
+    }
+
+    let invitedByUserId = null;
+    if (referralCodeInput) {
+      if (!/^[A-Z0-9]{4,16}$/.test(referralCodeInput)) {
+        return c.json({ error: '추천코드 형식이 올바르지 않습니다. (비워두고 가입 가능)' }, 400);
+      }
+      const inviter = await db
+        .prepare("SELECT id FROM users WHERE upper(referral_code) = upper(?) AND status = 'active' LIMIT 1")
+        .bind(referralCodeInput)
+        .first();
+      if (!inviter) {
+        return c.json({ error: '존재하지 않는 추천코드입니다. 비워두고 가입하실 수도 있습니다.' }, 400);
+      }
+      invitedByUserId = inviter.id;
+    }
+
+    const existsUser = await db
+      .prepare('SELECT id FROM users WHERE lower(username) = lower(?)')
+      .bind(username)
+      .first();
+    if (existsUser) {
+      return c.json({ error: '이미 사용 중인 아이디입니다.' }, 409);
+    }
+
+    const existsNick = await db
+      .prepare('SELECT id FROM users WHERE lower(nickname) = lower(?)')
+      .bind(nickname)
+      .first();
+    if (existsNick) {
+      return c.json({ error: '이미 사용 중인 닉네임입니다.' }, 409);
+    }
+
+    const now = nowIso();
+    const pwHash = await hashPassword(password);
+    const ownRefCode = await generateUniqueReferralCode(db);
+    await db
+      .prepare(
+        `INSERT INTO users(username, nickname, password_hash, role, status, fun_level, points, active_days_count, referral_code, invited_by_user_id, signup_memo, agreed_at, admin_note, upload_token, created_at, updated_at)
+         VALUES(?, ?, ?, 'user', 'pending', 1, 0, 0, ?, ?, ?, ?, '', ?, ?, ?)`
+      )
+      .bind(username, nickname, pwHash, ownRefCode, invitedByUserId, signupMemo, now, randomToken(24), now, now)
+      .run();
+
+    return c.json({
+      ok: true,
+      pending: true,
+      message: '가입 신청이 완료되었습니다. 단장의 승인 후 로그인 가능합니다.',
+    });
+  });
+
+  api.post('/auth/login', async (c) => {
+    const db = c.get('db');
+    const env = c.get('env');
+    await ensureEnvMaster(db, env);
+
+    const body = await c.req.json().catch(() => ({}));
+    const username = String(body.username || '').trim();
+    const password = String(body.password || '');
+    if (!username || !password) {
+      return c.json({ error: '아이디와 비밀번호를 모두 입력해 주세요.' }, 400);
+    }
+
+    const attemptKey = `user:${username.toLowerCase()}`;
+    const attempt = await db
+      .prepare('SELECT failures, locked_until FROM login_attempts WHERE key = ?')
+      .bind(attemptKey)
+      .first();
+    if (attempt?.locked_until && attempt.locked_until > nowIso()) {
+      return c.json(
+        { error: '로그인 시도가 여러 번 실패했습니다. 잠시 후 다시 시도해 주세요.' },
+        429
+      );
+    }
+
+    const user = await db
+      .prepare('SELECT * FROM users WHERE lower(username) = lower(?)')
+      .bind(username)
+      .first();
+
+    const valid = user ? await verifyPassword(password, user.password_hash) : false;
+    if (!valid) {
+      const nextFailures = Number(attempt?.failures || 0) + 1;
+      const lockedUntil =
+        nextFailures >= MAX_LOGIN_FAILURES ? addMinutesIso(LOGIN_LOCK_MINUTES) : null;
+      await db
+        .prepare(
+          `INSERT INTO login_attempts(key, failures, locked_until) VALUES(?, ?, ?)
+           ON CONFLICT(key) DO UPDATE SET failures = excluded.failures, locked_until = excluded.locked_until`
+        )
+        .bind(attemptKey, nextFailures, lockedUntil)
+        .run();
+      return c.json({ error: '아이디 또는 비밀번호가 올바르지 않습니다.' }, 401);
+    }
+
+    await db.prepare('DELETE FROM login_attempts WHERE key = ?').bind(attemptKey).run();
+
+    if (user.status === 'pending') {
+      return c.json({ error: '단장의 승인 후 로그인 가능합니다.' }, 403);
+    }
+    if (user.status === 'rejected') {
+      const suffix = user.admin_note ? ` (사유: ${user.admin_note})` : '';
+      return c.json({ error: `가입 신청이 반려되었습니다.${suffix}` }, 403);
+    }
+    if (user.status === 'blocked') {
+      const suffix = user.admin_note ? ` (사유: ${user.admin_note})` : '';
+      return c.json({ error: `이용이 정지된 계정입니다.${suffix}` }, 403);
+    }
+
+    const now = nowIso();
+    const rawToken = randomToken(32);
+    const tokenHash = await sha256Hex(rawToken);
+    await db
+      .prepare('INSERT INTO sessions(token_hash, user_id, expires_at, created_at) VALUES(?, ?, ?, ?)')
+      .bind(tokenHash, user.id, addDaysIso(SESSION_TTL_DAYS), now)
+      .run();
+    await db
+      .prepare('UPDATE users SET last_login_at = ?, updated_at = ? WHERE id = ?')
+      .bind(now, now, user.id)
+      .run();
+
+    const rankingPublic = (await getMetaFlag(db, 'ranking_public', '0')) === '1';
+    setSessionCookie(c, rawToken, SESSION_TTL_DAYS * 86400);
+
+    return c.json({
+      ok: true,
+      token: rawToken,
+      user: sanitizeUser({ ...user, last_login_at: now }),
+      envMasterManaged: Boolean(String(env?.MASTER_PASSWORD || '').trim()),
+      rankingPublic,
+      canViewRankings: true,
+      todayKstDate: kstDateStr(0),
+    });
+  });
+
+  api.post('/auth/logout', async (c) => {
+    const db = c.get('db');
+    const authInfo = await getSessionUser(c);
+    if (authInfo) {
+      if (authInfo.authMethod === 'cookie' && !verifyCookieCsrf(c)) {
+        return c.json({ error: '잘못된 요청 출처입니다.' }, 403);
+      }
+      await db.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(authInfo.tokenHash).run();
+    }
+    setSessionCookie(c, '', 0);
+    return c.json({ ok: true });
+  });
+
+  api.post('/auth/rotate-upload-token', requireAuth, async (c) => {
+    const db = c.get('db');
+    const user = c.get('user');
+    const nextToken = randomToken(24);
+    await db
+      .prepare('UPDATE users SET upload_token = ?, updated_at = ? WHERE id = ?')
+      .bind(nextToken, nowIso(), user.id)
+      .run();
+    return c.json({ ok: true, upload_token: nextToken });
+  });
+
+  api.post('/auth/checkin', requireAuth, async (c) => {
+    return c.json(
+      { error: '수동 출석 체크는 종료되었습니다. 연동 프로그램 실행 시 하루 1회 자동 출석됩니다.' },
+      410
+    );
+  });
+
+  api.get('/auth/referrals', requireAuth, async (c) => {
+    const db = c.get('db');
+    const user = c.get('user');
+
+    const { results } = await db
+      .prepare(
+        `SELECT id, nickname, status, active_days_count, referral_rewarded_at, created_at
+         FROM users
+         WHERE invited_by_user_id = ?
+         ORDER BY (CASE WHEN referral_rewarded_at IS NOT NULL THEN 0 ELSE 1 END), active_days_count DESC, id DESC`
+      )
+      .bind(user.id)
+      .all();
+
+    const referrals = (results || []).map((r) => ({
+      nickname: r.nickname,
+      status: r.status,
+      active_days_count: Number(r.active_days_count ?? 0),
+      target_days: REFERRAL_TARGET_DAYS,
+      completed: Boolean(r.referral_rewarded_at),
+      referral_rewarded_at: r.referral_rewarded_at || null,
+      created_at: r.created_at,
+    }));
+
+    const completedCount = referrals.filter((r) => r.completed).length;
+    const inProgressCount = referrals.filter((r) => !r.completed && r.status === 'active').length;
+    const points = Number(user.points ?? 0);
+
+    return c.json({
+      referral_code: user.referral_code || '',
+      points,
+      helmet_level: computeBoneHelmetLevel(points),
+      helmet_thresholds: BONE_HELMET_THRESHOLDS,
+      active_days_count: Number(user.active_days_count ?? 0),
+      last_checkin_date: user.last_checkin_date || '',
+      today_kst_date: kstDateStr(0),
+      completedCount,
+      inProgressCount,
+      totalInvitePoints: completedCount * REFERRAL_REWARD_POINTS,
+      referrals,
+    });
+  });
+
+  api.get('/preferences/theme', requireAuth, async (c) => {
+    const db = c.get('db');
+    const user = c.get('user');
+    const row = await db.prepare('SELECT theme_preference FROM users WHERE id = ?').bind(user.id).first();
+    return c.json({
+      theme: ['dark', 'light', 'system'].includes(row?.theme_preference) ? row.theme_preference : 'dark',
+    });
+  });
+
+  api.put('/preferences/theme', requireAuth, async (c) => {
+    const db = c.get('db');
+    const user = c.get('user');
+    const body = await c.req.json().catch(() => ({}));
+    const theme = String(body.theme || 'dark');
+    if (!['dark', 'light', 'system'].includes(theme)) {
+      return c.json({ error: '테마 설정값이 올바르지 않습니다.' }, 400);
+    }
+    await db
+      .prepare('UPDATE users SET theme_preference = ?, updated_at = ? WHERE id = ?')
+      .bind(theme, nowIso(), user.id)
+      .run();
+    return c.json({ ok: true, theme });
+  });
+
+  api.get('/notifications/config', requireAuth, async (c) => {
+    const db = c.get('db');
+    const user = c.get('user');
+    const row = await db
+      .prepare('SELECT notification_config_enc, notification_config_changed_at FROM users WHERE id = ?')
+      .bind(user.id)
+      .first();
+    let config = {};
+    try {
+      config = row?.notification_config_enc ? JSON.parse(row.notification_config_enc) : {};
+    } catch {
+      if (row?.notification_config_enc) return c.json({ error: '연동 설정 데이터 읽기 실패.' }, 500);
+    }
+    return c.json({
+      config: {
+        discordWebhook: config.discordWebhook || '',
+        telegramBotToken: config.telegramBotToken || '',
+        telegramChatId: config.telegramChatId || '',
+      },
+      changedAt: row?.notification_config_changed_at || null,
+      nextChangeAt: row?.notification_config_changed_at
+        ? new Date(new Date(row.notification_config_changed_at).getTime() + 86400000).toISOString()
+        : null,
+    });
+  });
+
+  api.put('/notifications/config', requireAuth, async (c) => {
+    const db = c.get('db');
+    const user = c.get('user');
+    const body = await c.req.json().catch(() => ({}));
+    const row = await db
+      .prepare('SELECT notification_config_enc, notification_config_changed_at FROM users WHERE id = ?')
+      .bind(user.id)
+      .first();
+    if (
+      row?.notification_config_changed_at &&
+      Date.now() < new Date(row.notification_config_changed_at).getTime() + 86400000
+    ) {
+      return c.json(
+        {
+          error: '연동 설정은 24시간에 1회 변경할 수 있습니다.',
+          nextChangeAt: new Date(new Date(row.notification_config_changed_at).getTime() + 86400000).toISOString(),
+        },
+        429
+      );
+    }
+    const config = {
+      discordWebhook: String(body.discordWebhook || '').trim(),
+      telegramBotToken: String(body.telegramBotToken || '').trim(),
+      telegramChatId: String(body.telegramChatId || '').trim(),
+    };
+    if (
+      config.discordWebhook &&
+      !/^https:\/\/(?:canary\.|ptb\.)?discord(?:app)?\.com\/api\/webhooks\/\d+\/[A-Za-z0-9_-]+/i.test(config.discordWebhook)
+    ) {
+      return c.json({ error: 'Discord Webhook URL 형식이 올바르지 않습니다.' }, 400);
+    }
+    if (config.telegramBotToken && !/^\d+:[A-Za-z0-9_-]+$/.test(config.telegramBotToken)) {
+      return c.json({ error: 'Telegram Bot Token 형식이 올바르지 않습니다.' }, 400);
+    }
+    if (config.telegramChatId && config.telegramChatId.length > 120) {
+      return c.json({ error: 'Telegram Chat ID가 너무 깁니다.' }, 400);
+    }
+    if (!config.discordWebhook && !config.telegramBotToken && !config.telegramChatId) {
+      return c.json({ error: 'Discord 또는 Telegram 연동 정보를 입력해 주세요.' }, 400);
+    }
+    if (Boolean(config.telegramBotToken) !== Boolean(config.telegramChatId)) {
+      return c.json({ error: 'Telegram Bot Token과 Chat ID를 함께 입력해 주세요.' }, 400);
+    }
+    const savedConfig = JSON.stringify(config);
+    const now = nowIso();
+    await db
+      .prepare('UPDATE users SET notification_config_enc = ?, notification_config_changed_at = ?, updated_at = ? WHERE id = ?')
+      .bind(savedConfig, now, now, user.id)
+      .run();
+    return c.json({ ok: true, changedAt: now, nextChangeAt: new Date(Date.now() + 86400000).toISOString() });
+  });
+
+  api.patch('/auth/profile', requireAuth, async (c) => {
+    const db = c.get('db');
+    const env = c.get('env');
+    const user = c.get('user');
+    const body = await c.req.json().catch(() => ({}));
+
+    const nickname = validateNickname(body.nickname ?? user.nickname);
+    if (!nickname) {
+      return c.json({ error: '닉네임은 2~20자로 입력해 주세요. (<, > 제외)' }, 400);
+    }
+
+    const dupNick = await db
+      .prepare('SELECT id FROM users WHERE lower(nickname) = lower(?) AND id != ?')
+      .bind(nickname, user.id)
+      .first();
+    if (dupNick) {
+      return c.json({ error: '이미 다른 단원이 사용 중인 닉네임입니다.' }, 409);
+    }
+
+    const newPassword = String(body.newPassword || '');
+    let nextPwHash = user.password_hash;
+    if (newPassword) {
+      if (user.role === 'master' && String(env?.MASTER_PASSWORD || '').trim()) {
+        return c.json(
+          { error: '마스터 비밀번호는 Cloudflare 환경변수(Secret)에서 관리 중이므로 여기서 변경할 수 없습니다.' },
+          400
+        );
+      }
+      const currentPassword = String(body.currentPassword || '');
+      const newPasswordConfirm = String(body.newPasswordConfirm || '');
+      if (!currentPassword) {
+        return c.json({ error: '현재 비밀번호를 입력해 주세요.' }, 400);
+      }
+      const validCurrent = await verifyPassword(currentPassword, user.password_hash);
+      if (!validCurrent) {
+        return c.json({ error: '현재 비밀번호가 올바르지 않습니다.' }, 401);
+      }
+      if (newPassword.length < 6 || newPassword.length > 64) {
+        return c.json({ error: '새 비밀번호는 6~64자로 입력해 주세요.' }, 400);
+      }
+      if (newPassword !== newPasswordConfirm) {
+        return c.json({ error: '새 비밀번호 확인이 일치하지 않습니다.' }, 400);
+      }
+      nextPwHash = await hashPassword(newPassword);
+    }
+
+    const now = nowIso();
+    await db
+      .prepare('UPDATE users SET nickname = ?, password_hash = ?, updated_at = ? WHERE id = ?')
+      .bind(nickname, nextPwHash, now, user.id)
+      .run();
+
+    const updated = await db.prepare('SELECT * FROM users WHERE id = ?').bind(user.id).first();
+    return c.json({ ok: true, user: sanitizeUser(updated) });
+  });
+
+  // --- Boards ---
+  api.get('/posts', requireAuth, async (c) => {
+    const db = c.get('db');
+    const user = c.get('user');
+    const isMaster = user.role === 'master';
+    const boardType = c.req.query('type') === 'notice' ? 'notice' : 'free';
+    await cleanupExpiredData(db, false);
+
+    const { results } = await db
+      .prepare(
+        `SELECT p.id, p.board_type, p.author_id, p.title, p.content, p.pinned, p.created_at, p.updated_at, p.expires_at,
+                u.nickname AS author_nickname, u.username AS author_username, u.role AS author_role, u.fun_level AS author_fun_level, u.points AS author_points,
+                (SELECT COUNT(*) FROM comments cm WHERE cm.post_id = p.id) AS comment_count,
+                a.id AS attachment_id, a.filename AS attachment_filename, a.mime_type AS attachment_mime, a.size_bytes AS attachment_size
+         FROM posts p
+         JOIN users u ON u.id = p.author_id
+         LEFT JOIN post_attachments a ON a.post_id = p.id
+         WHERE p.board_type = ?
+         ORDER BY p.pinned DESC, p.id DESC
+         LIMIT 200`
+      )
+      .bind(boardType)
+      .all();
+
+    const nowMs = Date.now();
+    const posts = (results || []).map((row) => {
+      let daysLeft = null;
+      if (row.board_type === 'free' && row.expires_at) {
+        daysLeft = Math.max(
+          0,
+          Math.ceil((new Date(row.expires_at).getTime() - nowMs) / 86400_000)
+        );
+      }
+      return {
+        id: row.id,
+        board_type: row.board_type,
+        author_id: row.author_id,
+        author_nickname: row.author_nickname,
+        author_username: isMaster ? row.author_username : null,
+        author_role: row.author_role,
+        author_fun_level: Number(row.author_fun_level ?? 1),
+        author_points: Number(row.author_points ?? 0),
+        title: row.title,
+        content: row.content,
+        pinned: row.pinned,
+        created_at: row.created_at,
+        updated_at: row.updated_at,
+        expires_at: row.expires_at,
+        comment_count: row.comment_count,
+        days_left: daysLeft,
+        attachment: row.attachment_id
+          ? {
+              id: row.attachment_id,
+              filename: row.attachment_filename,
+              mime_type: row.attachment_mime,
+              size_bytes: row.attachment_size,
+            }
+          : null,
+      };
+    });
+
+    return c.json({
+      boardType,
+      retentionDays: boardType === 'free' ? FREE_RETENTION_DAYS : null,
+      posts,
+    });
+  });
+
+  api.get('/posts/:id', requireAuth, async (c) => {
+    const db = c.get('db');
+    const user = c.get('user');
+    const isMaster = user.role === 'master';
+    await cleanupExpiredData(db, false);
+    const id = Number(c.req.param('id'));
+    if (!Number.isInteger(id) || id <= 0) {
+      return c.json({ error: '잘못된 게시글 번호입니다.' }, 400);
+    }
+
+    const row = await db
+      .prepare(
+        `SELECT p.*, u.nickname AS author_nickname, u.username AS author_username, u.role AS author_role, u.fun_level AS author_fun_level, u.points AS author_points
+         FROM posts p
+         JOIN users u ON u.id = p.author_id
+         WHERE p.id = ?`
+      )
+      .bind(id)
+      .first();
+    if (!row) {
+      return c.json({ error: '게시글을 찾을 수 없습니다.' }, 404);
+    }
+
+    const { results: commentRows } = await db
+      .prepare(
+        `SELECT cm.id, cm.post_id, cm.author_id, cm.content, cm.created_at,
+                u.nickname AS author_nickname, u.username AS author_username, u.role AS author_role, u.fun_level AS author_fun_level, u.points AS author_points
+         FROM comments cm
+         JOIN users u ON u.id = cm.author_id
+         WHERE cm.post_id = ?
+         ORDER BY cm.id ASC`
+      )
+      .bind(id)
+      .all();
+
+    const attRow = await db
+      .prepare('SELECT id, filename, mime_type, size_bytes FROM post_attachments WHERE post_id = ?')
+      .bind(id)
+      .first();
+
+    const daysLeft =
+      row.board_type === 'free' && row.expires_at
+        ? Math.max(0, Math.ceil((new Date(row.expires_at).getTime() - Date.now()) / 86400_000))
+        : null;
+
+    const post = {
+      id: row.id,
+      board_type: row.board_type,
+      author_id: row.author_id,
+      author_nickname: row.author_nickname,
+      author_username: isMaster ? row.author_username : null,
+      author_role: row.author_role,
+      author_fun_level: Number(row.author_fun_level ?? 1),
+      author_points: Number(row.author_points ?? 0),
+      title: row.title,
+      content: row.content,
+      pinned: row.pinned,
+      created_at: row.created_at,
+      updated_at: row.updated_at,
+      expires_at: row.expires_at,
+      days_left: daysLeft,
+      attachment: attRow
+        ? {
+            id: attRow.id,
+            filename: attRow.filename,
+            mime_type: attRow.mime_type,
+            size_bytes: attRow.size_bytes,
+          }
+        : null,
+    };
+
+    const comments = (commentRows || []).map((cm) => ({
+      id: cm.id,
+      post_id: cm.post_id,
+      author_id: cm.author_id,
+      author_nickname: cm.author_nickname,
+      author_username: isMaster ? cm.author_username : null,
+      author_role: cm.author_role,
+      author_fun_level: Number(cm.author_fun_level ?? 1),
+      author_points: Number(cm.author_points ?? 0),
+      content: cm.content,
+      created_at: cm.created_at,
+    }));
+
+    return c.json({ post, comments });
+  });
+
+  api.get('/attachments/:id', requireAuth, async (c) => {
+    const db = c.get('db');
+    const id = Number(c.req.param('id'));
+    if (!Number.isInteger(id) || id <= 0) {
+      return c.json({ error: '잘못된 첨부 파일 번호입니다.' }, 400);
+    }
+
+    const row = await db
+      .prepare('SELECT id, filename, mime_type, size_bytes, data_base64 FROM post_attachments WHERE id = ?')
+      .bind(id)
+      .first();
+    if (!row) {
+      return c.json({ error: '첨부 파일을 찾을 수 없습니다.' }, 404);
+    }
+
+    const bytes = base64ToBytes(row.data_base64);
+    const detected = bytes ? detectSafeImageMime(bytes) : null;
+    if (!bytes || !detected) {
+      return c.json({ error: '유효하지 않은 이미지 파일입니다.' }, 400);
+    }
+
+    const encodedName = encodeURIComponent(row.filename || `image${detected.ext}`);
+    return new Response(bytes, {
+      status: 200,
+      headers: {
+        'Content-Type': detected.mime,
+        'Content-Length': String(bytes.length),
+        'Content-Disposition': `attachment; filename="image${detected.ext}"; filename*=UTF-8''${encodedName}`,
+        'Content-Security-Policy': "default-src 'none'",
+        'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': 'no-store',
+      },
+    });
+  });
+
+  api.post('/posts', requireAuth, async (c) => {
+    const db = c.get('db');
+    const user = c.get('user');
+    const body = await c.req.json().catch(() => ({}));
+    const boardType = body.board_type === 'notice' ? 'notice' : 'free';
+    const title = String(body.title || '').trim();
+    const content = String(body.content || '').trim();
+    const pinned = user.role === 'master' && body.pinned ? 1 : 0;
+
+    if (boardType === 'notice' && user.role !== 'master') {
+      return c.json({ error: '공지사항은 마스터(서커스단장)만 작성할 수 있습니다.' }, 403);
+    }
+    if (body.attachment !== undefined && body.attachment !== null && user.role !== 'master') {
+      return c.json({ error: '이미지 첨부는 마스터(서커스단장)만 가능합니다.' }, 403);
+    }
+    if (!title || title.length > 120) {
+      return c.json({ error: '제목은 1~120자로 입력해 주세요.' }, 400);
+    }
+    if (!content || content.length > 5000) {
+      return c.json({ error: '내용은 1~5000자로 입력해 주세요.' }, 400);
+    }
+
+    let validAtt = null;
+    if (body.attachment !== undefined && body.attachment !== null) {
+      const parsed = parseAndValidateAttachment(body.attachment);
+      if (parsed.error) {
+        return c.json({ error: parsed.error }, 400);
+      }
+      validAtt = parsed.attachment;
+    }
+
+    const now = nowIso();
+    const expiresAt = boardType === 'free' ? addDaysIso(FREE_RETENTION_DAYS) : null;
+    const res = await db
+      .prepare(
+        `INSERT INTO posts(board_type, author_id, title, content, pinned, created_at, updated_at, expires_at)
+         VALUES(?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(boardType, user.id, title, content, pinned, now, now, expiresAt)
+      .run();
+
+    const postId = Number(res?.meta?.last_row_id ?? res?.lastInsertRowid);
+    if (validAtt) {
+      await db
+        .prepare(
+          `INSERT INTO post_attachments(post_id, filename, mime_type, size_bytes, data_base64, created_at)
+           VALUES(?, ?, ?, ?, ?, ?)`
+        )
+        .bind(
+          postId,
+          validAtt.filename,
+          validAtt.mime_type,
+          validAtt.size_bytes,
+          validAtt.data_base64,
+          now
+        )
+        .run();
+    }
+
+    return c.json({ ok: true, id: postId });
+  });
+
+  api.patch('/posts/:id', requireAuth, async (c) => {
+    const db = c.get('db');
+    const user = c.get('user');
+    const id = Number(c.req.param('id'));
+    if (!Number.isInteger(id) || id <= 0) return c.json({ error: '잘못된 번호입니다.' }, 400);
+
+    const existing = await db.prepare('SELECT * FROM posts WHERE id = ?').bind(id).first();
+    if (!existing) return c.json({ error: '게시글을 찾을 수 없습니다.' }, 404);
+    if (user.role !== 'master' && existing.author_id !== user.id) {
+      return c.json({ error: '수정 권한이 없습니다.' }, 403);
+    }
+    if (existing.board_type === 'notice' && user.role !== 'master') {
+      return c.json({ error: '공지사항 수정 권한이 없습니다.' }, 403);
+    }
+
+    const body = await c.req.json().catch(() => ({}));
+    if (
+      (body.attachment !== undefined && body.attachment !== null) ||
+      body.removeAttachment === true
+    ) {
+      if (user.role !== 'master') {
+        return c.json({ error: '이미지 첨부 및 삭제는 마스터(서커스단장)만 가능합니다.' }, 403);
+      }
+    }
+
+    const title = String(body.title ?? existing.title).trim();
+    const content = String(body.content ?? existing.content).trim();
+    const pinned =
+      user.role === 'master' && typeof body.pinned === 'boolean'
+        ? body.pinned
+          ? 1
+          : 0
+        : existing.pinned;
+
+    if (!title || title.length > 120 || !content || content.length > 5000) {
+      return c.json({ error: '제목(1~120자)과 내용(1~5000자)을 확인해 주세요.' }, 400);
+    }
+
+    let validAtt = null;
+    if (body.attachment !== undefined && body.attachment !== null) {
+      const parsed = parseAndValidateAttachment(body.attachment);
+      if (parsed.error) {
+        return c.json({ error: parsed.error }, 400);
+      }
+      validAtt = parsed.attachment;
+    }
+
+    const now = nowIso();
+    await db
+      .prepare('UPDATE posts SET title = ?, content = ?, pinned = ?, updated_at = ? WHERE id = ?')
+      .bind(title, content, pinned, now, id)
+      .run();
+
+    if (validAtt) {
+      await db
+        .prepare(
+          `INSERT INTO post_attachments(post_id, filename, mime_type, size_bytes, data_base64, created_at)
+           VALUES(?, ?, ?, ?, ?, ?)
+           ON CONFLICT(post_id) DO UPDATE SET
+             filename = excluded.filename,
+             mime_type = excluded.mime_type,
+             size_bytes = excluded.size_bytes,
+             data_base64 = excluded.data_base64,
+             created_at = excluded.created_at`
+        )
+        .bind(
+          id,
+          validAtt.filename,
+          validAtt.mime_type,
+          validAtt.size_bytes,
+          validAtt.data_base64,
+          now
+        )
+        .run();
+    } else if (body.removeAttachment === true) {
+      await db.prepare('DELETE FROM post_attachments WHERE post_id = ?').bind(id).run();
+    }
+
+    return c.json({ ok: true });
+  });
+
+  api.delete('/posts/:id', requireAuth, async (c) => {
+    const db = c.get('db');
+    const user = c.get('user');
+    const id = Number(c.req.param('id'));
+    if (!Number.isInteger(id) || id <= 0) return c.json({ error: '잘못된 번호입니다.' }, 400);
+
+    const existing = await db.prepare('SELECT * FROM posts WHERE id = ?').bind(id).first();
+    if (!existing) return c.json({ error: '게시글을 찾을 수 없습니다.' }, 404);
+    if (user.role !== 'master' && existing.author_id !== user.id) {
+      return c.json({ error: '삭제 권한이 없습니다.' }, 403);
+    }
+
+    await db.prepare('PRAGMA foreign_keys = ON').run();
+    await db.prepare('DELETE FROM posts WHERE id = ?').bind(id).run();
+    return c.json({ ok: true });
+  });
+
+  api.post('/posts/:id/comments', requireAuth, async (c) => {
+    const db = c.get('db');
+    const user = c.get('user');
+    const postId = Number(c.req.param('id'));
+    if (!Number.isInteger(postId) || postId <= 0) {
+      return c.json({ error: '잘못된 게시글 번호입니다.' }, 400);
+    }
+
+    const post = await db.prepare('SELECT id, board_type FROM posts WHERE id = ?').bind(postId).first();
+    if (!post) return c.json({ error: '게시글을 찾을 수 없습니다.' }, 404);
+    if (post.board_type === 'notice' && user.role !== 'master') {
+      return c.json({ error: '공지사항에는 댓글을 달 수 없습니다.' }, 403);
+    }
+
+    const body = await c.req.json().catch(() => ({}));
+    const content = String(body.content || '').trim();
+    if (!content || content.length > 1000) {
+      return c.json({ error: '댓글은 1~1000자로 입력해 주세요.' }, 400);
+    }
+
+    await db
+      .prepare('INSERT INTO comments(post_id, author_id, content, created_at) VALUES(?, ?, ?, ?)')
+      .bind(postId, user.id, content, nowIso())
+      .run();
+
+    return c.json({ ok: true });
+  });
+
+  api.delete('/comments/:id', requireAuth, async (c) => {
+    const db = c.get('db');
+    const user = c.get('user');
+    const id = Number(c.req.param('id'));
+    if (!Number.isInteger(id) || id <= 0) return c.json({ error: '잘못된 댓글 번호입니다.' }, 400);
+
+    const existing = await db.prepare('SELECT * FROM comments WHERE id = ?').bind(id).first();
+    if (!existing) return c.json({ error: '댓글을 찾을 수 없습니다.' }, 404);
+    if (user.role !== 'master' && existing.author_id !== user.id) {
+      return c.json({ error: '삭제 권한이 없습니다.' }, 403);
+    }
+
+    await db.prepare('DELETE FROM comments WHERE id = ?').bind(id).run();
+    return c.json({ ok: true });
+  });
+
+  // --- Multi-Account Character Records, Daily Summaries, Hunt Sessions & Phase 2 Ingest ---
+  async function upsertCharacterIdentity(db, userId, payload) {
+    const characterUid = String(payload?.character_uid || '').trim().slice(0, 80);
+    const characterName = String(payload?.character_name || '').trim().slice(0, 40);
+    if (!characterUid || !characterName) return false;
+    const accountLabel = String(payload?.account_label || '계정1').trim().slice(0, 20) || '계정1';
+    const serverName = String(payload?.server_name || '').trim().slice(0, 40);
+    const characterId = String(payload?.character_id || '').trim().slice(0, 80);
+    const now = nowIso();
+    await db.prepare(`INSERT INTO character_identity_registry(
+      user_id,character_uid,account_label,server_name,character_id,character_name,first_seen_at,last_seen_at,is_active
+    ) VALUES(?,?,?,?,?,?,?,?,1) ON CONFLICT(user_id,character_uid) DO UPDATE SET
+      account_label=excluded.account_label, server_name=excluded.server_name,
+      character_id=CASE WHEN excluded.character_id!='' THEN excluded.character_id ELSE character_identity_registry.character_id END,
+      character_name=excluded.character_name, last_seen_at=excluded.last_seen_at, is_active=1`)
+      .bind(userId, characterUid, accountLabel, serverName, characterId, characterName, now, now).run();
+    return true;
+  }
+
+  async function upsertCharacterRecord(db, userId, payload) {
+    const characterId = String(payload.character_id || '').trim().slice(0, 40);
+    const characterUid = String(payload.character_uid || '').trim().slice(0, 80);
+    const characterName = (String(payload.character_name || '기본 캐릭터').trim() || '기본 캐릭터').slice(0, 40);
+    const accountLabel = (String(payload.account_label || '계정1').trim() || '계정1').slice(0, 20);
+    const isMain = payload.is_main === true || Number(payload.is_main) === 1 ? 1 : 0;
+    const serverName = String(payload.server_name || '').trim().slice(0, 40);
+    const guildName = String(payload.guild_name || '').trim().slice(0, 40);
+    const partyName = String(payload.party_name || '').trim().slice(0, 60);
+    const genderName = String(payload.gender_name || '').trim().slice(0, 16);
+    const level = toIntOrNull(payload.level);
+    const expTotal = toIntOrNull(payload.exp_total);
+    const expPercent = toFloatOrNull(payload.exp_percent, 4);
+    const invenAdena = toIntOrNull(payload.inven_adena);
+    const warehouseAdena = toIntOrNull(payload.warehouse_adena);
+    let totalAdena = toIntOrNull(payload.total_adena);
+    if (totalAdena === null && invenAdena !== null && warehouseAdena !== null) {
+      totalAdena = invenAdena + warehouseAdena;
+    }
+    const huntLocation = String(payload.hunt_location || '').trim().slice(0, 80);
+    const currentLocation = String(payload.current_location || payload.location || '').trim().slice(0, 80);
+    const isOnline = toBoolIntOrNull(payload.is_online);
+    const loginTime = String(payload.login_time || '').trim().slice(0, 40);
+    const logoutTime = String(payload.logout_time || '').trim().slice(0, 40);
+    const expPerHour = toFloatOrNull(payload.exp_per_hour, 2);
+    const todayExpPercent = toFloatOrNull(payload.today_exp_percent, 4);
+    const todayAdenaGain = toIntOrNull(payload.today_adena_gain);
+    const monitorStateRaw = String(payload.monitor_state || 'normal').trim();
+    const monitorState = VALID_MONITOR_STATES.has(monitorStateRaw) ? monitorStateRaw : 'normal';
+    const minHpPct = toFloatOrNull(payload.min_hp_pct, 1);
+    const petMinHpPct = toFloatOrNull(payload.pet_min_hp_pct, 1);
+    const highlightItems = String(payload.highlight_items || '').trim().slice(0, 200);
+    const summaryMemo = String(payload.summary_memo || '').trim().slice(0, 300);
+    const characterClass = String(payload.character_class || '').trim().slice(0, 40);
+    const characterCreatedAt = String(payload.character_created_at || '').trim().slice(0, 40);
+    const statStr = toIntOrNull(payload.stat_str);
+    const statDex = toIntOrNull(payload.stat_dex);
+    const statInt = toIntOrNull(payload.stat_int);
+    const statCon = toIntOrNull(payload.stat_con);
+    const statWis = toIntOrNull(payload.stat_wis);
+    const statCha = toIntOrNull(payload.stat_cha);
+    const ac = toIntOrNull(payload.ac);
+    const mr = toIntOrNull(payload.mr);
+    const nowHp = toIntOrNull(payload.now_hp);
+    const maxHp = toIntOrNull(payload.max_hp);
+    const nowMp = toIntOrNull(payload.now_mp);
+    const maxMp = toIntOrNull(payload.max_mp);
+    const pkCount = toIntOrNull(payload.pk_count);
+    const align = String(payload.align || '').trim().slice(0, 32);
+    const alignPoint = toIntOrNull(payload.align_point);
+    const lawful = toIntOrNull(payload.lawful) ?? alignPoint;
+    const weight = toIntOrNull(payload.weight);
+    const equipEnhanceSum = Math.max(0, toIntOrNull(payload.equip_enhance_sum) ?? 0);
+    const equipSnapshot = sanitizeJsonSnapshot(payload.equip_snapshot, 10000);
+    // Inventory and warehouse are complete PLAYNC snapshots: never cut by
+    // item count or JSON byte length. Equipment keeps its existing compact cap.
+    const inventorySnapshot = sanitizeJsonSnapshot(payload.inventory_snapshot, Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY);
+    const warehouseSnapshot = sanitizeJsonSnapshot(payload.warehouse_snapshot, Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY);
+    let itemChangesJson = '';
+    if (Array.isArray(payload.item_changes)) {
+      const cleanChanges = payload.item_changes.slice(0, 50).map((it) => ({
+        name: String(it?.name || '').trim().slice(0, 80),
+        delta: toIntOrNull(it?.delta) ?? 0,
+        quantity: toIntOrNull(it?.quantity),
+        category: String(it?.category || '').trim().slice(0, 32),
+      })).filter((it) => it.name && it.delta !== 0);
+      if (cleanChanges.length) itemChangesJson = JSON.stringify(cleanChanges).slice(0, 8000);
+    } else if (typeof payload.item_changes_json === 'string' && payload.item_changes_json.trim()) {
+      itemChangesJson = payload.item_changes_json.trim().slice(0, 8000);
+    }
+    const huntLocationOcr = String(payload.hunt_location_ocr || '').trim().slice(0, 80);
+    const alarmCount = Math.max(0, toIntOrNull(payload.alarm_count) ?? 0);
+    const disconnectCount = Math.max(0, toIntOrNull(payload.disconnect_count) ?? 0);
+    const now = nowIso();
+
+    if (isMain === 1) {
+      await db
+        .prepare('UPDATE character_records SET is_main = 0 WHERE user_id = ? AND account_label = ? AND character_name != ? AND is_main != 0')
+        .bind(userId, accountLabel, characterName)
+        .run();
+    }
+
+    await db
+      .prepare(
+        `INSERT INTO character_records(
+          user_id, character_name, account_label, is_main, server_name, level, exp_total, exp_percent,
+          inven_adena, warehouse_adena, total_adena, hunt_location, exp_per_hour, today_exp_percent,
+          today_adena_gain, monitor_state, min_hp_pct, pet_min_hp_pct, highlight_items, summary_memo, updated_at,
+          character_class, character_created_at, stat_str, stat_dex, stat_int, stat_con, stat_wis, stat_cha,
+          ac, mr, max_hp, max_mp, pk_count, lawful, weight, equip_enhance_sum, equip_snapshot, hunt_location_ocr,
+          alarm_count, disconnect_count,
+          character_id, character_uid, guild_name, party_name, gender_name, current_location, is_online, login_time, logout_time,
+          now_hp, now_mp, align, align_point, inventory_snapshot, warehouse_snapshot, item_changes_json
+        )
+        VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(user_id, account_label, server_name, character_name) DO UPDATE SET
+          is_main = CASE WHEN excluded.is_main = 1 THEN 1 ELSE character_records.is_main END,
+          server_name = CASE WHEN excluded.server_name != '' THEN excluded.server_name ELSE character_records.server_name END,
+          level = COALESCE(excluded.level, character_records.level),
+          exp_total = COALESCE(excluded.exp_total, character_records.exp_total),
+          exp_percent = COALESCE(excluded.exp_percent, character_records.exp_percent),
+          inven_adena = COALESCE(excluded.inven_adena, character_records.inven_adena),
+          warehouse_adena = COALESCE(excluded.warehouse_adena, character_records.warehouse_adena),
+          total_adena = COALESCE(excluded.total_adena, character_records.total_adena),
+          hunt_location = CASE WHEN excluded.hunt_location != '' THEN excluded.hunt_location ELSE character_records.hunt_location END,
+          exp_per_hour = COALESCE(excluded.exp_per_hour, character_records.exp_per_hour),
+          today_exp_percent = COALESCE(excluded.today_exp_percent, character_records.today_exp_percent),
+          today_adena_gain = COALESCE(excluded.today_adena_gain, character_records.today_adena_gain),
+          monitor_state = excluded.monitor_state,
+          min_hp_pct = COALESCE(excluded.min_hp_pct, character_records.min_hp_pct),
+          pet_min_hp_pct = COALESCE(excluded.pet_min_hp_pct, character_records.pet_min_hp_pct),
+          highlight_items = CASE WHEN excluded.highlight_items != '' THEN excluded.highlight_items ELSE character_records.highlight_items END,
+          summary_memo = CASE WHEN excluded.summary_memo != '' THEN excluded.summary_memo ELSE character_records.summary_memo END,
+          updated_at = excluded.updated_at,
+          character_class = CASE WHEN excluded.character_class != '' THEN excluded.character_class ELSE character_records.character_class END,
+          character_created_at = CASE WHEN excluded.character_created_at != '' THEN excluded.character_created_at ELSE character_records.character_created_at END,
+          stat_str = COALESCE(excluded.stat_str, character_records.stat_str),
+          stat_dex = COALESCE(excluded.stat_dex, character_records.stat_dex),
+          stat_int = COALESCE(excluded.stat_int, character_records.stat_int),
+          stat_con = COALESCE(excluded.stat_con, character_records.stat_con),
+          stat_wis = COALESCE(excluded.stat_wis, character_records.stat_wis),
+          stat_cha = COALESCE(excluded.stat_cha, character_records.stat_cha),
+          ac = COALESCE(excluded.ac, character_records.ac),
+          mr = COALESCE(excluded.mr, character_records.mr),
+          max_hp = COALESCE(excluded.max_hp, character_records.max_hp),
+          max_mp = COALESCE(excluded.max_mp, character_records.max_mp),
+          pk_count = COALESCE(excluded.pk_count, character_records.pk_count),
+          lawful = COALESCE(excluded.lawful, character_records.lawful),
+          weight = COALESCE(excluded.weight, character_records.weight),
+          equip_enhance_sum = CASE WHEN excluded.equip_enhance_sum > 0 OR excluded.equip_snapshot != '' THEN excluded.equip_enhance_sum ELSE character_records.equip_enhance_sum END,
+          equip_snapshot = CASE WHEN excluded.equip_snapshot != '' THEN excluded.equip_snapshot ELSE character_records.equip_snapshot END,
+          hunt_location_ocr = CASE WHEN excluded.hunt_location_ocr != '' THEN excluded.hunt_location_ocr ELSE character_records.hunt_location_ocr END,
+          alarm_count = excluded.alarm_count,
+          disconnect_count = excluded.disconnect_count,
+          character_id = CASE WHEN excluded.character_id != '' THEN excluded.character_id ELSE character_records.character_id END,
+          character_uid = CASE WHEN excluded.character_uid != '' THEN excluded.character_uid ELSE character_records.character_uid END,
+          guild_name = CASE WHEN excluded.guild_name != '' THEN excluded.guild_name ELSE character_records.guild_name END,
+          party_name = CASE WHEN excluded.party_name != '' THEN excluded.party_name ELSE character_records.party_name END,
+          gender_name = CASE WHEN excluded.gender_name != '' THEN excluded.gender_name ELSE character_records.gender_name END,
+          current_location = CASE WHEN excluded.current_location != '' THEN excluded.current_location ELSE character_records.current_location END,
+          is_online = COALESCE(excluded.is_online, character_records.is_online),
+          login_time = CASE WHEN excluded.login_time != '' THEN excluded.login_time ELSE character_records.login_time END,
+          logout_time = CASE WHEN excluded.logout_time != '' THEN excluded.logout_time ELSE character_records.logout_time END,
+          now_hp = COALESCE(excluded.now_hp, character_records.now_hp),
+          now_mp = COALESCE(excluded.now_mp, character_records.now_mp),
+          align = CASE WHEN excluded.align != '' THEN excluded.align ELSE character_records.align END,
+          align_point = COALESCE(excluded.align_point, character_records.align_point),
+          inventory_snapshot = CASE WHEN excluded.inventory_snapshot != '' THEN excluded.inventory_snapshot ELSE character_records.inventory_snapshot END,
+          warehouse_snapshot = CASE WHEN excluded.warehouse_snapshot != '' THEN excluded.warehouse_snapshot ELSE character_records.warehouse_snapshot END,
+          item_changes_json = CASE WHEN excluded.item_changes_json != '' THEN excluded.item_changes_json ELSE character_records.item_changes_json END
+        WHERE
+          character_records.account_label IS NOT excluded.account_label
+          OR (excluded.is_main = 1 AND character_records.is_main != 1)
+          OR (excluded.server_name != '' AND character_records.server_name IS NOT excluded.server_name)
+          OR (excluded.level IS NOT NULL AND character_records.level IS NOT excluded.level)
+          OR (excluded.exp_total IS NOT NULL AND character_records.exp_total IS NOT excluded.exp_total)
+          OR (excluded.exp_percent IS NOT NULL AND character_records.exp_percent IS NOT excluded.exp_percent)
+          OR (excluded.inven_adena IS NOT NULL AND character_records.inven_adena IS NOT excluded.inven_adena)
+          OR (excluded.warehouse_adena IS NOT NULL AND character_records.warehouse_adena IS NOT excluded.warehouse_adena)
+          OR (excluded.total_adena IS NOT NULL AND character_records.total_adena IS NOT excluded.total_adena)
+          OR (excluded.hunt_location != '' AND character_records.hunt_location IS NOT excluded.hunt_location)
+          OR (excluded.exp_per_hour IS NOT NULL AND character_records.exp_per_hour IS NOT excluded.exp_per_hour)
+          OR (excluded.today_exp_percent IS NOT NULL AND character_records.today_exp_percent IS NOT excluded.today_exp_percent)
+          OR (excluded.today_adena_gain IS NOT NULL AND character_records.today_adena_gain IS NOT excluded.today_adena_gain)
+          OR character_records.monitor_state IS NOT excluded.monitor_state
+          OR (excluded.min_hp_pct IS NOT NULL AND character_records.min_hp_pct IS NOT excluded.min_hp_pct)
+          OR (excluded.pet_min_hp_pct IS NOT NULL AND character_records.pet_min_hp_pct IS NOT excluded.pet_min_hp_pct)
+          OR (excluded.highlight_items != '' AND character_records.highlight_items IS NOT excluded.highlight_items)
+          OR (excluded.summary_memo != '' AND character_records.summary_memo IS NOT excluded.summary_memo)
+          OR (excluded.character_class != '' AND character_records.character_class IS NOT excluded.character_class)
+          OR (excluded.character_created_at != '' AND character_records.character_created_at IS NOT excluded.character_created_at)
+          OR (excluded.stat_str IS NOT NULL AND character_records.stat_str IS NOT excluded.stat_str)
+          OR (excluded.stat_dex IS NOT NULL AND character_records.stat_dex IS NOT excluded.stat_dex)
+          OR (excluded.stat_int IS NOT NULL AND character_records.stat_int IS NOT excluded.stat_int)
+          OR (excluded.stat_con IS NOT NULL AND character_records.stat_con IS NOT excluded.stat_con)
+          OR (excluded.stat_wis IS NOT NULL AND character_records.stat_wis IS NOT excluded.stat_wis)
+          OR (excluded.stat_cha IS NOT NULL AND character_records.stat_cha IS NOT excluded.stat_cha)
+          OR (excluded.ac IS NOT NULL AND character_records.ac IS NOT excluded.ac)
+          OR (excluded.mr IS NOT NULL AND character_records.mr IS NOT excluded.mr)
+          OR (excluded.max_hp IS NOT NULL AND character_records.max_hp IS NOT excluded.max_hp)
+          OR (excluded.max_mp IS NOT NULL AND character_records.max_mp IS NOT excluded.max_mp)
+          OR (excluded.pk_count IS NOT NULL AND character_records.pk_count IS NOT excluded.pk_count)
+          OR (excluded.lawful IS NOT NULL AND character_records.lawful IS NOT excluded.lawful)
+          OR (excluded.weight IS NOT NULL AND character_records.weight IS NOT excluded.weight)
+          OR ((excluded.equip_enhance_sum > 0 OR excluded.equip_snapshot != '') AND character_records.equip_enhance_sum IS NOT excluded.equip_enhance_sum)
+          OR (excluded.equip_snapshot != '' AND character_records.equip_snapshot IS NOT excluded.equip_snapshot)
+          OR (excluded.hunt_location_ocr != '' AND character_records.hunt_location_ocr IS NOT excluded.hunt_location_ocr)
+          OR character_records.alarm_count IS NOT excluded.alarm_count
+          OR character_records.disconnect_count IS NOT excluded.disconnect_count
+          OR (excluded.character_id != '' AND character_records.character_id IS NOT excluded.character_id)
+          OR (excluded.character_uid != '' AND character_records.character_uid IS NOT excluded.character_uid)
+          OR (excluded.guild_name != '' AND character_records.guild_name IS NOT excluded.guild_name)
+          OR (excluded.party_name != '' AND character_records.party_name IS NOT excluded.party_name)
+          OR (excluded.gender_name != '' AND character_records.gender_name IS NOT excluded.gender_name)
+          OR (excluded.current_location != '' AND character_records.current_location IS NOT excluded.current_location)
+          OR (excluded.is_online IS NOT NULL AND character_records.is_online IS NOT excluded.is_online)
+          OR (excluded.login_time != '' AND character_records.login_time IS NOT excluded.login_time)
+          OR (excluded.logout_time != '' AND character_records.logout_time IS NOT excluded.logout_time)
+          OR (excluded.now_hp IS NOT NULL AND character_records.now_hp IS NOT excluded.now_hp)
+          OR (excluded.now_mp IS NOT NULL AND character_records.now_mp IS NOT excluded.now_mp)
+          OR (excluded.align != '' AND character_records.align IS NOT excluded.align)
+          OR (excluded.align_point IS NOT NULL AND character_records.align_point IS NOT excluded.align_point)
+          OR (excluded.inventory_snapshot != '' AND character_records.inventory_snapshot IS NOT excluded.inventory_snapshot)
+          OR (excluded.warehouse_snapshot != '' AND character_records.warehouse_snapshot IS NOT excluded.warehouse_snapshot)
+          OR (excluded.item_changes_json != '' AND character_records.item_changes_json IS NOT excluded.item_changes_json)`
+      )
+      .bind(
+        userId, characterName, accountLabel, isMain, serverName, level, expTotal, expPercent,
+        invenAdena, warehouseAdena, totalAdena, huntLocation, expPerHour, todayExpPercent,
+        todayAdenaGain, monitorState, minHpPct, petMinHpPct, highlightItems, summaryMemo, now,
+        characterClass, characterCreatedAt, statStr, statDex, statInt, statCon, statWis, statCha,
+        ac, mr, maxHp, maxMp, pkCount, lawful, weight, equipEnhanceSum, equipSnapshot, huntLocationOcr,
+        alarmCount, disconnectCount,
+        characterId, characterUid, guildName, partyName, genderName, currentLocation, isOnline, loginTime, logoutTime,
+        nowHp, nowMp, align, alignPoint, inventorySnapshot, warehouseSnapshot, itemChangesJson
+      )
+      .run();
+
+    const percentPerHour = toFloatOrNull(payload.percent_per_hour, 4);
+    if (percentPerHour !== null) {
+      await db.prepare('UPDATE character_records SET percent_per_hour = ? WHERE user_id = ? AND account_label = ? AND server_name = ? AND character_name = ?')
+        .bind(percentPerHour, userId, accountLabel, serverName, characterName).run();
+    }
+
+    // Store only meaningful inventory/equipment changes; unchanged 10-minute polls do not grow D1.
+    const saved = await db.prepare(`SELECT equip_snapshot, inventory_snapshot, warehouse_snapshot, inven_adena, warehouse_adena, total_adena
+      FROM character_records WHERE user_id = ? AND account_label = ? AND server_name = ? AND character_name = ?`)
+      .bind(userId, accountLabel, serverName, characterName).first();
+    if (saved && (saved.equip_snapshot || saved.inventory_snapshot || saved.warehouse_snapshot || saved.inven_adena !== null || saved.warehouse_adena !== null || saved.total_adena !== null)) {
+      const normalized = normalizeAssetSnapshot(saved);
+      const snapshotJson = JSON.stringify(normalized);
+      const previous = await db.prepare(`SELECT snapshot_json FROM character_asset_snapshots
+        WHERE user_id = ? AND account_label = ? AND server_name = ? AND character_name = ?
+        ORDER BY captured_at DESC, id DESC LIMIT 1`)
+        .bind(userId, accountLabel, serverName, characterName).first();
+      if (!previous || previous.snapshot_json !== snapshotJson) {
+        const priceRows = await db.prepare('SELECT item_key, price_status, price_amount, currency FROM item_price_catalog').all();
+        const valuation = calculateCharacterAssetValuation(saved, priceRows.results || []);
+        await db.prepare(`INSERT INTO character_asset_snapshots(
+          user_id, account_label, server_name, character_name, captured_at, snapshot_json, valuation_json
+        ) VALUES(?,?,?,?,?,?,?)
+        ON CONFLICT(user_id, account_label, server_name, character_name, captured_at) DO UPDATE SET
+          snapshot_json = excluded.snapshot_json,
+          valuation_json = excluded.valuation_json`)
+          .bind(userId, accountLabel, serverName, characterName, now, snapshotJson, JSON.stringify(valuation)).run();
+        await db.prepare(`DELETE FROM character_asset_snapshots WHERE captured_at < ?`)
+          .bind(new Date(Date.now() - 90 * 86400_000).toISOString()).run();
+      }
+    }
+  }
+
+  async function upsertDailySummary(db, userId, payload) {
+    const characterName = (String(payload.character_name || '기본 캐릭터').trim() || '기본 캐릭터').slice(0, 40);
+    const rawDate = String(payload.summary_date || kstDateStr(0)).trim();
+    const summaryDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : kstDateStr(0);
+    const accountLabel = (String(payload.account_label || '계정1').trim() || '계정1').slice(0, 20);
+    const serverName = String(payload.server_name || '').trim().slice(0, 40);
+    const endLevel = toIntOrNull(payload.end_level);
+    const expGainPercent = toFloatOrNull(payload.exp_gain_percent, 4);
+    const adenaGain = toIntOrNull(payload.adena_gain);
+    const invenAdena = toIntOrNull(payload.inven_adena);
+    const warehouseAdena = toIntOrNull(payload.warehouse_adena);
+    const huntMinutes = toIntOrNull(payload.hunt_minutes);
+    const alarmCount = Math.max(0, toIntOrNull(payload.alarm_count) ?? 0);
+    const disconnectCount = Math.max(0, toIntOrNull(payload.disconnect_count) ?? 0);
+    const highlights = String(payload.highlights || '').trim().slice(0, 250);
+    const now = nowIso();
+
+    await db
+      .prepare(
+        `INSERT INTO daily_summaries(
+          user_id, character_name, summary_date, account_label, server_name, end_level,
+          exp_gain_percent, adena_gain, inven_adena, warehouse_adena, hunt_minutes,
+          alarm_count, disconnect_count, highlights, updated_at
+        )
+        VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(user_id, account_label, server_name, character_name, summary_date) DO UPDATE SET
+          end_level = excluded.end_level,
+          exp_gain_percent = excluded.exp_gain_percent,
+          adena_gain = excluded.adena_gain,
+          inven_adena = excluded.inven_adena,
+          warehouse_adena = excluded.warehouse_adena,
+          hunt_minutes = excluded.hunt_minutes,
+          alarm_count = excluded.alarm_count,
+          disconnect_count = excluded.disconnect_count,
+          highlights = excluded.highlights,
+          updated_at = excluded.updated_at
+        WHERE daily_summaries.account_label IS NOT excluded.account_label
+          OR daily_summaries.server_name IS NOT excluded.server_name
+          OR daily_summaries.end_level IS NOT excluded.end_level
+          OR daily_summaries.exp_gain_percent IS NOT excluded.exp_gain_percent
+          OR daily_summaries.adena_gain IS NOT excluded.adena_gain
+          OR daily_summaries.inven_adena IS NOT excluded.inven_adena
+          OR daily_summaries.warehouse_adena IS NOT excluded.warehouse_adena
+          OR daily_summaries.hunt_minutes IS NOT excluded.hunt_minutes
+          OR daily_summaries.alarm_count IS NOT excluded.alarm_count
+          OR daily_summaries.disconnect_count IS NOT excluded.disconnect_count
+          OR daily_summaries.highlights IS NOT excluded.highlights`
+      )
+      .bind(
+        userId,
+        characterName,
+        summaryDate,
+        accountLabel,
+        serverName,
+        endLevel,
+        expGainPercent,
+        adenaGain,
+        invenAdena,
+        warehouseAdena,
+        huntMinutes,
+        alarmCount,
+        disconnectCount,
+        highlights,
+        now
+      )
+      .run();
+  }
+
+  async function upsertHuntSession(db, userId, payload) {
+    const characterName = (String(payload.character_name || '기본 캐릭터').trim() || '기본 캐릭터').slice(0, 40);
+    const accountLabel = (String(payload.account_label || '계정1').trim() || '계정1').slice(0, 20);
+    const serverName = String(payload.server_name || '').trim().slice(0, 40);
+    const huntLocation = String(payload.hunt_location || '사냥터 미지정').trim().slice(0, 80);
+    const startedAt = String(payload.started_at || nowIso()).trim().slice(0, 40);
+    const endedAt = String(payload.ended_at || '').trim().slice(0, 40);
+    const durationMinutes = Math.max(0, toIntOrNull(payload.duration_minutes) ?? 0);
+    const expGainPercent = toFloatOrNull(payload.exp_gain_percent, 4);
+    const expPerHour = toFloatOrNull(payload.exp_per_hour, 2);
+    const percentPerHour = toFloatOrNull(payload.percent_per_hour, 4);
+    const adenaGain = toIntOrNull(payload.adena_gain);
+    const minHpPct = toFloatOrNull(payload.min_hp_pct, 1);
+    const petMinHpPct = toFloatOrNull(payload.pet_min_hp_pct, 1);
+    const alarmCount = Math.max(0, toIntOrNull(payload.alarm_count) ?? 0);
+    const hadDisconnect = payload.had_disconnect === true || Number(payload.had_disconnect) === 1 ? 1 : 0;
+
+    let riskLevel = String(payload.risk_level || '').trim();
+    if (!VALID_RISK_LEVELS.has(riskLevel)) {
+      if (hadDisconnect === 1 || (minHpPct !== null && minHpPct < 30) || alarmCount >= 3) {
+        riskLevel = 'danger';
+      } else if (
+        alarmCount >= 1 ||
+        (minHpPct !== null && minHpPct < 55) ||
+        (petMinHpPct !== null && petMinHpPct < 45)
+      ) {
+        riskLevel = 'caution';
+      } else {
+        riskLevel = 'safe';
+      }
+    }
+
+    const note = String(payload.note || '').trim().slice(0, 250);
+    const locationEdited = payload.location_edited === true || Number(payload.location_edited) === 1 ? 1 : 0;
+    const originalLocation = String(payload.original_location || '').trim().slice(0, 80);
+    const now = nowIso();
+
+    await db
+      .prepare(
+        `INSERT INTO hunt_sessions(
+          user_id, character_name, account_label, server_name, hunt_location, started_at, ended_at,
+          duration_minutes, exp_gain_percent, exp_per_hour, percent_per_hour, adena_gain, min_hp_pct, pet_min_hp_pct,
+          alarm_count, had_disconnect, risk_level, note, location_edited, original_location, created_at
+        )
+        VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(user_id, account_label, server_name, character_name, started_at) DO UPDATE SET
+          hunt_location = CASE
+            WHEN hunt_sessions.location_edited = 1 AND excluded.location_edited = 0 THEN hunt_sessions.hunt_location
+            ELSE excluded.hunt_location
+          END,
+          ended_at = excluded.ended_at,
+          duration_minutes = excluded.duration_minutes,
+          exp_gain_percent = excluded.exp_gain_percent,
+          exp_per_hour = excluded.exp_per_hour,
+          percent_per_hour = excluded.percent_per_hour,
+          adena_gain = excluded.adena_gain,
+          min_hp_pct = excluded.min_hp_pct,
+          pet_min_hp_pct = excluded.pet_min_hp_pct,
+          alarm_count = excluded.alarm_count,
+          had_disconnect = excluded.had_disconnect,
+          risk_level = excluded.risk_level,
+          note = excluded.note,
+          location_edited = CASE
+            WHEN hunt_sessions.location_edited = 1 THEN 1
+            ELSE excluded.location_edited
+          END,
+          original_location = CASE
+            WHEN hunt_sessions.original_location != '' THEN hunt_sessions.original_location
+            ELSE excluded.original_location
+          END
+        WHERE hunt_sessions.account_label IS NOT excluded.account_label
+          OR hunt_sessions.server_name IS NOT excluded.server_name
+          OR (hunt_sessions.location_edited != 1 AND hunt_sessions.hunt_location IS NOT excluded.hunt_location)
+          OR hunt_sessions.ended_at IS NOT excluded.ended_at
+          OR hunt_sessions.duration_minutes IS NOT excluded.duration_minutes
+          OR hunt_sessions.exp_gain_percent IS NOT excluded.exp_gain_percent
+          OR hunt_sessions.exp_per_hour IS NOT excluded.exp_per_hour
+          OR hunt_sessions.percent_per_hour IS NOT excluded.percent_per_hour
+          OR hunt_sessions.adena_gain IS NOT excluded.adena_gain
+          OR hunt_sessions.min_hp_pct IS NOT excluded.min_hp_pct
+          OR hunt_sessions.pet_min_hp_pct IS NOT excluded.pet_min_hp_pct
+          OR hunt_sessions.alarm_count IS NOT excluded.alarm_count
+          OR hunt_sessions.had_disconnect IS NOT excluded.had_disconnect
+          OR hunt_sessions.risk_level IS NOT excluded.risk_level
+          OR hunt_sessions.note IS NOT excluded.note
+          OR (hunt_sessions.location_edited != 1 AND hunt_sessions.location_edited IS NOT excluded.location_edited)
+          OR (hunt_sessions.original_location = '' AND excluded.original_location != '')`
+      )
+      .bind(
+        userId,
+        characterName,
+        accountLabel,
+        serverName,
+        huntLocation,
+        startedAt,
+        endedAt,
+        durationMinutes,
+        expGainPercent,
+        expPerHour,
+        percentPerHour,
+        adenaGain,
+        minHpPct,
+        petMinHpPct,
+        alarmCount,
+        hadDisconnect,
+        riskLevel,
+        note,
+        locationEdited,
+        originalLocation,
+        now
+      )
+      .run();
+  }
+
+  async function annotateHuntSessionsEditability(db, sessions) {
+    const list = Array.isArray(sessions) ? sessions : [];
+    if (!list.length) return list;
+    const userIds = [...new Set(list.map((s) => Number(s.user_id)).filter((n) => Number.isInteger(n) && n > 0))];
+    if (!userIds.length) {
+      return list.map((s) => ({ ...s, can_edit_location: false, editable_locations: [] }));
+    }
+    const ph = userIds.map(() => '?').join(',');
+    const { results: histSessions } = await db
+      .prepare(
+        `SELECT id, user_id, character_name, account_label, server_name, hunt_location, started_at, ended_at
+         FROM hunt_sessions
+         WHERE user_id IN (${ph})
+         ORDER BY started_at DESC
+         LIMIT 500`
+      )
+      .bind(...userIds)
+      .all()
+      .catch(() => ({ results: [] }));
+    const { results: histSamples } = await db
+      .prepare(
+        `SELECT user_id, character_name, account_label, server_name, location, captured_at
+         FROM progress_samples_log
+         WHERE user_id IN (${ph}) AND location != ''
+         ORDER BY captured_at DESC
+         LIMIT 1500`
+      )
+      .bind(...userIds)
+      .all()
+      .catch(() => ({ results: [] }));
+
+    const ctxByKey = new Map();
+    const getCtx = (uid, cname, accountLabel, serverName) => {
+      const k = `${uid}||${accountLabel || '계정1'}||${serverName || ''}||${cname}`;
+      let ctx = ctxByKey.get(k);
+      if (!ctx) {
+        ctx = { locations: [], locSet: new Set(), points: [] };
+        ctxByKey.set(k, ctx);
+      }
+      return ctx;
+    };
+
+    for (const hs of histSessions || []) {
+      const loc = String(hs.hunt_location || '').trim();
+      if (!isValidHuntName(loc)) continue;
+      const ctx = getCtx(hs.user_id, hs.character_name || '', hs.account_label, hs.server_name);
+      if (!ctx.locSet.has(loc)) {
+        ctx.locSet.add(loc);
+        ctx.locations.push(loc);
+      }
+      const ms = Date.parse(hs.ended_at || hs.started_at || '');
+      if (Number.isFinite(ms)) {
+        ctx.points.push({ sid: hs.id, ms });
+      }
+    }
+
+    for (const sp of histSamples || []) {
+      const loc = String(sp.location || '').trim();
+      if (!isValidHuntName(loc)) continue;
+      const ctx = getCtx(sp.user_id, sp.character_name || '', sp.account_label, sp.server_name);
+      if (!ctx.locSet.has(loc)) {
+        ctx.locSet.add(loc);
+        ctx.locations.push(loc);
+      }
+      const ms = Date.parse(sp.captured_at || '');
+      if (Number.isFinite(ms)) {
+        ctx.points.push({ sid: null, ms });
+      }
+    }
+
+    return list.map((s) => {
+      const loc = String(s.hunt_location || '').trim();
+      const orig = String(s.original_location || '').trim();
+      const edited = Number(s.location_edited || 0) === 1;
+      const isTownEligible = isTownLocation(loc) || (edited && isTownLocation(orig));
+      const ctx = ctxByKey.get(`${s.user_id}||${s.account_label || '계정1'}||${s.server_name || ''}||${s.character_name || ''}`);
+      const startMs = Date.parse(s.started_at || '');
+      const hasRecentHunt = Boolean(
+        ctx &&
+        Number.isFinite(startMs) &&
+        ctx.points.some((pt) => {
+          if (pt.sid !== null && pt.sid === s.id) return false;
+          const diffMs = startMs - pt.ms;
+          return diffMs >= -7200_000 && diffMs <= 86400_000;
+        })
+      );
+      const canEdit = Boolean(isTownEligible && hasRecentHunt && ctx && ctx.locations.length > 0);
+      return {
+        ...s,
+        location_edited: edited ? 1 : 0,
+        original_location: orig,
+        can_edit_location: canEdit,
+        editable_locations: canEdit ? ctx.locations : [],
+      };
+    });
+  }
+
+  async function runStatementsBatched(db, stmts, chunkSize = 50) {
+    if (!stmts || !stmts.length) return;
+    for (let i = 0; i < stmts.length; i += chunkSize) {
+      const chunk = stmts.slice(i, i + chunkSize);
+      if (typeof db.batch === 'function') {
+        try {
+          await db.batch(chunk);
+          continue;
+        } catch {
+          // Fallback row-by-row if any single row in the chunk fails
+        }
+      }
+      for (const stmt of chunk) {
+        await stmt.run().catch(() => {});
+      }
+    }
+  }
+
+  async function upsertHeatmapRows(db, userId, rows) {
+    const flatRows = [];
+    for (const h of rows.slice(0, 200)) {
+      if (!h || typeof h !== 'object') continue;
+      if (Array.isArray(h.cells)) {
+        const chName = (String(h.character_name || '기본 캐릭터').trim() || '기본 캐릭터').slice(0, 40);
+        const datePrefix = kstDateStr(0);
+        for (const c of h.cells.slice(0, 200)) {
+          if (!c || typeof c !== 'object') continue;
+          const weekday = Math.max(0, Math.min(6, toIntOrNull(c.weekday) ?? 0));
+          const hour = Math.max(0, Math.min(23, toIntOrNull(c.hour) ?? 0));
+          flatRows.push({
+            character_name: chName,
+            hour_bucket: `${datePrefix}T${String(hour).padStart(2, '0')}-w${weekday}`,
+            weekday,
+            hour,
+            exp_delta: c.exp ?? c.exp_delta ?? 0,
+            adena_delta: c.adena ?? c.adena_delta ?? 0,
+            sample_count: c.count ?? c.sample_count ?? 1,
+          });
+        }
+      } else {
+        flatRows.push(h);
+      }
+    }
+    const stmts = [];
+    for (const h of flatRows.slice(0, 400)) {
+      if (!h || typeof h !== 'object') continue;
+      const characterName = (String(h.character_name || '기본 캐릭터').trim() || '기본 캐릭터').slice(0, 40);
+      const accountRaw = String(h.account_label || '공용').trim();
+      const accountLabel = ['계정1', '계정2', '공용'].includes(accountRaw) ? accountRaw : '공용';
+      const serverName = String(h.server_name || '').trim().slice(0, 40);
+      const hourBucket = String(h.hour_bucket || '').trim().slice(0, 32);
+      if (!hourBucket) continue;
+      const weekday = Math.max(0, Math.min(6, toIntOrNull(h.weekday) ?? 0));
+      const hour = Math.max(0, Math.min(23, toIntOrNull(h.hour) ?? 0));
+      const expDelta = toFloatOrNull(h.exp_delta, 4) ?? 0;
+      const adenaDelta = toIntOrNull(h.adena_delta) ?? 0;
+      const sampleCount = Math.max(1, toIntOrNull(h.sample_count) ?? 1);
+
+      stmts.push(
+        db
+          .prepare(
+            `INSERT INTO progress_heatmap(
+              user_id, account_label, server_name, character_name, hour_bucket, weekday, hour, exp_delta, adena_delta, sample_count
+            )
+            VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(user_id, account_label, server_name, character_name, hour_bucket) DO UPDATE SET
+              weekday = excluded.weekday,
+              hour = excluded.hour,
+              exp_delta = excluded.exp_delta,
+              adena_delta = excluded.adena_delta,
+              sample_count = excluded.sample_count
+            WHERE progress_heatmap.weekday IS NOT excluded.weekday
+              OR progress_heatmap.hour IS NOT excluded.hour
+              OR progress_heatmap.exp_delta IS NOT excluded.exp_delta
+              OR progress_heatmap.adena_delta IS NOT excluded.adena_delta
+              OR progress_heatmap.sample_count IS NOT excluded.sample_count`
+          )
+          .bind(userId, accountLabel, serverName, characterName, hourBucket, weekday, hour, expDelta, adenaDelta, sampleCount)
+      );
+    }
+    await runStatementsBatched(db, stmts);
+    return stmts.length;
+  }
+
+  async function upsertEquipHistoryRows(db, userId, rows) {
+    const cleanRows = [];
+    for (const eq of rows.slice(0, 100)) {
+      if (!eq || typeof eq !== 'object') continue;
+      const characterName = (String(eq.character_name || '기본 캐릭터').trim() || '기본 캐릭터').slice(0, 40);
+      const accountLabel = String(eq.account_label || '계정1').trim().slice(0, 20);
+      const serverName = String(eq.server_name || '').trim().slice(0, 40);
+      const capturedAt = String(eq.captured_at || nowIso()).trim().slice(0, 40);
+      const enhanceSum = Math.max(0, toIntOrNull(eq.enhance_sum) ?? 0);
+      const snapshotJson = sanitizeJsonSnapshot(Array.isArray(eq.items) ? eq.items : eq.snapshot_json, 10000) || '[]';
+      cleanRows.push({ characterName, accountLabel, serverName, capturedAt, enhanceSum, snapshotJson });
+    }
+    if (!cleanRows.length) return 0;
+    const existingRes = await db.prepare('SELECT character_name, account_label, server_name, captured_at FROM equip_snapshots_history WHERE user_id = ?').bind(userId).all().catch(() => ({ results: [] }));
+    const existingKeys = new Set((existingRes?.results || []).map((r) => `${r.account_label || '계정1'}||${r.server_name || ''}||${r.character_name}||${r.captured_at}`));
+    const stmts = [];
+    for (const r of cleanRows) {
+      const k = `${r.accountLabel}||${r.serverName}||${r.characterName}||${r.capturedAt}`;
+      if (existingKeys.has(k)) continue;
+      existingKeys.add(k);
+      stmts.push(db.prepare(`INSERT INTO equip_snapshots_history(
+        user_id, character_name, account_label, server_name, snapshot_json, enhance_sum, captured_at
+      ) VALUES(?, ?, ?, ?, ?, ?, ?)`).bind(userId, r.characterName, r.accountLabel, r.serverName, r.snapshotJson, r.enhanceSum, r.capturedAt));
+    }
+    await runStatementsBatched(db, stmts);
+    return stmts.length;
+  }
+
+  async function upsertEquipmentEvents(db, userId, rows) {
+    let saved = 0;
+    for (const ev of rows.slice(0, 200)) {
+      if (!ev || typeof ev !== 'object') continue;
+      const characterName = String(ev.character_name || '').trim().slice(0, 40);
+      const itemName = String(ev.item_name || '').trim().slice(0, 100);
+      const capturedAt = String(ev.captured_at || '').trim().slice(0, 40);
+      if (!characterName || !itemName || !capturedAt) continue;
+      const accountLabel = (String(ev.account_label || '계정1').trim() || '계정1').slice(0, 20);
+      const serverName = String(ev.server_name || '').trim().slice(0, 40);
+      const characterId = String(ev.character_id || '').trim().slice(0, 80);
+      const eventType = ['enchant_changed', 'equipped_or_added', 'unequipped_or_replaced', 'equipment_changed'].includes(String(ev.event_type || ''))
+        ? String(ev.event_type) : 'equipment_changed';
+      const result = await db.prepare(`INSERT OR IGNORE INTO equipment_change_events(
+        user_id, account_label, server_name, character_id, character_name, event_type, item_name,
+        previous_enchant, current_enchant, captured_at, detail
+      ) VALUES(?,?,?,?,?,?,?,?,?,?,?)`).bind(
+        userId, accountLabel, serverName, characterId, characterName, eventType, itemName,
+        toIntOrNull(ev.previous_enchant), toIntOrNull(ev.current_enchant), capturedAt,
+        String(ev.detail || '').slice(0, 240)
+      ).run();
+      saved += Number(result?.meta?.changes ?? result?.changes ?? 0);
+    }
+    return saved;
+  }
+
+  async function upsertSubCharacters(db, userId, rows) {
+    const now = nowIso();
+    // Lv.10 이상 부캐만 선별하고 계정당 최대 5캐릭터까지만 홈페이지에 반영한다.
+    const byAccount = new Map();
+    for (const sc of rows || []) {
+      if (!sc || typeof sc !== 'object') continue;
+      const characterName = String(sc.character_name || '').trim().slice(0, 40);
+      if (!characterName) continue;
+      const level = toIntOrNull(sc.level);
+      if (level === null || level < 10) continue;
+      const accountLabel = (String(sc.account_label || '계정1').trim() || '계정1').slice(0, 20);
+      if (!byAccount.has(accountLabel)) byAccount.set(accountLabel, []);
+      byAccount.get(accountLabel).push(sc);
+    }
+    const filteredRows = [];
+    for (const list of byAccount.values()) {
+      list.sort((a, b) => {
+        const aa = a.is_active === true || Number(a.is_active) === 1 ? 1 : 0;
+        const ba = b.is_active === true || Number(b.is_active) === 1 ? 1 : 0;
+        if (ba !== aa) return ba - aa;
+        const ao = toBoolIntOrNull(a.is_online) === 1 ? 1 : 0;
+        const bo = toBoolIntOrNull(b.is_online) === 1 ? 1 : 0;
+        if (bo !== ao) return bo - ao;
+        return (toIntOrNull(b.level) || 0) - (toIntOrNull(a.level) || 0);
+      });
+      filteredRows.push(...list.slice(0, 5));
+    }
+
+    const stmts = [];
+    for (const sc of filteredRows) {
+      const characterName = String(sc.character_name || '').trim().slice(0, 40);
+      const accountLabel = (String(sc.account_label || '계정1').trim() || '계정1').slice(0, 20);
+      const characterId = String(sc.character_id || '').trim().slice(0, 40);
+      const serverName = String(sc.server_name || '').trim().slice(0, 40);
+      const characterClass = String(sc.character_class || '').trim().slice(0, 40);
+      const genderName = String(sc.gender_name || '').trim().slice(0, 16);
+      const guildName = String(sc.guild_name || '').trim().slice(0, 40);
+      const level = toIntOrNull(sc.level);
+      const expTotal = toIntOrNull(sc.exp_total);
+      const adena = toIntOrNull(sc.adena);
+      const location = String(sc.location || '').trim().slice(0, 80);
+      const loginTime = String(sc.login_time || '').trim().slice(0, 40);
+      const logoutTime = String(sc.logout_time || '').trim().slice(0, 40);
+      const isOnline = toBoolIntOrNull(sc.is_online);
+      const isActive = sc.is_active === true || Number(sc.is_active) === 1 ? 1 : 0;
+      const updatedAt = String(sc.updated_at || now).trim().slice(0, 40);
+
+      stmts.push(
+        db
+          .prepare(
+            `INSERT INTO sub_characters(
+              user_id, account_label, character_id, character_name, server_name, character_class,
+              gender_name, guild_name, level, exp_total, adena, location, login_time, logout_time,
+              is_online, is_active, updated_at
+            )
+            VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(user_id, account_label, character_name) DO UPDATE SET
+              character_id = CASE WHEN excluded.character_id != '' THEN excluded.character_id ELSE sub_characters.character_id END,
+              server_name = CASE WHEN excluded.server_name != '' THEN excluded.server_name ELSE sub_characters.server_name END,
+              character_class = CASE WHEN excluded.character_class != '' THEN excluded.character_class ELSE sub_characters.character_class END,
+              gender_name = CASE WHEN excluded.gender_name != '' THEN excluded.gender_name ELSE sub_characters.gender_name END,
+              guild_name = CASE WHEN excluded.guild_name != '' THEN excluded.guild_name ELSE sub_characters.guild_name END,
+              level = COALESCE(excluded.level, sub_characters.level),
+              exp_total = COALESCE(excluded.exp_total, sub_characters.exp_total),
+              adena = COALESCE(excluded.adena, sub_characters.adena),
+              location = CASE WHEN excluded.location != '' THEN excluded.location ELSE sub_characters.location END,
+              login_time = CASE WHEN excluded.login_time != '' THEN excluded.login_time ELSE sub_characters.login_time END,
+              logout_time = CASE WHEN excluded.logout_time != '' THEN excluded.logout_time ELSE sub_characters.logout_time END,
+              is_online = COALESCE(excluded.is_online, sub_characters.is_online),
+              is_active = excluded.is_active,
+              updated_at = excluded.updated_at
+            WHERE (excluded.character_id != '' AND sub_characters.character_id IS NOT excluded.character_id)
+              OR (excluded.server_name != '' AND sub_characters.server_name IS NOT excluded.server_name)
+              OR (excluded.character_class != '' AND sub_characters.character_class IS NOT excluded.character_class)
+              OR (excluded.gender_name != '' AND sub_characters.gender_name IS NOT excluded.gender_name)
+              OR (excluded.guild_name != '' AND sub_characters.guild_name IS NOT excluded.guild_name)
+              OR (excluded.level IS NOT NULL AND sub_characters.level IS NOT excluded.level)
+              OR (excluded.exp_total IS NOT NULL AND sub_characters.exp_total IS NOT excluded.exp_total)
+              OR (excluded.adena IS NOT NULL AND sub_characters.adena IS NOT excluded.adena)
+              OR (excluded.location != '' AND sub_characters.location IS NOT excluded.location)
+              OR (excluded.login_time != '' AND sub_characters.login_time IS NOT excluded.login_time)
+              OR (excluded.logout_time != '' AND sub_characters.logout_time IS NOT excluded.logout_time)
+              OR (excluded.is_online IS NOT NULL AND sub_characters.is_online IS NOT excluded.is_online)
+              OR sub_characters.is_active IS NOT excluded.is_active`
+          )
+          .bind(
+            userId, accountLabel, characterId, characterName, serverName, characterClass,
+            genderName, guildName, level, expTotal, adena, location, loginTime, logoutTime,
+            isOnline, isActive, updatedAt
+          )
+      );
+    }
+    await runStatementsBatched(db, stmts);
+    return stmts.length;
+  }
+
+  async function upsertProgressSamples(db, userId, rows) {
+    const stmts = [];
+    for (const s of rows.slice(0, 300)) {
+      if (!s || typeof s !== 'object') continue;
+      const characterName = (String(s.character_name || '기본 캐릭터').trim() || '기본 캐릭터').slice(0, 40);
+      const accountLabel = String(s.account_label || '계정1').trim().slice(0, 20);
+      const serverName = String(s.server_name || '').trim().slice(0, 40);
+      const capturedAt = String(s.captured_at || '').trim().slice(0, 40);
+      if (!capturedAt) continue;
+      const level = toIntOrNull(s.level);
+      const expPercent = toFloatOrNull(s.exp_percent, 4);
+      const totalAdena = toIntOrNull(s.total_adena);
+      const location = String(s.location || '').trim().slice(0, 80);
+      const isOnline = toBoolIntOrNull(s.is_online);
+      stmts.push(db.prepare(`INSERT INTO progress_samples_log(
+        user_id, character_name, account_label, server_name, captured_at, level, exp_percent, total_adena, location, is_online
+      ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(user_id, account_label, server_name, character_name, captured_at) DO UPDATE SET
+        level=COALESCE(excluded.level, progress_samples_log.level),
+        exp_percent=COALESCE(excluded.exp_percent, progress_samples_log.exp_percent),
+        total_adena=COALESCE(excluded.total_adena, progress_samples_log.total_adena),
+        location=CASE WHEN excluded.location!='' THEN excluded.location ELSE progress_samples_log.location END,
+        is_online=COALESCE(excluded.is_online, progress_samples_log.is_online)
+      WHERE (excluded.level IS NOT NULL AND progress_samples_log.level IS NOT excluded.level)
+        OR (excluded.exp_percent IS NOT NULL AND progress_samples_log.exp_percent IS NOT excluded.exp_percent)
+        OR (excluded.total_adena IS NOT NULL AND progress_samples_log.total_adena IS NOT excluded.total_adena)
+        OR (excluded.location!='' AND progress_samples_log.location IS NOT excluded.location)
+        OR (excluded.is_online IS NOT NULL AND progress_samples_log.is_online IS NOT excluded.is_online)`)
+        .bind(userId, characterName, accountLabel, serverName, capturedAt, level, expPercent, totalAdena, location, isOnline));
+    }
+    await runStatementsBatched(db, stmts);
+    return stmts.length;
+  }
+
+  async function processAutoAttendance(db, userId) {
+    const today = kstDateStr(0);
+    const now = nowIso();
+    const attRes = await db
+      .prepare(
+        `UPDATE users
+         SET last_checkin_date = ?, active_days_count = active_days_count + 1, points = points + 1, fun_level = fun_level + 1, updated_at = ?
+         WHERE id = ? AND last_checkin_date != ?`
+      )
+      .bind(today, now, userId, today)
+      .run();
+
+    const awardedToday = Number(attRes?.meta?.changes ?? attRes?.changes ?? 0) > 0;
+    let referralCompletedForInviter = false;
+
+    const uRow = await db
+      .prepare('SELECT id, points, active_days_count, invited_by_user_id, referral_rewarded_at FROM users WHERE id = ?')
+      .bind(userId)
+      .first();
+
+    if (
+      uRow &&
+      uRow.invited_by_user_id &&
+      Number(uRow.active_days_count ?? 0) >= REFERRAL_TARGET_DAYS &&
+      !uRow.referral_rewarded_at
+    ) {
+      const claimRes = await db
+        .prepare(
+          `UPDATE users
+           SET referral_rewarded_at = ?, updated_at = ?
+           WHERE id = ? AND referral_rewarded_at IS NULL`
+        )
+        .bind(now, now, userId)
+        .run();
+      if (Number(claimRes?.meta?.changes ?? claimRes?.changes ?? 0) > 0) {
+        const invRes = await db
+          .prepare(
+            `UPDATE users
+             SET points = points + ?, updated_at = ?
+             WHERE id = ? AND status = 'active'`
+          )
+          .bind(REFERRAL_REWARD_POINTS, now, uRow.invited_by_user_id)
+          .run();
+        referralCompletedForInviter = Number(invRes?.meta?.changes ?? invRes?.changes ?? 0) > 0;
+      }
+    }
+
+    const pts = Number(uRow?.points ?? 0);
+    return {
+      awardedToday,
+      todayKstDate: today,
+      points: pts,
+      helmet_level: computeBoneHelmetLevel(pts),
+      active_days_count: Number(uRow?.active_days_count ?? 0),
+      referralCompletedForInviter,
+    };
+  }
+
+  async function checkAndAwardGoals(db, userId) {
+    const today = kstDateStr(0);
+    const result = {
+      daily: { target: 180, current: 0, achieved: false, points: 0 },
+      weekly: { target: 1200, current: 0, achieved: false, points: 0 },
+    };
+
+    // ═══ 1. 일일 목표: 오늘 사냥 3시간(180분) ═══
+    const dailySum = await db
+      .prepare(
+        `SELECT COALESCE(SUM(duration_minutes), 0) AS total
+         FROM hunt_sessions
+         WHERE user_id = ? AND date(started_at) = ? AND duration_minutes > 0`
+      )
+      .bind(userId, today)
+      .first();
+    const dailyMinutes = Number(dailySum?.total || 0);
+    result.daily.current = dailyMinutes;
+
+    if (dailyMinutes >= 180) {
+      const existing = await db
+        .prepare(
+          `SELECT id FROM daily_goals
+           WHERE user_id = ? AND goal_date = ? AND goal_code = 'daily_3h' AND character_name = ''`
+        )
+        .bind(userId, today)
+        .first();
+      if (!existing) {
+        const now = nowIso();
+        await db
+          .prepare(
+            `INSERT INTO daily_goals(user_id, goal_date, character_name, goal_code, achieved, points_awarded, achieved_at)
+             VALUES(?, ?, '', 'daily_3h', 1, 1, ?)`
+          )
+          .bind(userId, today, now)
+          .run();
+        await db
+          .prepare('UPDATE users SET points = points + 1, updated_at = ? WHERE id = ?')
+          .bind(now, userId)
+          .run();
+        result.daily.achieved = true;
+        result.daily.points = 1;
+      } else {
+        result.daily.achieved = true;
+      }
+    }
+
+    // ═══ 2. 주간 챌린지: 이번 주(월~일) 누적 20시간(1200분) ═══
+    const now = new Date();
+    const kstNow = new Date(now.getTime() + 9 * 3600_000);
+    const dayOfWeek = kstNow.getUTCDay(); // 0=일, 1=월
+    const daysFromMonday = dayOfWeek === 0 ? 6 : dayOfWeek - 1;
+    const monday = new Date(kstNow.getTime() - daysFromMonday * 86400_000);
+    monday.setUTCHours(0, 0, 0, 0);
+    const weekStart = monday.toISOString().slice(0, 10);
+    const weekEndDate = new Date(monday.getTime() + 7 * 86400_000);
+    const weekEnd = weekEndDate.toISOString().slice(0, 10);
+
+    const weeklySum = await db
+      .prepare(
+        `SELECT COALESCE(SUM(duration_minutes), 0) AS total
+         FROM hunt_sessions
+         WHERE user_id = ? AND date(started_at) >= ? AND date(started_at) < ? AND duration_minutes > 0`
+      )
+      .bind(userId, weekStart, weekEnd)
+      .first();
+    const weeklyMinutes = Number(weeklySum?.total || 0);
+    result.weekly.current = weeklyMinutes;
+
+    if (weeklyMinutes >= 1200) {
+      const existing = await db
+        .prepare(
+          `SELECT id FROM daily_goals
+           WHERE user_id = ? AND goal_date = ? AND goal_code = 'weekly_20h' AND character_name = ''`
+        )
+        .bind(userId, weekStart)
+        .first();
+      if (!existing) {
+        const nowStr = nowIso();
+        await db
+          .prepare(
+            `INSERT INTO daily_goals(user_id, goal_date, character_name, goal_code, achieved, points_awarded, achieved_at)
+             VALUES(?, ?, '', 'weekly_20h', 1, 5, ?)`
+          )
+          .bind(userId, weekStart, nowStr)
+          .run();
+        await db
+          .prepare('UPDATE users SET points = points + 5, updated_at = ? WHERE id = ?')
+          .bind(nowStr, userId)
+          .run();
+        result.weekly.achieved = true;
+        result.weekly.points = 5;
+      } else {
+        result.weekly.achieved = true;
+      }
+    }
+
+    return result;
+  }
+
+  // Single or batch multi-account PC collector ingest
+  api.post('/ingest', async (c) => {
+    const db = c.get('db');
+    const auth = c.req.header('authorization') || '';
+    const token =
+      (auth.startsWith('Bearer ') ? auth.slice(7).trim() : '') ||
+      String(c.req.header('x-upload-token') || '').trim();
+    if (!token || token.length < 24) {
+      return c.json({ error: '유효한 업로드 토큰이 필요합니다.' }, 401);
+    }
+
+    const user = await db
+      .prepare('SELECT id, username, nickname, status FROM users WHERE upload_token = ?')
+      .bind(token)
+      .first();
+    if (!user || user.status !== 'active') {
+      return c.json({ error: '승인되지 않았거나 유효하지 않은 토큰입니다.' }, 403);
+    }
+
+    const body = await c.req.json().catch(() => null);
+    if (!body || typeof body !== 'object') {
+      return c.json({ error: '올바른 JSON 본문이 필요합니다.' }, 400);
+    }
+
+    try {
+      // Ensure UID columns and the canonical identity registry exist before the first ingest.
+      await ensureSchemaMigrated(db);
+
+    let charCount = 0;
+    let subCharCount = 0;
+    let dailyCount = 0;
+    let sessionCount = 0;
+    let heatmapCount = 0;
+    let equipHistoryCount = 0;
+    let equipmentEventCount = 0;
+    let samplesCount = 0;
+    // 고급형 LinMonitor 일일 감시 집계. 기존 사용자/캐릭터 기록과 별도 보존한다.
+    // 구버전 D1에 server_name 없는 옛 테이블이 남아 있어도 자동으로 새 구조로 교체한다.
+    await ensureAdvancedMonitorTable(db);
+    let advancedMonitorCount = 0;
+
+    if (Array.isArray(body.characters)) {
+      for (const ch of body.characters.slice(0, 10)) {
+        if (ch && typeof ch === 'object') {
+          await upsertCharacterIdentity(db, user.id, ch);
+          await upsertCharacterRecord(db, user.id, ch);
+          charCount += 1;
+        }
+      }
+    } else if (
+      body.character_name ||
+      body.level !== undefined ||
+      body.total_adena !== undefined ||
+      body.inven_adena !== undefined
+    ) {
+      await upsertCharacterRecord(db, user.id, body);
+      charCount += 1;
+    }
+
+    if (Array.isArray(body.sub_characters)) {
+      for (const ch of body.sub_characters.slice(0, 30)) {
+        if (ch && typeof ch === 'object') await upsertCharacterIdentity(db, user.id, ch);
+      }
+      subCharCount = await upsertSubCharacters(db, user.id, body.sub_characters);
+    }
+
+    if (Array.isArray(body.daily_summaries)) {
+      for (const d of body.daily_summaries.slice(0, 10)) {
+        if (d && typeof d === 'object') {
+          await upsertDailySummary(db, user.id, d);
+          dailyCount += 1;
+        }
+      }
+    }
+
+    if (Array.isArray(body.hunt_sessions)) {
+      for (const s of body.hunt_sessions.slice(0, 20)) {
+        if (s && typeof s === 'object') {
+          await upsertHuntSession(db, user.id, s);
+          sessionCount += 1;
+        }
+      }
+    }
+
+    if (Array.isArray(body.heatmap)) {
+      heatmapCount = await upsertHeatmapRows(db, user.id, body.heatmap);
+    }
+
+    if (Array.isArray(body.equip_history)) {
+      equipHistoryCount = await upsertEquipHistoryRows(db, user.id, body.equip_history);
+    }
+    if (Array.isArray(body.equipment_events)) {
+      equipmentEventCount = await upsertEquipmentEvents(db, user.id, body.equipment_events);
+    }
+
+    if (Array.isArray(body.progress_samples)) {
+      samplesCount = await upsertProgressSamples(db, user.id, body.progress_samples);
+    }
+
+    // Phase 3: enchant_events 배치 저장
+    let enchantCount = 0;
+    if (Array.isArray(body.enchant_events)) {
+      for (const e of body.enchant_events.slice(0, 20)) {
+        const chName = String(e.character_name || '').trim().slice(0, 40);
+        const accLabel = String(e.account_label || '').trim().slice(0, 20);
+        const serverName = String(e.server_name || '').trim().slice(0, 40);
+        const itemName = String(e.item_name || '').trim().slice(0, 100);
+        const scrollName = String(e.scroll_name || '').trim().slice(0, 100);
+        const detAt = String(e.detected_at || '').trim().slice(0, 40);
+        const result = ['success', 'fail', 'unknown'].includes(String(e.result || ''))
+          ? String(e.result)
+          : 'unknown';
+        if (!chName || !itemName || !detAt) continue;
+        const beforeLv = toIntOrNull(e.before_level);
+        const afterLv = toIntOrNull(e.after_level);
+        await db
+          .prepare(
+            `INSERT OR IGNORE INTO enchant_events(
+              user_id, character_name, account_label, server_name, item_name, scroll_name,
+              before_level, after_level, result, detected_at
+            ) VALUES(?,?,?,?,?,?,?,?,?,?)`
+          )
+          .bind(user.id, chName, accLabel, serverName, itemName, scrollName, beforeLv, afterLv, result, detAt)
+          .run();
+        enchantCount += 1;
+      }
+    }
+
+    if (Array.isArray(body.advanced_monitor)) {
+      for (const m of body.advanced_monitor.slice(0, 20)) {
+        const characterName = String(m.character_name || '').trim().slice(0, 40);
+        const accountLabel = String(m.account_label || '계정1').trim().slice(0, 20);
+        const serverName = String(m.server_name || '').trim().slice(0, 40);
+        const characterId = String(m.character_id || '').trim().slice(0, 80);
+        const characterUid = String(m.character_uid || '').trim().slice(0, 80);
+        const summaryDate = String(m.summary_date || '').trim().slice(0, 10);
+        if (!characterName || !summaryDate) continue;
+        const fields = [
+          String(m.monitor_state || 'normal').slice(0, 24),
+          toFloatOrNull(m.min_hp_pct, 1), toFloatOrNull(m.min_mp_pct, 1), toFloatOrNull(m.pet_min_hp_pct, 1),
+          toIntOrNull(m.hp_sample_count) || 0, toIntOrNull(m.mp_sample_count) || 0, toIntOrNull(m.pet_sample_count) || 0,
+          toIntOrNull(m.alarm_count) || 0, toIntOrNull(m.hp_alarm_count) || 0, toIntOrNull(m.mp_alarm_count) || 0,
+          toIntOrNull(m.pet_alarm_count) || 0, toIntOrNull(m.monster_alarm_count) || 0, toIntOrNull(m.redblood_alarm_count) || 0,
+          toIntOrNull(m.disconnect_count) || 0, toIntOrNull(m.max_monster_count) || 0, toIntOrNull(m.max_redblood_count) || 0,
+        ];
+        const now = new Date().toISOString();
+        await db.prepare(`INSERT INTO advanced_monitor_daily(
+          user_id, account_label, server_name, character_id, character_uid, character_name, summary_date, monitor_state,
+          min_hp_pct, min_mp_pct, pet_min_hp_pct, hp_sample_count, mp_sample_count, pet_sample_count,
+          alarm_count, hp_alarm_count, mp_alarm_count, pet_alarm_count, monster_alarm_count, redblood_alarm_count,
+          disconnect_count, max_monster_count, max_redblood_count, updated_at
+        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(user_id, account_label, server_name, character_name, summary_date) DO UPDATE SET
+          character_id=excluded.character_id, character_uid=excluded.character_uid, monitor_state=excluded.monitor_state,
+          min_hp_pct=excluded.min_hp_pct, min_mp_pct=excluded.min_mp_pct, pet_min_hp_pct=excluded.pet_min_hp_pct,
+          hp_sample_count=excluded.hp_sample_count, mp_sample_count=excluded.mp_sample_count, pet_sample_count=excluded.pet_sample_count,
+          alarm_count=excluded.alarm_count, hp_alarm_count=excluded.hp_alarm_count, mp_alarm_count=excluded.mp_alarm_count,
+          pet_alarm_count=excluded.pet_alarm_count, monster_alarm_count=excluded.monster_alarm_count,
+          redblood_alarm_count=excluded.redblood_alarm_count, disconnect_count=excluded.disconnect_count,
+          max_monster_count=excluded.max_monster_count, max_redblood_count=excluded.max_redblood_count, updated_at=excluded.updated_at`)
+          .bind(user.id, accountLabel, serverName, characterId, characterUid, characterName, summaryDate, ...fields, now).run();
+        advancedMonitorCount += 1;
+      }
+    }
+
+    let attendance = null;
+    let goals = null;
+    if (charCount + dailyCount + sessionCount > 0) {
+      attendance = await processAutoAttendance(db, user.id);
+      goals = await checkAndAwardGoals(db, user.id);
+    }
+
+      return c.json({
+        ok: true,
+        nickname: user.nickname,
+        saved: {
+          characters: charCount,
+          sub_characters: subCharCount,
+          daily_summaries: dailyCount,
+          hunt_sessions: sessionCount,
+          heatmap: heatmapCount,
+          equip_history: equipHistoryCount,
+          equipment_events: equipmentEventCount,
+          enchant_events: enchantCount,
+          progress_samples: samplesCount,
+          advanced_monitor: advancedMonitorCount,
+        },
+        attendance,
+        goals,
+        saved_at: nowIso(),
+      });
+    } catch (err) {
+      console.error('/api/ingest error:', err?.message || err);
+      return c.json({ error: `ingest_error: ${String(err?.message || err || 'unknown').slice(0, 180)}` }, 500);
+    }
+  });
+
+  api.get('/equipment-history', requireAuth, async (c) => {
+    const db = c.get('db');
+    const user = c.get('user');
+    const accountLabel = String(c.req.query('account_label') || '').trim().slice(0, 20);
+    const serverName = String(c.req.query('server_name') || '').trim().slice(0, 40);
+    const characterName = String(c.req.query('character_name') || '').trim().slice(0, 40);
+    const limit = Math.min(200, Math.max(1, Number.parseInt(c.req.query('limit') || '100', 10) || 100));
+    const clauses = ['user_id = ?'];
+    const params = [user.id];
+    if (accountLabel) { clauses.push('account_label = ?'); params.push(accountLabel); }
+    if (serverName) { clauses.push('server_name = ?'); params.push(serverName); }
+    if (characterName) { clauses.push('character_name = ?'); params.push(characterName); }
+    const rows = await db.prepare(`SELECT account_label, server_name, character_id, character_name,
+      event_type, item_name, previous_enchant, current_enchant, captured_at, detail
+      FROM equipment_change_events WHERE ${clauses.join(' AND ')} ORDER BY captured_at DESC, id DESC LIMIT ?`)
+      .bind(...params, limit).all();
+    const snapshots = await db.prepare(`SELECT account_label, server_name, character_name, snapshot_json, enhance_sum, captured_at
+      FROM equip_snapshots_history WHERE user_id = ?${accountLabel ? ' AND account_label = ?' : ''}${serverName ? ' AND server_name = ?' : ''}${characterName ? ' AND character_name = ?' : ''}
+      ORDER BY captured_at DESC LIMIT ?`).bind(...params, limit).all();
+    return c.json({ ok: true, events: rows.results || [], snapshots: snapshots.results || [] });
+  });
+
+  // Item price catalog: values are explicitly curated by the master; unknown prices stay unpriced.
+  api.get('/item-prices', requireAuth, async (c) => {
+    const db = c.get('db');
+    const itemKey = String(c.req.query('item_key') || '').trim().slice(0, 80);
+    const limit = Math.min(500, Math.max(1, Number.parseInt(c.req.query('limit') || '200', 10) || 200));
+    const rows = itemKey
+      ? await db.prepare('SELECT * FROM item_price_catalog WHERE item_key = ?').bind(itemKey).all()
+      : await db.prepare('SELECT * FROM item_price_catalog ORDER BY updated_at DESC LIMIT ?').bind(limit).all();
+    return c.json({ ok: true, prices: rows.results || [] });
+  });
+
+  api.post('/item-prices', requireAuth, requireMaster, async (c) => {
+    const db = c.get('db');
+    const user = c.get('user');
+    const body = await c.req.json().catch(() => ({}));
+    const itemKey = String(body.item_key || '').trim().slice(0, 80);
+    if (!/^li1_[a-f0-9]{16,64}$/i.test(itemKey)) return c.json({ error: '올바른 아이템 변형 키가 필요합니다.' }, 400);
+    if (body.price_status !== undefined && !['priced', 'unpriced'].includes(body.price_status)) return c.json({ error: '가격 상태가 올바르지 않습니다.' }, 400);
+    const status = body.price_status === 'priced' ? 'priced' : 'unpriced';
+    const amount = status === 'priced' ? toIntOrNull(body.price_amount) : null;
+    if (status === 'priced' && (amount === null || amount < 0 || amount > 2_000_000_000)) {
+      return c.json({ error: '가격은 0 이상 20억 이하의 정수로 입력해야 합니다.' }, 400);
+    }
+    const currency = String(body.currency || 'KRW').trim().toUpperCase();
+    if (!/^[A-Z]{3}$/.test(currency)) return c.json({ error: '통화 코드는 ISO 3자리여야 합니다.' }, 400);
+    const source = String(body.price_source || '').trim().slice(0, 100);
+    if (status === 'priced' && !source) return c.json({ error: '가격 출처를 함께 입력해야 합니다.' }, 400);
+    const sourceUrl = String(body.source_url || '').trim().slice(0, 500);
+    if (sourceUrl && !/^https?:\/\//i.test(sourceUrl)) return c.json({ error: '출처 URL은 http 또는 https만 허용합니다.' }, 400);
+    const itemName = String(body.item_name || '').trim().slice(0, 100);
+    const baseName = String(body.base_name || '').trim().slice(0, 100);
+    if (!itemName && !baseName) return c.json({ error: '아이템 이름이 필요합니다.' }, 400);
+    const identityVersion = Math.max(1, toIntOrNull(body.identity_version) ?? 1);
+    const now = nowIso();
+    const previous = await db.prepare('SELECT price_status, price_amount, currency, price_source, source_url, notes FROM item_price_catalog WHERE item_key = ?').bind(itemKey).first();
+    const notes = String(body.notes || '').trim().slice(0, 500);
+    const changed = !previous || previous.price_status !== status || (previous.price_amount ?? null) !== amount || previous.currency !== currency || previous.price_source !== source || previous.source_url !== sourceUrl || previous.notes !== notes;
+    await db.prepare(`INSERT INTO item_price_catalog(
+      item_key, identity_version, item_name, base_name, item_id, enchant, bless, bless_code,
+      price_status, price_amount, currency, price_source, source_url, notes, updated_by, updated_at
+    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    ON CONFLICT(item_key) DO UPDATE SET identity_version=excluded.identity_version, item_name=excluded.item_name,
+      base_name=excluded.base_name, item_id=excluded.item_id, enchant=excluded.enchant, bless=excluded.bless,
+      bless_code=excluded.bless_code, price_status=excluded.price_status, price_amount=excluded.price_amount,
+      currency=excluded.currency, price_source=excluded.price_source, source_url=excluded.source_url,
+      notes=excluded.notes, updated_by=excluded.updated_by, updated_at=excluded.updated_at`).bind(
+      itemKey, identityVersion, itemName, baseName, String(body.item_id || '').slice(0, 80), toIntOrNull(body.enchant),
+      String(body.bless || '').slice(0, 16), body.bless_code == null ? null : String(body.bless_code).slice(0, 32),
+      status, amount, currency, source, sourceUrl, notes, user.id, now
+    ).run();
+    if (changed) {
+      await db.prepare(`INSERT INTO item_price_history(
+        item_key, identity_version, price_status, price_amount, currency, price_source, source_url, notes, changed_by, changed_at
+      ) VALUES(?,?,?,?,?,?,?,?,?,?)`).bind(itemKey, identityVersion, status, amount, currency, source, sourceUrl, notes, user.id, now).run();
+
+      // A price-only edit also creates a valuation point for characters currently holding this exact variant.
+      const holders = await db.prepare(`SELECT user_id, account_label, server_name, character_name,
+        equip_snapshot, inventory_snapshot, warehouse_snapshot, inven_adena, warehouse_adena, total_adena FROM character_records
+        WHERE equip_snapshot LIKE ? OR inventory_snapshot LIKE ? OR warehouse_snapshot LIKE ? LIMIT 5000`)
+        .bind(`%${itemKey}%`, `%${itemKey}%`, `%${itemKey}%`).all();
+      const currentPrices = await db.prepare('SELECT item_key, price_status, price_amount, currency FROM item_price_catalog').all();
+      for (const holder of holders.results || []) {
+        const normalized = normalizeAssetSnapshot(holder);
+        const snapshotJson = JSON.stringify(normalized);
+        const valuationJson = JSON.stringify(calculateCharacterAssetValuation(holder, currentPrices.results || []));
+        const latest = await db.prepare(`SELECT valuation_json FROM character_asset_snapshots
+          WHERE user_id = ? AND account_label = ? AND server_name = ? AND character_name = ?
+          ORDER BY captured_at DESC, id DESC LIMIT 1`)
+          .bind(holder.user_id, holder.account_label, holder.server_name, holder.character_name).first();
+        if (!latest || latest.valuation_json !== valuationJson) {
+          await db.prepare(`INSERT INTO character_asset_snapshots(
+            user_id, account_label, server_name, character_name, captured_at, snapshot_json, valuation_json
+          ) VALUES(?,?,?,?,?,?,?)`).bind(holder.user_id, holder.account_label, holder.server_name,
+            holder.character_name, now, snapshotJson, valuationJson).run();
+        }
+      }
+    }
+    return c.json({ ok: true, item_key: itemKey, price_status: status, price_amount: amount, changed });
+  });
+
+  // Master-only discovery of item variants already observed in uploaded snapshots.
+  // This avoids asking the administrator to invent item keys or infer missing identities.
+  api.get('/item-prices/observed', requireAuth, requireMaster, async (c) => {
+    const db = c.get('db');
+    const limit = Math.min(1500, Math.max(50, Number.parseInt(c.req.query('limit') || '800', 10) || 800));
+    const rows = await db.prepare(`SELECT user_id, account_label, server_name, character_name,
+      equip_snapshot, inventory_snapshot, warehouse_snapshot, updated_at
+      FROM character_records ORDER BY updated_at DESC LIMIT ?`).bind(limit).all();
+    const observed = new Map();
+    for (const row of rows.results || []) {
+      for (const field of ['equip_snapshot', 'inventory_snapshot', 'warehouse_snapshot']) {
+        const raw = row[field];
+        if (!raw || typeof raw !== 'string') continue;
+        let items;
+        try { items = JSON.parse(raw); } catch { continue; }
+        if (!Array.isArray(items)) continue;
+        for (const item of items) {
+          if (!item || typeof item !== 'object') continue;
+          const key = String(item.item_key || '').trim().slice(0, 80);
+          if (!/^li1_[a-f0-9]{16,64}$/i.test(key)) continue;
+          const existing = observed.get(key);
+          const name = String(item.name || item.item_name || item.display_name || item.base_name || '').trim().slice(0, 100);
+          const entry = existing || {
+            item_key: key,
+            identity_version: Math.max(1, toIntOrNull(item.identity_version) ?? 1),
+            item_name: name,
+            base_name: String(item.base_name || name).trim().slice(0, 100),
+            item_id: String(item.item_id || '').slice(0, 80),
+            enchant: toIntOrNull(item.enchant),
+            bless: String(item.bless || '').slice(0, 16),
+            bless_code: item.bless_code == null ? null : String(item.bless_code).slice(0, 32),
+            observed_count: 0,
+            last_seen: row.updated_at || '',
+            examples: []
+          };
+          entry.observed_count += Math.max(1, toIntOrNull(item.quantity) ?? toIntOrNull(item.count) ?? 1);
+          if (!entry.item_name && name) entry.item_name = name;
+          if (!entry.base_name && item.base_name) entry.base_name = String(item.base_name).slice(0, 100);
+          if (entry.examples.length < 3) {
+            const example = `${row.account_label || '계정1'} · ${row.character_name || '캐릭터 미상'}${row.server_name ? ` (${row.server_name})` : ''}`;
+            if (!entry.examples.includes(example)) entry.examples.push(example);
+          }
+          observed.set(key, entry);
+        }
+      }
+    }
+    const prices = await db.prepare('SELECT * FROM item_price_catalog').all();
+    const priceMap = new Map((prices.results || []).map((p) => [p.item_key, p]));
+    const items = [...observed.values()].map((item) => ({ ...item, price: priceMap.get(item.item_key) || null }))
+      .sort((a, b) => String(b.last_seen).localeCompare(String(a.last_seen)));
+    return c.json({ ok: true, items, scanned_records: (rows.results || []).length });
+  });
+
+  api.get('/item-prices/:key/history', requireAuth, async (c) => {
+    const db = c.get('db');
+    const itemKey = String(c.req.param('key') || '').trim().slice(0, 80);
+    if (!/^li1_[a-f0-9]{16,64}$/i.test(itemKey)) return c.json({ error: '올바르지 않은 아이템 키입니다.' }, 400);
+    const rows = await db.prepare('SELECT price_status, price_amount, currency, price_source, source_url, notes, changed_at FROM item_price_history WHERE item_key = ? ORDER BY changed_at DESC LIMIT 100').bind(itemKey).all();
+    return c.json({ ok: true, history: rows.results || [] });
+  });
+
+  api.get('/records', requireAuth, async (c) => {
+    const db = c.get('db');
+    const user = c.get('user');
+    const isMaster = user.role === 'master';
+    const scope = isMaster && c.req.query('scope') === 'all' ? 'all' : 'mine';
+
+    const query =
+      scope === 'all'
+        ? `SELECT r.*, u.username, u.nickname, u.role, u.fun_level, u.points, u.signup_memo, u.status AS user_status
+           FROM character_records r
+           JOIN users u ON u.id = r.user_id
+           ORDER BY r.is_main DESC, COALESCE(r.level, 0) DESC, COALESCE(r.exp_total, 0) DESC, r.updated_at DESC`
+        : `SELECT r.*, u.nickname, u.role, u.fun_level, u.points, u.status AS user_status
+           FROM character_records r
+           JOIN users u ON u.id = r.user_id
+           WHERE r.user_id = ?
+           ORDER BY r.is_main DESC, r.updated_at DESC`;
+
+    const stmt = scope === 'all' ? db.prepare(query) : db.prepare(query).bind(user.id);
+    const { results } = await stmt.all();
+
+    const cleanRecords = (results || []).map((r) => ({
+      ...r,
+      equip_snapshot: stripIconsFromJsonString(r.equip_snapshot),
+      inventory_snapshot: stripIconsFromJsonString(r.inventory_snapshot),
+      warehouse_snapshot: stripIconsFromJsonString(r.warehouse_snapshot),
+    }));
+
+    return c.json({
+      scope,
+      isMaster,
+      records: cleanRecords,
+    });
+  });
+
+  api.post('/records', requireAuth, async (c) => {
+    const db = c.get('db');
+    const user = c.get('user');
+    const body = await c.req.json().catch(() => ({}));
+    const targetUserId =
+      user.role === 'master' && Number.isInteger(Number(body.user_id)) ? Number(body.user_id) : user.id;
+
+    await upsertCharacterRecord(db, targetUserId, body);
+    return c.json({ ok: true });
+  });
+
+  api.post('/records/:id/main', requireAuth, async (c) => {
+    const db = c.get('db');
+    const user = c.get('user');
+    const id = Number(c.req.param('id'));
+    if (!Number.isInteger(id) || id <= 0) return c.json({ error: '잘못된 번호입니다.' }, 400);
+
+    const existing = await db.prepare('SELECT * FROM character_records WHERE id = ?').bind(id).first();
+    if (!existing) return c.json({ error: '기록을 찾을 수 없습니다.' }, 404);
+    if (user.role !== 'master' && existing.user_id !== user.id) {
+      return c.json({ error: '변경 권한이 없습니다.' }, 403);
+    }
+
+    await db.prepare("UPDATE character_records SET is_main = 0 WHERE user_id = ? AND COALESCE(NULLIF(account_label, ''), '계정1') = ?").bind(existing.user_id, existing.account_label || '계정1').run();
+    await db
+      .prepare("UPDATE character_records SET is_main = 1, account_label = CASE WHEN account_label = '' THEN '계정1' ELSE account_label END WHERE id = ?")
+      .bind(id)
+      .run();
+    return c.json({ ok: true });
+  });
+
+  api.patch('/records/:id', requireAuth, async (c) => {
+    const db = c.get('db');
+    const user = c.get('user');
+    const id = Number(c.req.param('id'));
+    if (!Number.isInteger(id) || id <= 0) return c.json({ error: '잘못된 번호입니다.' }, 400);
+
+    const existing = await db.prepare('SELECT * FROM character_records WHERE id = ?').bind(id).first();
+    if (!existing) return c.json({ error: '기록을 찾을 수 없습니다.' }, 404);
+    if (user.role !== 'master' && existing.user_id !== user.id) {
+      return c.json({ error: '수정 권한이 없습니다.' }, 403);
+    }
+
+    const body = await c.req.json().catch(() => ({}));
+    const characterName = (String(body.character_name ?? existing.character_name).trim() || '기본 캐릭터').slice(0, 40);
+    const accountLabel = (String(body.account_label ?? existing.account_label ?? '계정1').trim() || '계정1').slice(0, 20);
+    const isMain =
+      body.is_main !== undefined
+        ? body.is_main === true || Number(body.is_main) === 1
+          ? 1
+          : 0
+        : Number(existing.is_main || 0);
+    const serverName = String(body.server_name ?? existing.server_name).trim().slice(0, 40);
+    const level = body.level !== undefined ? toIntOrNull(body.level) : existing.level;
+    const expTotal = body.exp_total !== undefined ? toIntOrNull(body.exp_total) : existing.exp_total;
+    const expPercent = body.exp_percent !== undefined ? toFloatOrNull(body.exp_percent, 4) : existing.exp_percent;
+    const invenAdena = body.inven_adena !== undefined ? toIntOrNull(body.inven_adena) : existing.inven_adena;
+    const warehouseAdena = body.warehouse_adena !== undefined ? toIntOrNull(body.warehouse_adena) : existing.warehouse_adena;
+    let totalAdena = body.total_adena !== undefined ? toIntOrNull(body.total_adena) : existing.total_adena;
+    if (totalAdena === null && invenAdena !== null && warehouseAdena !== null) {
+      totalAdena = invenAdena + warehouseAdena;
+    }
+    const huntLocation = String(body.hunt_location ?? existing.hunt_location).trim().slice(0, 80);
+    const expPerHour = body.exp_per_hour !== undefined ? toFloatOrNull(body.exp_per_hour, 2) : existing.exp_per_hour;
+    const todayExpPercent =
+      body.today_exp_percent !== undefined ? toFloatOrNull(body.today_exp_percent, 4) : existing.today_exp_percent;
+    const todayAdenaGain =
+      body.today_adena_gain !== undefined ? toIntOrNull(body.today_adena_gain) : existing.today_adena_gain;
+    const monitorStateRaw = String(body.monitor_state ?? existing.monitor_state ?? 'normal').trim();
+    const monitorState = VALID_MONITOR_STATES.has(monitorStateRaw) ? monitorStateRaw : 'normal';
+    const minHpPct = body.min_hp_pct !== undefined ? toFloatOrNull(body.min_hp_pct, 1) : existing.min_hp_pct;
+    const petMinHpPct = body.pet_min_hp_pct !== undefined ? toFloatOrNull(body.pet_min_hp_pct, 1) : existing.pet_min_hp_pct;
+    const highlightItems = String(body.highlight_items ?? existing.highlight_items ?? '').trim().slice(0, 200);
+    const summaryMemo = String(body.summary_memo ?? existing.summary_memo).trim().slice(0, 300);
+    const partyName = String(body.party_name ?? existing.party_name ?? '').trim().slice(0, 60);
+
+    if (isMain === 1) {
+      await db
+        .prepare("UPDATE character_records SET is_main = 0 WHERE user_id = ? AND COALESCE(NULLIF(account_label, ''), '계정1') = ? AND id != ?")
+        .bind(existing.user_id, accountLabel, id)
+        .run();
+    }
+
+    await db
+      .prepare(
+        `UPDATE character_records
+         SET character_name = ?, account_label = ?, is_main = ?, server_name = ?, level = ?, exp_total = ?, exp_percent = ?,
+             inven_adena = ?, warehouse_adena = ?, total_adena = ?, hunt_location = ?, exp_per_hour = ?,
+             today_exp_percent = ?, today_adena_gain = ?, monitor_state = ?, min_hp_pct = ?, pet_min_hp_pct = ?,
+             highlight_items = ?, summary_memo = ?, party_name = ?, updated_at = ?
+         WHERE id = ?`
+      )
+      .bind(
+        characterName,
+        accountLabel,
+        isMain,
+        serverName,
+        level,
+        expTotal,
+        expPercent,
+        invenAdena,
+        warehouseAdena,
+        totalAdena,
+        huntLocation,
+        expPerHour,
+        todayExpPercent,
+        todayAdenaGain,
+        monitorState,
+        minHpPct,
+        petMinHpPct,
+        highlightItems,
+        summaryMemo,
+        partyName,
+        nowIso(),
+        id
+      )
+      .run();
+
+    return c.json({ ok: true });
+  });
+
+  api.delete('/records/:id', requireAuth, async (c) => {
+    const db = c.get('db');
+    const user = c.get('user');
+    const id = Number(c.req.param('id'));
+    if (!Number.isInteger(id) || id <= 0) return c.json({ error: '잘못된 번호입니다.' }, 400);
+
+    const existing = await db.prepare('SELECT * FROM character_records WHERE id = ?').bind(id).first();
+    if (!existing) return c.json({ error: '기록을 찾을 수 없습니다.' }, 404);
+    if (user.role !== 'master' && existing.user_id !== user.id) {
+      return c.json({ error: '삭제 권한이 없습니다.' }, 403);
+    }
+
+    await db.prepare('DELETE FROM character_records WHERE id = ?').bind(id).run();
+    return c.json({ ok: true });
+  });
+
+  // --- Daily Summaries (30-day rolling) ---
+  api.get('/daily', requireAuth, async (c) => {
+    const db = c.get('db');
+    const user = c.get('user');
+    const isMaster = user.role === 'master';
+    const scope = isMaster && c.req.query('scope') === 'all' ? 'all' : 'mine';
+    await cleanupExpiredData(db, false);
+
+    const query =
+      scope === 'all'
+        ? `SELECT d.*, u.username, u.nickname, u.role, u.fun_level, u.points
+           FROM daily_summaries d
+           JOIN users u ON u.id = d.user_id
+           ORDER BY d.summary_date DESC, d.updated_at DESC
+           LIMIT 200`
+        : `SELECT d.*, u.nickname, u.role, u.fun_level, u.points
+           FROM daily_summaries d
+           JOIN users u ON u.id = d.user_id
+           WHERE d.user_id = ?
+           ORDER BY d.summary_date DESC, d.account_label ASC
+           LIMIT 90`;
+
+    const stmt = scope === 'all' ? db.prepare(query) : db.prepare(query).bind(user.id);
+    const { results } = await stmt.all();
+
+    const rows = (results || []).map((r) => ({
+      ...r,
+      username: isMaster ? r.username : null,
+    }));
+
+    return c.json({ scope, isMaster, summaries: rows });
+  });
+
+  api.post('/daily', requireAuth, async (c) => {
+    const db = c.get('db');
+    const user = c.get('user');
+    const body = await c.req.json().catch(() => ({}));
+    const targetUserId =
+      user.role === 'master' && Number.isInteger(Number(body.user_id)) ? Number(body.user_id) : user.id;
+
+    await upsertDailySummary(db, targetUserId, body);
+    return c.json({ ok: true });
+  });
+
+  api.delete('/daily/:id', requireAuth, async (c) => {
+    const db = c.get('db');
+    const user = c.get('user');
+    const id = Number(c.req.param('id'));
+    if (!Number.isInteger(id) || id <= 0) return c.json({ error: '잘못된 번호입니다.' }, 400);
+
+    const existing = await db.prepare('SELECT * FROM daily_summaries WHERE id = ?').bind(id).first();
+    if (!existing) return c.json({ error: '일별 요약을 찾을 수 없습니다.' }, 404);
+    if (user.role !== 'master' && existing.user_id !== user.id) {
+      return c.json({ error: '삭제 권한이 없습니다.' }, 403);
+    }
+
+    await db.prepare('DELETE FROM daily_summaries WHERE id = ?').bind(id).run();
+    return c.json({ ok: true });
+  });
+
+  // --- Hunt Sessions ---
+  api.get('/sessions', requireAuth, async (c) => {
+    const db = c.get('db');
+    const user = c.get('user');
+    const isMaster = user.role === 'master';
+    const scope = isMaster && c.req.query('scope') === 'all' ? 'all' : 'mine';
+    await cleanupExpiredData(db, false);
+
+    const query =
+      scope === 'all'
+        ? `SELECT s.*, u.username, u.nickname, u.role, u.fun_level, u.points
+           FROM hunt_sessions s
+           JOIN users u ON u.id = s.user_id
+           ORDER BY s.started_at DESC
+           LIMIT 200`
+        : `SELECT s.*, u.nickname, u.role, u.fun_level, u.points
+           FROM hunt_sessions s
+           JOIN users u ON u.id = s.user_id
+           WHERE s.user_id = ?
+           ORDER BY s.started_at DESC
+           LIMIT 100`;
+
+    const stmt = scope === 'all' ? db.prepare(query) : db.prepare(query).bind(user.id);
+    const { results } = await stmt.all();
+
+    const rawRows = (results || []).map((r) => ({
+      ...r,
+      username: isMaster ? r.username : null,
+    }));
+    const rows = await annotateHuntSessionsEditability(db, rawRows);
+
+    return c.json({ scope, isMaster, sessions: rows });
+  });
+
+  api.post('/sessions', requireAuth, async (c) => {
+    const db = c.get('db');
+    const user = c.get('user');
+    const body = await c.req.json().catch(() => ({}));
+    const targetUserId =
+      user.role === 'master' && Number.isInteger(Number(body.user_id)) ? Number(body.user_id) : user.id;
+
+    await upsertHuntSession(db, targetUserId, body);
+    return c.json({ ok: true });
+  });
+
+  api.patch('/sessions/:id/location', requireAuth, async (c) => {
+    const db = c.get('db');
+    const user = c.get('user');
+    const id = Number(c.req.param('id'));
+    if (!Number.isInteger(id) || id <= 0) return c.json({ error: '잘못된 번호입니다.' }, 400);
+
+    const existing = await db.prepare('SELECT * FROM hunt_sessions WHERE id = ?').bind(id).first();
+    if (!existing) return c.json({ error: '사냥 구간을 찾을 수 없습니다.' }, 404);
+    if (user.role !== 'master' && existing.user_id !== user.id) {
+      return c.json({ error: '수정 권한이 없습니다.' }, 403);
+    }
+
+    const body = await c.req.json().catch(() => ({}));
+    const newLoc = String(body.location || '').trim().slice(0, 80);
+    const [annotated] = await annotateHuntSessionsEditability(db, [existing]);
+    if (!annotated?.can_edit_location) {
+      const curLoc = String(existing.hunt_location || '').trim();
+      const origLoc = String(existing.original_location || '').trim();
+      const isTownEl = isTownLocation(curLoc) || (Number(existing.location_edited) === 1 && isTownLocation(origLoc));
+      return c.json(
+        {
+          error: isTownEl
+            ? '최근 사냥 중이었던 기록이 없는 단독 마을 기록은 수정할 수 없습니다.'
+            : '마을(XX마을) 위치로 기록된 구간만 사냥터 이름을 변경할 수 있습니다.',
+        },
+        400
+      );
+    }
+
+    const allowed = new Set(annotated.editable_locations || []);
+    if (!newLoc || !allowed.has(newLoc)) {
+      return c.json({ error: '이전에 사냥했던 기록이 남아있는 사냥터 이름으로만 변경할 수 있습니다.' }, 400);
+    }
+
+    const origSaved = String(existing.original_location || '').trim() || String(existing.hunt_location || '').trim();
+    await db
+      .prepare(
+        `UPDATE hunt_sessions
+         SET hunt_location = ?,
+             location_edited = 1,
+             original_location = COALESCE(NULLIF(original_location, ''), ?)
+         WHERE id = ?`
+      )
+      .bind(newLoc, origSaved, id)
+      .run();
+
+    return c.json({
+      ok: true,
+      id,
+      hunt_location: newLoc,
+      location_edited: 1,
+      original_location: origSaved,
+    });
+  });
+
+  api.delete('/sessions/:id', requireAuth, async (c) => {
+    const db = c.get('db');
+    const user = c.get('user');
+    const id = Number(c.req.param('id'));
+    if (!Number.isInteger(id) || id <= 0) return c.json({ error: '잘못된 번호입니다.' }, 400);
+
+    const existing = await db.prepare('SELECT * FROM hunt_sessions WHERE id = ?').bind(id).first();
+    if (!existing) return c.json({ error: '사냥 구간을 찾을 수 없습니다.' }, 404);
+    if (user.role !== 'master' && existing.user_id !== user.id) {
+      return c.json({ error: '삭제 권한이 없습니다.' }, 403);
+    }
+
+    await db.prepare('DELETE FROM hunt_sessions WHERE id = ?').bind(id).run();
+    return c.json({ ok: true });
+  });
+
+  // --- Guild Rankings ---
+  api.get('/rankings', requireAuth, async (c) => {
+    const db = c.get('db');
+    const user = c.get('user');
+    const isMaster = user.role === 'master';
+    const rankingPublic = (await getMetaFlag(db, 'ranking_public', '0')) === '1';
+    const sortBy = String(c.req.query('sort') || 'level');
+    const isGoldenGoblinSort = sortBy === 'golden_goblin';
+
+    if (!isMaster && !rankingPublic) {
+      return c.json({
+        rankingPublic: false,
+        maskedRecruiting: true,
+        sortBy,
+        isMaster: false,
+        entries: [],
+      });
+    }
+
+    const { results: userRows } = await db
+      .prepare(
+        `SELECT u.id, u.username, u.nickname, u.role, u.fun_level, u.points, u.active_days_count, u.last_login_at,
+                (SELECT COUNT(*) FROM users inv WHERE inv.invited_by_user_id = u.id AND inv.referral_rewarded_at IS NOT NULL) AS completed_invites
+         FROM users u
+         WHERE u.status = 'active'
+         ORDER BY u.points DESC, u.id ASC`
+      )
+      .all();
+
+    const charWhere = isMaster ? '' : 'WHERE is_hidden = 0';
+    const { results: charRows } = await db
+      .prepare(
+        `SELECT user_id, character_id, character_name, account_label, is_main, server_name, level, exp_percent,
+                total_adena, hunt_location, current_location, exp_per_hour, today_exp_percent, today_adena_gain,
+                monitor_state, highlight_items, updated_at, is_hidden,
+                equip_enhance_sum, equip_snapshot, inventory_snapshot, warehouse_snapshot, character_class, character_created_at, guild_name, gender_name,
+                is_online, login_time, logout_time, now_hp, max_hp, now_mp, max_mp, ac, mr, pk_count, lawful,
+                align, align_point, weight, stat_str, stat_dex, stat_int, stat_con, stat_wis, stat_cha
+         FROM character_records
+         ${charWhere}
+         ORDER BY is_main DESC, COALESCE(level, 0) DESC, COALESCE(exp_total, 0) DESC, updated_at DESC`
+      )
+      .all();
+
+    const priceRows = await db.prepare('SELECT item_key, price_status, price_amount, currency FROM item_price_catalog').all().catch(() => ({ results: [] }));
+    const priceMap = new Map((priceRows.results || []).map((p) => [p.item_key, p]));
+
+    const mainCharByUser = new Map();
+    const charCountByUser = new Map();
+    const classBuckets = new Map();
+    for (const ch of charRows || []) {
+      charCountByUser.set(ch.user_id, (charCountByUser.get(ch.user_id) || 0) + 1);
+      if (!mainCharByUser.has(ch.user_id)) {
+        mainCharByUser.set(ch.user_id, ch);
+      }
+      if (!ch.is_hidden && ch.character_class) {
+        const cls = ch.character_class;
+        const b = classBuckets.get(cls) || {
+          character_class: cls, count: 0,
+          levels: [], acs: [], mrs: [], hps: [], mps: [], enhances: [],
+        };
+        b.count += 1;
+        if (ch.level != null) b.levels.push(Number(ch.level));
+        if (ch.ac != null) b.acs.push(Number(ch.ac));
+        if (ch.mr != null) b.mrs.push(Number(ch.mr));
+        if (ch.max_hp != null) b.hps.push(Number(ch.max_hp));
+        if (ch.max_mp != null) b.mps.push(Number(ch.max_mp));
+        if (ch.equip_enhance_sum != null) b.enhances.push(Number(ch.equip_enhance_sum));
+        classBuckets.set(cls, b);
+      }
+    }
+
+    const avgArr = (arr, decimals = 1) => arr.length
+      ? Number((arr.reduce((s, v) => s + v, 0) / arr.length).toFixed(decimals))
+      : null;
+
+    const class_averages = Array.from(classBuckets.values()).map((b) => ({
+      character_class: b.character_class,
+      count: b.count,
+      avg_level: avgArr(b.levels, 1),
+      avg_ac: avgArr(b.acs, 1),
+      avg_mr: avgArr(b.mrs, 1),
+      avg_max_hp: avgArr(b.hps, 0),
+      avg_max_mp: avgArr(b.mps, 0),
+      avg_enhance_sum: avgArr(b.enhances, 1),
+    })).sort((a, b) => b.count - a.count);
+
+    const countEquipmentItems = (raw) => {
+      if (!raw) return 0;
+      let parsed = raw;
+      if (typeof raw === 'string') {
+        try { parsed = JSON.parse(raw); } catch { return 0; }
+      }
+      if (!Array.isArray(parsed)) return 0;
+      return parsed.reduce((total, item) => {
+        if (typeof item === 'string') return total + (item.trim() ? 1 : 0);
+        if (!item || typeof item !== 'object') return total;
+        const name = String(item.name || item.item_name || '').trim();
+        if (!name) return total;
+        const quantityRaw = Number(item.quantity ?? item.count ?? 1);
+        const quantity = Number.isFinite(quantityRaw) ? Math.max(1, Math.min(999, Math.floor(quantityRaw))) : 1;
+        return total + quantity;
+      }, 0);
+    };
+
+    let entries = (userRows || []).map((u) => {
+      const ch = mainCharByUser.get(u.id) || null;
+      const pts = Number(u.points ?? 0);
+      const completedInvites = Number(u.completed_invites ?? 0);
+      return {
+        user_id: u.id,
+        nickname: u.nickname,
+        username: isMaster ? u.username : null,
+        role: u.role,
+        fun_level: Number(u.fun_level ?? 1),
+        points: pts,
+        helmet_level: computeBoneHelmetLevel(pts),
+        active_days_count: Number(u.active_days_count ?? 0),
+        completed_invites: completedInvites,
+        invite_points: completedInvites * REFERRAL_REWARD_POINTS,
+        character_count: charCountByUser.get(u.id) || 0,
+        character_id: ch?.character_id || '',
+        character_name: ch?.character_name || null,
+        account_label: ch?.account_label || null,
+        server_name: ch?.server_name || null,
+        guild_name: ch?.guild_name || '',
+        gender_name: ch?.gender_name || '',
+        level: ch?.level ?? null,
+        exp_percent: ch?.exp_percent ?? null,
+        total_adena: ch?.total_adena ?? null,
+        equip_enhance_sum: ch?.equip_enhance_sum ?? 0,
+        equip_snapshot: stripIconsFromJsonString(ch?.equip_snapshot || ''),
+        ...calculateCharacterAssetValuation(ch || {}, priceMap),
+        equip_item_count: countEquipmentItems(ch?.equip_snapshot || ''),
+        wallet_score: countEquipmentItems(ch?.equip_snapshot || '') * 2,
+        wallet_score_basis: 'equipment_item_count_x2',
+        golden_goblin_score: 0,
+        character_class: ch?.character_class || '',
+        character_created_at: ch?.character_created_at || '',
+        is_online: ch?.is_online ?? null,
+        login_time: ch?.login_time || '',
+        logout_time: ch?.logout_time || '',
+        now_hp: ch?.now_hp ?? null,
+        max_hp: ch?.max_hp ?? null,
+        now_mp: ch?.now_mp ?? null,
+        max_mp: ch?.max_mp ?? null,
+        ac: ch?.ac ?? null,
+        mr: ch?.mr ?? null,
+        pk_count: ch?.pk_count ?? null,
+        lawful: ch?.lawful ?? null,
+        align: ch?.align || '',
+        align_point: ch?.align_point ?? null,
+        weight: ch?.weight ?? null,
+        stat_str: ch?.stat_str ?? null,
+        stat_dex: ch?.stat_dex ?? null,
+        stat_int: ch?.stat_int ?? null,
+        stat_con: ch?.stat_con ?? null,
+        stat_wis: ch?.stat_wis ?? null,
+        stat_cha: ch?.stat_cha ?? null,
+        hunt_location: ch?.hunt_location || null,
+        current_location: ch?.current_location || '',
+        exp_per_hour: ch?.exp_per_hour ?? null,
+        today_exp_percent: ch?.today_exp_percent ?? null,
+        today_adena_gain: ch?.today_adena_gain ?? null,
+        monitor_state: ch?.monitor_state || null,
+        highlight_items: ch?.highlight_items || null,
+        is_hidden: ch?.is_hidden ? 1 : 0,
+        updated_at: ch?.updated_at || null,
+      };
+    });
+
+    if (sortBy === 'invites') {
+      entries = entries.filter((e) => e.completed_invites > 0);
+      entries.sort(
+        (a, b) =>
+          (b.completed_invites - a.completed_invites) ||
+          (b.points - a.points) ||
+          ((b.level ?? -1) - (a.level ?? -1))
+      );
+    } else {
+      entries.sort((a, b) => {
+        if (sortBy === 'points' || sortBy === 'fun_level') {
+          return (b.points - a.points) || ((b.level ?? -1) - (a.level ?? -1));
+        }
+        if (sortBy === 'today_exp') {
+          return ((b.today_exp_percent ?? -1) - (a.today_exp_percent ?? -1)) || ((b.level ?? -1) - (a.level ?? -1));
+        }
+        if (isGoldenGoblinSort) {
+          return ((b.golden_goblin_score ?? 0) - (a.golden_goblin_score ?? 0)) || (b.points - a.points);
+        }
+        if (sortBy === 'wallet') {
+          return (
+            ((b.asset_value_krw ?? 0) - (a.asset_value_krw ?? 0)) ||
+            ((b.asset_evaluated_quantity ?? 0) - (a.asset_evaluated_quantity ?? 0)) ||
+            ((b.equip_enhance_sum ?? 0) - (a.equip_enhance_sum ?? 0)) ||
+            ((b.level ?? -1) - (a.level ?? -1))
+          );
+        }
+        if (sortBy === 'today_adena') {
+          return ((b.today_adena_gain ?? -1) - (a.today_adena_gain ?? -1)) || ((b.level ?? -1) - (a.level ?? -1));
+        }
+        return (
+          ((b.level ?? -1) - (a.level ?? -1)) ||
+          ((b.exp_percent ?? -1) - (a.exp_percent ?? -1)) ||
+          (b.points - a.points)
+        );
+      });
+    }
+
+    return c.json({
+      rankingPublic,
+      maskedRecruiting: false,
+      sortBy,
+      isMaster,
+      entries,
+      class_averages,
+    });
+  });
+
+  // --- Master Admin APIs ---
+  api.get('/admin/users', requireAuth, requireMaster, async (c) => {
+    const db = c.get('db');
+    const rankingPublic = (await getMetaFlag(db, 'ranking_public', '0')) === '1';
+    const { results } = await db
+      .prepare(
+        `SELECT u.id, u.username, u.nickname, u.role, u.status, u.fun_level, u.points, u.active_days_count, u.referral_code, u.invited_by_user_id, u.referral_rewarded_at,
+                (SELECT inviter.nickname FROM users inviter WHERE inviter.id = u.invited_by_user_id) AS invited_by_nickname,
+                (SELECT COUNT(*) FROM users inv WHERE inv.invited_by_user_id = u.id AND inv.referral_rewarded_at IS NOT NULL) AS completed_invites,
+                u.signup_memo, u.agreed_at, u.admin_note, u.upload_token, u.created_at, u.last_login_at,
+                (SELECT COUNT(*) FROM posts p WHERE p.author_id = u.id) AS post_count,
+                (SELECT COUNT(*) FROM comments cm WHERE cm.author_id = u.id) AS comment_count,
+                (SELECT COUNT(*) FROM character_records r WHERE r.user_id = u.id) AS record_count
+         FROM users u
+         ORDER BY CASE u.status WHEN 'pending' THEN 0 WHEN 'active' THEN 1 WHEN 'rejected' THEN 2 ELSE 3 END, u.id DESC`
+      )
+      .all();
+
+    return c.json({ rankingPublic, users: results || [] });
+  });
+
+  api.post('/admin/settings', requireAuth, requireMaster, async (c) => {
+    const db = c.get('db');
+    const body = await c.req.json().catch(() => ({}));
+    const rankingPublic = body.rankingPublic === true ? '1' : '0';
+    await db
+      .prepare("INSERT INTO meta(key, value) VALUES('ranking_public', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+      .bind(rankingPublic)
+      .run();
+    return c.json({ ok: true, rankingPublic: rankingPublic === '1' });
+  });
+
+  api.post('/admin/users/:id/decision', requireAuth, requireMaster, async (c) => {
+    const db = c.get('db');
+    const master = c.get('user');
+    const id = Number(c.req.param('id'));
+    if (!Number.isInteger(id) || id <= 0) return c.json({ error: '잘못된 회원 번호입니다.' }, 400);
+    if (id === master.id) {
+      return c.json({ error: '마스터 본인의 상태는 변경할 수 없습니다.' }, 400);
+    }
+
+    const target = await db.prepare('SELECT id, role FROM users WHERE id = ?').bind(id).first();
+    if (!target) return c.json({ error: '회원을 찾을 수 없습니다.' }, 404);
+
+    const body = await c.req.json().catch(() => ({}));
+    const decision = String(body.decision || '');
+    const adminNote = String(body.admin_note || '').trim().slice(0, 200);
+
+    const statusMap = {
+      approve: 'active',
+      activate: 'active',
+      reject: 'rejected',
+      block: 'blocked',
+    };
+    const nextStatus = statusMap[decision];
+    if (!nextStatus) return c.json({ error: '허용되지 않은 상태 변경입니다.' }, 400);
+
+    await db
+      .prepare('UPDATE users SET status = ?, admin_note = ?, updated_at = ? WHERE id = ?')
+      .bind(nextStatus, adminNote, nowIso(), id)
+      .run();
+
+    if (nextStatus !== 'active') {
+      await db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(id).run();
+    }
+
+    return c.json({ ok: true, status: nextStatus });
+  });
+
+  api.post('/admin/users/:id/fun-level', requireAuth, requireMaster, async (c) => {
+    const db = c.get('db');
+    const id = Number(c.req.param('id'));
+    if (!Number.isInteger(id) || id <= 0) return c.json({ error: '잘못된 회원 번호입니다.' }, 400);
+
+    const body = await c.req.json().catch(() => ({}));
+    const funLevel = Math.round(Number(body.fun_level));
+    if (!Number.isFinite(funLevel) || funLevel < 1 || funLevel > 999) {
+      return c.json({ error: '재미용 레벨은 1~999 사이의 숫자여야 합니다.' }, 400);
+    }
+
+    const target = await db.prepare('SELECT id FROM users WHERE id = ?').bind(id).first();
+    if (!target) return c.json({ error: '회원을 찾을 수 없습니다.' }, 404);
+
+    await db
+      .prepare('UPDATE users SET fun_level = ?, updated_at = ? WHERE id = ?')
+      .bind(funLevel, nowIso(), id)
+      .run();
+
+    return c.json({ ok: true, fun_level: funLevel });
+  });
+
+  api.post('/admin/users/:id/points', requireAuth, requireMaster, async (c) => {
+    const db = c.get('db');
+    const id = Number(c.req.param('id'));
+    if (!Number.isInteger(id) || id <= 0) return c.json({ error: '잘못된 회원 번호입니다.' }, 400);
+
+    const body = await c.req.json().catch(() => ({}));
+    const points = Math.round(Number(body.points));
+    if (!Number.isFinite(points) || points < 0 || points > 999999) {
+      return c.json({ error: '포인트는 0~999,999 사이의 정수여야 합니다.' }, 400);
+    }
+
+    const target = await db.prepare('SELECT id FROM users WHERE id = ?').bind(id).first();
+    if (!target) return c.json({ error: '회원을 찾을 수 없습니다.' }, 404);
+
+    await db
+      .prepare('UPDATE users SET points = ?, updated_at = ? WHERE id = ?')
+      .bind(points, nowIso(), id)
+      .run();
+
+    return c.json({ ok: true, points, helmet_level: computeBoneHelmetLevel(points) });
+  });
+
+  api.post('/admin/users/:id/reset-password', requireAuth, requireMaster, async (c) => {
+    const db = c.get('db');
+    const id = Number(c.req.param('id'));
+    if (!Number.isInteger(id) || id <= 0) return c.json({ error: '잘못된 회원 번호입니다.' }, 400);
+
+    const body = await c.req.json().catch(() => ({}));
+    const newPassword = String(body.newPassword || '');
+    if (newPassword.length < 6 || newPassword.length > 64) {
+      return c.json({ error: '새 비밀번호는 6~64자로 입력해 주세요.' }, 400);
+    }
+
+    const target = await db.prepare('SELECT id FROM users WHERE id = ?').bind(id).first();
+    if (!target) return c.json({ error: '회원을 찾을 수 없습니다.' }, 404);
+
+    const pwHash = await hashPassword(newPassword);
+    await db
+      .prepare('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?')
+      .bind(pwHash, nowIso(), id)
+      .run();
+    await db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(id).run();
+
+    return c.json({ ok: true });
+  });
+
+  api.post('/admin/cleanup', requireAuth, requireMaster, async (c) => {
+    const db = c.get('db');
+    const result = await cleanupExpiredData(db, true);
+    return c.json({ ok: true, ...result });
+  });
+
+  // ═══════════════════════════════════════════════════════════
+  // Phase 2: 시각화 API
+  // ═══════════════════════════════════════════════════════════
+
+  // [2-1] 히트맵 - 요일×시간대 집계
+  api.get('/heatmap', requireAuth, async (c) => {
+    const db = c.get('db');
+    const user = c.get('user');
+    const characterName = String(c.req.query('character') || '').trim();
+    const accountLabel = String(c.req.query('account_label') || '').trim();
+    const serverName = String(c.req.query('server_name') || '').trim();
+    const days = Math.min(180, Math.max(1, Number(c.req.query('days')) || 30));
+    const cutoff = new Date(Date.now() - days * 86400_000).toISOString();
+
+    const where = ['user_id = ?', 'hour_bucket >= ?'];
+    const binds = [user.id, cutoff];
+    if (characterName) { where.push('character_name = ?'); binds.push(characterName); }
+    if (accountLabel) { where.push('account_label = ?'); binds.push(accountLabel); }
+    if (serverName) { where.push('server_name = ?'); binds.push(serverName); }
+    const stmt = db.prepare(
+      `SELECT weekday, hour, SUM(exp_delta) AS exp, SUM(adena_delta) AS adena, SUM(sample_count) AS cnt
+       FROM progress_heatmap WHERE ${where.join(' AND ')} GROUP BY weekday, hour`
+    ).bind(...binds);
+
+    const { results } = await stmt.all();
+    const cells = (results || []).map((r) => ({
+      weekday: Number(r.weekday),
+      hour: Number(r.hour),
+      exp: Number(r.exp || 0),
+      adena: Number(r.adena || 0),
+      count: Number(r.cnt || 0),
+    }));
+    return c.json({ days, character: characterName, account_label: accountLabel, server_name: serverName, cells });
+  });
+
+  // [2-2] 성장 예측 - 남은 레벨까지 시간 (계정·서버별 분리)
+  api.get('/prediction', requireAuth, async (c) => {
+    const db = c.get('db');
+    const user = c.get('user');
+    const characterName = String(c.req.query('character') || '').trim();
+    if (!characterName) return c.json({ error: 'character 파라미터 필요' }, 400);
+    const accountLabel = String(c.req.query('account_label') || '').trim().slice(0, 20);
+    const serverName = String(c.req.query('server_name') || '').trim().slice(0, 40);
+
+    const recClauses = ['user_id = ?', 'character_name = ?'];
+    const recParams = [user.id, characterName];
+    if (accountLabel) { recClauses.push('account_label = ?'); recParams.push(accountLabel); }
+    if (serverName) { recClauses.push('server_name = ?'); recParams.push(serverName); }
+
+    const record = await db
+      .prepare(
+        `SELECT level, exp_percent, exp_total, percent_per_hour, today_exp_percent, account_label, server_name
+         FROM character_records
+         WHERE ${recClauses.join(' AND ')}
+         ORDER BY updated_at DESC LIMIT 1`
+      )
+      .bind(...recParams)
+      .first();
+    if (!record) return c.json({ error: '캐릭터 기록 없음' }, 404);
+
+    const { results } = await db
+      .prepare(
+        `SELECT summary_date, exp_gain_percent FROM daily_summaries
+         WHERE ${recClauses.join(' AND ')} AND exp_gain_percent IS NOT NULL
+         ORDER BY summary_date DESC LIMIT 30`
+      )
+      .bind(...recParams)
+      .all();
+
+    const latestSess = await db
+      .prepare(
+        `SELECT percent_per_hour FROM hunt_sessions
+         WHERE ${recClauses.join(' AND ')} AND percent_per_hour IS NOT NULL AND percent_per_hour > 0
+         ORDER BY started_at DESC LIMIT 1`
+      )
+      .bind(...recParams)
+      .first()
+      .catch(() => null);
+
+    const rows = (results || []).filter((r) => Number(r.exp_gain_percent) > 0);
+    const avgOf = (n) => {
+      const slice = rows.slice(0, n);
+      if (!slice.length) return null;
+      return slice.reduce((s, r) => s + Number(r.exp_gain_percent), 0) / slice.length;
+    };
+    const avg3 = avgOf(3);
+    const avg7 = avgOf(7);
+    const avg30 = avgOf(30);
+
+    const remain = Math.max(0, 100 - Number(record.exp_percent || 0));
+    const eta = (avgPct) => {
+      if (!avgPct || avgPct <= 0) return null;
+      const hours = (remain / avgPct) * 24;
+      const d = Math.floor(hours / 24);
+      const h = Math.round(hours % 24);
+      return { days: d, hours: h, total_hours: Math.round(hours * 10) / 10 };
+    };
+    const livePctPerHour = record.percent_per_hour != null && Number(record.percent_per_hour) > 0
+      ? Number(record.percent_per_hour)
+      : (latestSess?.percent_per_hour != null ? Number(latestSess.percent_per_hour) : null);
+
+    return c.json({
+      character: characterName,
+      account_label: record.account_label || accountLabel || '계정1',
+      server_name: record.server_name || serverName || '',
+      current: {
+        level: record.level,
+        exp_percent: record.exp_percent,
+        remain_percent: Math.round(remain * 10000) / 10000,
+      },
+      latest_percent_per_hour: livePctPerHour,
+      today_exp_percent: record.today_exp_percent ?? null,
+      avg_3d: avg3,
+      avg_7d: avg7,
+      avg_30d: avg30,
+      eta_3d: eta(avg3),
+      eta_7d: eta(avg7),
+      eta_30d: eta(avg30),
+      samples_used: rows.length,
+    });
+  });
+
+  // [2-3] 사냥터 비교 (계정·서버별 분리 지원)
+  api.get('/hunt-compare', requireAuth, async (c) => {
+    const db = c.get('db');
+    const user = c.get('user');
+    const characterName = String(c.req.query('character') || '').trim();
+    const accountLabel = String(c.req.query('account_label') || '').trim().slice(0, 20);
+    const serverName = String(c.req.query('server_name') || '').trim().slice(0, 40);
+    const days = Math.min(180, Math.max(1, Number(c.req.query('days')) || 30));
+    const cutoff = new Date(Date.now() - days * 86400_000).toISOString();
+
+    const clauses = ['user_id = ?', 'started_at >= ?', 'duration_minutes > 0'];
+    const params = [user.id, cutoff];
+    if (characterName) { clauses.push('character_name = ?'); params.push(characterName); }
+    if (accountLabel) { clauses.push('account_label = ?'); params.push(accountLabel); }
+    if (serverName) { clauses.push('server_name = ?'); params.push(serverName); }
+
+    const stmt = db
+      .prepare(
+        `SELECT hunt_location,
+                COUNT(*) AS sessions,
+                SUM(duration_minutes) AS total_minutes,
+                AVG(exp_per_hour) AS avg_exp_per_hour,
+                AVG(percent_per_hour) AS avg_percent_per_hour,
+                SUM(adena_gain) AS total_adena,
+                AVG(adena_gain) AS avg_adena_gain,
+                MIN(min_hp_pct) AS worst_min_hp_pct,
+                SUM(alarm_count) AS total_alarms,
+                SUM(had_disconnect) AS disconnects,
+                SUM(CASE WHEN COALESCE(location_edited, 0) = 1 THEN 1 ELSE 0 END) AS edited_sessions
+         FROM hunt_sessions
+         WHERE ${clauses.join(' AND ')}
+         GROUP BY hunt_location
+         ORDER BY total_minutes DESC`
+      )
+      .bind(...params);
+
+    const { results } = await stmt.all();
+    const locations = (results || []).map((r) => {
+      const minutes = Number(r.total_minutes || 0);
+      const hours = minutes / 60;
+      return {
+        location: r.hunt_location || '(미지정)',
+        sessions: Number(r.sessions || 0),
+        total_minutes: minutes,
+        total_hours: Math.round(hours * 10) / 10,
+        avg_exp_per_hour: r.avg_exp_per_hour != null ? Math.round(Number(r.avg_exp_per_hour)) : null,
+        avg_percent_per_hour: r.avg_percent_per_hour != null ? Math.round(Number(r.avg_percent_per_hour) * 10000) / 10000 : null,
+        total_adena: Number(r.total_adena || 0),
+        avg_adena_per_hour:
+          hours > 0 && r.total_adena != null ? Math.round(Number(r.total_adena) / hours) : null,
+        worst_min_hp_pct: r.worst_min_hp_pct != null ? Number(r.worst_min_hp_pct) : null,
+        total_alarms: Number(r.total_alarms || 0),
+        disconnects: Number(r.disconnects || 0),
+        edited_sessions: Number(r.edited_sessions || 0),
+      };
+    });
+    return c.json({ days, character: characterName, account_label: accountLabel, server_name: serverName, locations });
+  });
+
+  // [2-4] 장비 타임라인 (+ 장비 변경 이벤트 + 인챈트 이벤트 통합)
+  api.get('/equip-timeline', requireAuth, async (c) => {
+    const db = c.get('db');
+    const user = c.get('user');
+    const characterName = String(c.req.query('character') || '').trim().slice(0, 40);
+    if (!characterName) return c.json({ error: 'character 파라미터 필요' }, 400);
+    const hasAccountParam = c.req.query('account_label') !== undefined;
+    const hasServerParam = c.req.query('server_name') !== undefined;
+    const accountLabel = String(c.req.query('account_label') || '계정1').trim().slice(0, 20);
+    const serverName = String(c.req.query('server_name') || '').trim().slice(0, 40);
+    // 마스터가 다른 사용자의 캐릭터 상세창을 열었을 때도 동일한 사용자 범위로 조회한다.
+    // 일반 사용자가 user_id를 임의 지정해도 자신의 데이터만 조회할 수 있다.
+    const reqUserId = toIntOrNull(c.req.query('user_id'));
+    const targetUserId = user.role === 'master' && reqUserId ? reqUserId : user.id;
+
+    const clauses = ['user_id = ?', 'character_name = ?'];
+    const params = [targetUserId, characterName];
+    if (hasAccountParam) { clauses.push('account_label = ?'); params.push(accountLabel); }
+    if (hasServerParam) { clauses.push('server_name = ?'); params.push(serverName); }
+
+    const snapStmt = hasAccountParam && hasServerParam
+      ? db
+          .prepare(
+            `SELECT snapshot_json, enhance_sum, captured_at FROM equip_snapshots_history
+             WHERE user_id = ? AND character_name = ?
+               AND account_label = ? AND server_name = ?
+             ORDER BY captured_at DESC LIMIT 200`
+          )
+          .bind(targetUserId, characterName, accountLabel, serverName)
+      : db
+          .prepare(
+            `SELECT snapshot_json, enhance_sum, captured_at FROM equip_snapshots_history
+             WHERE ${clauses.join(' AND ')}
+             ORDER BY captured_at DESC LIMIT 200`
+          )
+          .bind(...params);
+    const { results } = await snapStmt.all();
+
+    const enchantStmt = hasAccountParam && hasServerParam
+      ? db
+          .prepare(
+            `SELECT item_name, scroll_name, before_level, after_level, result, detected_at
+             FROM enchant_events
+             WHERE user_id = ? AND character_name = ?
+               AND account_label = ? AND server_name = ?
+             ORDER BY detected_at DESC LIMIT 100`
+          )
+          .bind(targetUserId, characterName, accountLabel, serverName)
+      : db
+          .prepare(
+            `SELECT item_name, scroll_name, before_level, after_level, result, detected_at
+             FROM enchant_events
+             WHERE ${clauses.join(' AND ')}
+             ORDER BY detected_at DESC LIMIT 100`
+          )
+          .bind(...params);
+    const { results: enchantRows } = await enchantStmt.all().catch(() => ({ results: [] }));
+
+    const eventRes = await db
+      .prepare(
+        `SELECT event_type, item_name, previous_enchant, current_enchant, captured_at, detail
+         FROM equipment_change_events
+         WHERE ${clauses.join(' AND ')}
+         ORDER BY captured_at DESC LIMIT 100`
+      )
+      .bind(...params)
+      .all()
+      .catch(() => ({ results: [] }));
+
+    const itemNameOf = (it) => (typeof it === 'string' ? it : String(it?.name || ''));
+    const raw = (results || []).reverse();
+    const timeline = [];
+    let prevSum = null;
+    let prevItemNames = new Set();
+
+    for (const row of raw) {
+      let items = [];
+      try {
+        const parsed = JSON.parse(row.snapshot_json);
+        items = Array.isArray(parsed) ? parsed.map(cleanSnapshotItem).filter(Boolean) : [];
+      } catch {}
+      const currentSum = Number(row.enhance_sum || 0);
+      const currentNames = items.map(itemNameOf).filter(Boolean);
+      const currentItemSet = new Set(currentNames);
+
+      if (prevSum === null) {
+        timeline.push({
+          captured_at: row.captured_at,
+          enhance_sum: currentSum,
+          items,
+          added: [],
+          removed: [],
+          change: 0,
+          is_initial: true,
+        });
+      } else {
+        const added = currentNames.filter((x) => !prevItemNames.has(x));
+        const removed = [...prevItemNames].filter((x) => !currentItemSet.has(x));
+        if (added.length || removed.length || currentSum !== prevSum) {
+          timeline.push({
+            captured_at: row.captured_at,
+            enhance_sum: currentSum,
+            items,
+            added,
+            removed,
+            change: currentSum - prevSum,
+            is_initial: false,
+          });
+        }
+      }
+      prevSum = currentSum;
+      prevItemNames = currentItemSet;
+    }
+
+    return c.json({
+      character: characterName,
+      timeline,
+      equipment_events: eventRes.results || [],
+      enchant_events: enchantRows || [],
+      total_snapshots: raw.length,
+    });
+  });
+
+  // [2-5] 계정 내 부캐 조회 (Lv.10 이상, 계정당 최대 5캐릭터)
+  api.get('/sub-characters', requireAuth, async (c) => {
+    const db = c.get('db');
+    const user = c.get('user');
+    const isMaster = user.role === 'master';
+    const scope = isMaster && c.req.query('scope') === 'all' ? 'all' : 'mine';
+    const reqUserId = toIntOrNull(c.req.query('user_id'));
+    const targetUserId = isMaster && reqUserId ? reqUserId : user.id;
+
+    let stmt;
+    if (scope === 'all' && !reqUserId) {
+      stmt = db.prepare(
+        `SELECT s.*, u.nickname, u.username
+         FROM sub_characters s
+         JOIN users u ON u.id = s.user_id
+         WHERE COALESCE(s.level, 0) >= 10
+         ORDER BY s.user_id ASC, s.account_label ASC, s.is_active DESC, COALESCE(s.is_online, 0) DESC, COALESCE(s.level, 0) DESC, s.character_name ASC`
+      );
+    } else {
+      stmt = db.prepare(
+        `SELECT s.*, u.nickname, u.username
+         FROM sub_characters s
+         JOIN users u ON u.id = s.user_id
+         WHERE s.user_id = ? AND COALESCE(s.level, 0) >= 10
+         ORDER BY s.account_label ASC, s.is_active DESC, COALESCE(s.is_online, 0) DESC, COALESCE(s.level, 0) DESC, s.character_name ASC`
+      ).bind(targetUserId);
+    }
+
+    const { results } = await stmt.all();
+    const perBucketCount = new Map();
+    const rows = [];
+    for (const r of (results || [])) {
+      const bucket = `${r.user_id}||${r.account_label || '계정1'}`;
+      const curCount = perBucketCount.get(bucket) || 0;
+      if (curCount >= 5) continue;
+      perBucketCount.set(bucket, curCount + 1);
+      rows.push({
+        ...r,
+        username: isMaster ? r.username : null,
+      });
+    }
+    return c.json({ scope, isMaster, sub_characters: rows });
+  });
+
+  // [2-6a] 캐릭터 자산 스냅샷 및 아이템 증감 이력 (본인 또는 운영자 조회)
+  api.get('/character-asset-history', requireAuth, async (c) => {
+    const db = c.get('db');
+    const user = c.get('user');
+    const characterName = String(c.req.query('character') || '').trim();
+    if (!characterName) return c.json({ error: 'character 파라미터 필요' }, 400);
+    const accountLabel = String(c.req.query('account_label') || '계정1').trim().slice(0, 20);
+    const serverName = String(c.req.query('server_name') || '').trim().slice(0, 40);
+    const reqUserId = toIntOrNull(c.req.query('user_id'));
+    const targetUserId = user.role === 'master' && reqUserId ? reqUserId : user.id;
+    const days = Math.min(90, Math.max(1, Number(c.req.query('days')) || 30));
+    const cutoff = new Date(Date.now() - days * 86400_000).toISOString();
+    const identityWhere = `user_id = ? AND account_label = ? AND server_name = ? AND character_name = ?`;
+    const baseline = await db.prepare(`SELECT id, captured_at, snapshot_json, valuation_json
+      FROM character_asset_snapshots WHERE ${identityWhere} AND captured_at < ?
+      ORDER BY captured_at DESC, id DESC LIMIT 1`)
+      .bind(targetUserId, accountLabel, serverName, characterName, cutoff).first();
+    const { results } = await db.prepare(`SELECT id, captured_at, snapshot_json, valuation_json
+      FROM character_asset_snapshots WHERE ${identityWhere} AND captured_at >= ?
+      ORDER BY captured_at ASC, id ASC LIMIT 2000`)
+      .bind(targetUserId, accountLabel, serverName, characterName, cutoff).all();
+    const historyRows = [...(baseline ? [baseline] : []), ...(results || [])];
+    let previous = null;
+    let previousValuation = null;
+    const snapshots = historyRows.map((row) => {
+      let snapshot = {}; let valuation = {};
+      try { snapshot = JSON.parse(row.snapshot_json || '{}'); } catch {}
+      try { valuation = JSON.parse(row.valuation_json || '{}'); } catch {}
+      const changes = previous ? diffAssetSnapshots(previous, snapshot) : [];
+      const valueAnalysis = previous ? analyzeAssetValueChange(previous, snapshot, previousValuation, valuation) : null;
+      previous = snapshot;
+      previousValuation = valuation;
+      return { id: row.id, captured_at: row.captured_at, snapshot, valuation, changes, value_analysis: valueAnalysis };
+    }).filter(row => row.captured_at >= cutoff);
+    const trendInput = historyRows.map(row => { let snapshot = {}; let valuation = {}; try { snapshot = JSON.parse(row.snapshot_json || '{}'); } catch {} try { valuation = JSON.parse(row.valuation_json || '{}'); } catch {} return { captured_at: row.captured_at, snapshot, valuation }; });
+    const trend = buildAssetTrendSeries(trendInput, days, new Date());
+    return c.json({ character: characterName, account_label: accountLabel, server_name: serverName, days, snapshots, trend: trend.points, trend_summary: trend.summary });
+  });
+
+  // [2-6b] 계정·캐릭터별 최신 자산 비교 (개인 범위)
+  api.get('/character-asset-overview', requireAuth, async (c) => {
+    const db = c.get('db');
+    const user = c.get('user');
+    const reqUserId = toIntOrNull(c.req.query('user_id'));
+    const targetUserId = user.role === 'master' && reqUserId ? reqUserId : user.id;
+    const accountFilter = String(c.req.query('account_label') || '').trim().slice(0, 20);
+    const days = Math.min(90, Math.max(1, Number(c.req.query('days')) || 30));
+    const cutoff = new Date(Date.now() - days * 86400_000).toISOString();
+    const accountClause = accountFilter ? ' AND account_label = ?' : '';
+    const latestStmt = db.prepare(`SELECT s.account_label, s.server_name, s.character_name, s.captured_at, s.snapshot_json, s.valuation_json
+      FROM character_asset_snapshots s
+      JOIN (SELECT account_label, server_name, character_name, MAX(captured_at) AS captured_at
+        FROM character_asset_snapshots WHERE user_id = ?${accountClause}
+        GROUP BY account_label, server_name, character_name) latest
+      ON s.account_label = latest.account_label AND s.server_name = latest.server_name
+        AND s.character_name = latest.character_name AND s.captured_at = latest.captured_at
+      WHERE s.user_id = ? ORDER BY s.account_label, s.server_name, s.character_name`);
+    const baselineStmt = db.prepare(`SELECT s.account_label, s.server_name, s.character_name, s.captured_at, s.snapshot_json, s.valuation_json
+      FROM character_asset_snapshots s
+      JOIN (SELECT account_label, server_name, character_name, MAX(captured_at) AS captured_at
+        FROM character_asset_snapshots WHERE user_id = ? AND captured_at < ?${accountClause}
+        GROUP BY account_label, server_name, character_name) baseline
+      ON s.account_label = baseline.account_label AND s.server_name = baseline.server_name
+        AND s.character_name = baseline.character_name AND s.captured_at = baseline.captured_at
+      WHERE s.user_id = ? ORDER BY s.account_label, s.server_name, s.character_name`);
+    const latestResult = await (accountFilter ? latestStmt.bind(targetUserId, accountFilter, targetUserId) : latestStmt.bind(targetUserId, targetUserId)).all();
+    const baselineResult = await (accountFilter ? baselineStmt.bind(targetUserId, cutoff, accountFilter, targetUserId) : baselineStmt.bind(targetUserId, cutoff, targetUserId)).all();
+    const identity = row => JSON.stringify([row.account_label || '계정1', row.server_name || '', row.character_name || '']);
+    const latestByCharacter = new Map();
+    for (const row of latestResult.results || []) {
+      const key = identity(row);
+      if (!latestByCharacter.has(key)) latestByCharacter.set(key, row);
+    }
+    const baselineByCharacter = new Map();
+    for (const row of baselineResult.results || []) {
+      const key = identity(row);
+      if (!baselineByCharacter.has(key)) baselineByCharacter.set(key, row);
+    }
+    const parse = value => { try { return JSON.parse(value || '{}'); } catch { return {}; } };
+    const characters = [...latestByCharacter.values()].map(row => {
+      const beforeRow = baselineByCharacter.get(identity(row));
+      const currentSnapshot = parse(row.snapshot_json);
+      const currentValuation = parse(row.valuation_json);
+      const beforeSnapshot = beforeRow ? parse(beforeRow.snapshot_json) : null;
+      const beforeValuation = beforeRow ? parse(beforeRow.valuation_json) : null;
+      const currentValue = currentValuation.asset_value_krw != null && Number.isFinite(Number(currentValuation.asset_value_krw)) ? Number(currentValuation.asset_value_krw) : null;
+      const beforeValue = beforeValuation?.asset_value_krw != null && Number.isFinite(Number(beforeValuation.asset_value_krw)) ? Number(beforeValuation.asset_value_krw) : null;
+      const currentAdena = currentSnapshot?.adena?.total ?? null;
+      const beforeAdena = beforeSnapshot?.adena?.total ?? null;
+      const currentUnpriced = currentValuation.asset_unpriced_quantity != null && Number.isFinite(Number(currentValuation.asset_unpriced_quantity)) ? Number(currentValuation.asset_unpriced_quantity) : null;
+      return {
+        account_label: row.account_label || '계정1', server_name: row.server_name || '', character_name: row.character_name,
+        captured_at: row.captured_at, asset_value_krw: currentValue, asset_value_delta_krw: currentValue === null || beforeValue === null ? null : currentValue - beforeValue,
+        adena_total: currentAdena, adena_delta: currentAdena == null || beforeAdena == null ? null : Number(currentAdena) - Number(beforeAdena),
+        unpriced_quantity: currentUnpriced, has_period_baseline: !!beforeRow,
+      };
+    }).sort((a,b) => (b.asset_value_krw ?? -1) - (a.asset_value_krw ?? -1) || a.account_label.localeCompare(b.account_label) || a.character_name.localeCompare(b.character_name));
+    const accountMap = new Map();
+    for (const row of characters) {
+      if (!accountMap.has(row.account_label)) accountMap.set(row.account_label, { account_label: row.account_label, character_count: 0, priced_character_count: 0, asset_value_krw: 0, asset_value_complete: true, adena_character_count: 0, adena_total: 0, unpriced_quantity: 0, asset_value_delta_krw: 0, asset_delta_count: 0, adena_delta: 0, adena_delta_count: 0 });
+      const a = accountMap.get(row.account_label);
+      a.character_count++;
+      if (row.asset_value_krw === null) a.asset_value_complete = false;
+      else { a.priced_character_count++; a.asset_value_krw += row.asset_value_krw; }
+      if (row.unpriced_quantity == null || row.unpriced_quantity > 0) a.asset_value_complete = false;
+      if (row.unpriced_quantity !== null) a.unpriced_quantity += row.unpriced_quantity;
+      if (row.asset_value_delta_krw !== null) { a.asset_value_delta_krw += row.asset_value_delta_krw; a.asset_delta_count++; }
+      if (row.adena_total !== null) { a.adena_character_count++; a.adena_total += Number(row.adena_total); }
+      if (row.adena_delta !== null) { a.adena_delta += row.adena_delta; a.adena_delta_count++; }
+    }
+    const accounts = [...accountMap.values()].map(a => ({ ...a,
+      asset_value_krw: a.priced_character_count ? a.asset_value_krw : null,
+      asset_value_delta_krw: a.asset_delta_count ? a.asset_value_delta_krw : null,
+      adena_total: a.adena_character_count ? a.adena_total : null,
+      adena_delta: a.adena_delta_count ? a.adena_delta : null,
+      asset_value_complete: a.asset_value_complete && a.priced_character_count === a.character_count,
+    }));
+    return c.json({ days, account_filter: accountFilter || null, characters, accounts, note: '자산 합계는 가격 평가가 가능한 캐릭터 기준이며, 완전 집계 여부와 아데나 관측 범위를 별도로 제공합니다. 아데나는 캐릭터별 원시 수량 합계입니다.' });
+  });
+
+  // [2-6] 캐릭터 상세 분석 (샘플 캔들 + 24h 활동 타임라인 + 세션 + 인챈트)
+  api.get('/character-analytics', requireAuth, async (c) => {
+    const db = c.get('db');
+    const user = c.get('user');
+    const isMaster = user.role === 'master';
+    const characterName = String(c.req.query('character') || '').trim();
+    if (!characterName) return c.json({ error: 'character 파라미터 필요' }, 400);
+
+    const accountLabel = String(c.req.query('account_label') || '계정1').trim().slice(0, 20);
+    const serverName = String(c.req.query('server_name') || '').trim().slice(0, 40);
+    const reqUserId = toIntOrNull(c.req.query('user_id'));
+    const targetUserId = isMaster && reqUserId ? reqUserId : user.id;
+    const days = Math.min(90, Math.max(1, Number(c.req.query('days')) || 30));
+    const cutoff = new Date(Date.now() - days * 86400_000).toISOString();
+
+    const record = await db
+      .prepare(
+        `SELECT r.*, u.nickname, u.username
+         FROM character_records r
+         JOIN users u ON u.id = r.user_id
+         WHERE r.user_id = ? AND r.character_name = ?
+           AND r.account_label = ?
+           AND r.server_name = ?
+         ORDER BY r.updated_at DESC LIMIT 1`
+      )
+      .bind(targetUserId, characterName, accountLabel, serverName)
+      .first();
+
+    if (!record) {
+      return c.json({ error: '캐릭터 기록 없음' }, 404);
+    }
+
+    const { results: sampleRows } = await db
+      .prepare(
+        `SELECT captured_at, level, exp_percent, total_adena, location, is_online
+         FROM progress_samples_log
+         WHERE user_id = ? AND character_name = ? AND captured_at >= ?
+           AND account_label = ? AND server_name = ?
+         ORDER BY captured_at ASC LIMIT 2000`
+      )
+      .bind(targetUserId, characterName, cutoff, accountLabel, serverName)
+      .all();
+
+    const { results: sessionRows } = await db
+      .prepare(
+        `SELECT * FROM hunt_sessions
+         WHERE user_id = ? AND character_name = ? AND started_at >= ?
+           AND account_label = ?
+           AND server_name = ?
+         ORDER BY started_at DESC LIMIT 100`
+      )
+      .bind(targetUserId, characterName, cutoff, accountLabel, serverName)
+      .all();
+
+    const { results: enchantRows } = await db
+      .prepare(
+        `SELECT item_name, scroll_name, before_level, after_level, result, detected_at
+         FROM enchant_events
+         WHERE user_id = ? AND character_name = ? AND detected_at >= ?
+           AND account_label = ? AND server_name = ?
+         ORDER BY detected_at DESC LIMIT 30`
+      )
+      .bind(targetUserId, characterName, cutoff, accountLabel, serverName)
+      .all();
+
+    const annotatedSessions = await annotateHuntSessionsEditability(db, sessionRows || []);
+    const monitorRows = await db.prepare(`SELECT * FROM advanced_monitor_daily
+      WHERE user_id = ? AND character_name = ? AND account_label = ? AND server_name = ?
+        AND summary_date >= ? ORDER BY summary_date DESC LIMIT 90`)
+      .bind(targetUserId, characterName, accountLabel, serverName, cutoff.slice(0, 10)).all()
+      .catch(() => ({ results: [] }));
+
+    return c.json({
+      record: {
+        ...record,
+        username: isMaster ? record.username : null,
+        equip_snapshot: stripIconsFromJsonString(record.equip_snapshot),
+        inventory_snapshot: stripIconsFromJsonString(record.inventory_snapshot),
+        warehouse_snapshot: stripIconsFromJsonString(record.warehouse_snapshot),
+      },
+      samples: sampleRows || [],
+      sessions: annotatedSessions,
+      enchant_events: enchantRows || [],
+      advanced_monitor: monitorRows.results || [],
+      days,
+    });
+  });
+
+  // [2-7] 캐릭터 비교 (본인 or 랭킹 공개 단원 or 마스터)
+  api.get('/compare', requireAuth, async (c) => {
+    const db = c.get('db');
+    const user = c.get('user');
+    const isMaster = user.role === 'master';
+    const rankingPublic = (await getMetaFlag(db, 'ranking_public', '0')) === '1';
+
+    const idsRaw = String(c.req.query('ids') || '').trim();
+    const ids = idsRaw
+      .split(',')
+      .map(Number)
+      .filter((n) => Number.isInteger(n) && n > 0)
+      .slice(0, 10);
+
+    if (!ids.length) {
+      return c.json({ error: 'ids=1,2,3 형태로 최대 10개 필요' }, 400);
+    }
+
+    const placeholders = ids.map(() => '?').join(',');
+    const { results } = await db
+      .prepare(
+        `SELECT r.id, r.character_name, r.account_label, r.level, r.exp_percent, r.exp_total,
+                r.total_adena, r.equip_enhance_sum, r.equip_snapshot, r.today_exp_percent, r.today_adena_gain,
+                r.character_class, r.character_created_at, r.guild_name, r.gender_name,
+                r.hunt_location, r.current_location, r.is_online, r.now_hp, r.max_hp, r.now_mp, r.max_mp,
+                r.ac, r.mr, r.pk_count, r.lawful, r.align, r.align_point, r.weight,
+                r.stat_str, r.stat_dex, r.stat_int, r.stat_con, r.stat_wis, r.stat_cha,
+                r.monitor_state, r.updated_at, r.is_hidden,
+                u.nickname, u.username, u.id AS user_id
+         FROM character_records r
+         JOIN users u ON u.id = r.user_id
+         WHERE r.id IN (${placeholders})`
+      )
+      .bind(...ids)
+      .all();
+
+    const rows = (results || [])
+      .filter((r) => {
+        if (isMaster) return true;
+        if (r.user_id === user.id) return true;
+        return rankingPublic && !r.is_hidden;
+      })
+      .map((r) => ({
+        ...r,
+        equip_snapshot: stripIconsFromJsonString(r.equip_snapshot),
+        username: isMaster ? r.username : null,
+      }));
+
+    return c.json({ characters: rows, isMaster });
+  });
+
+  // ─────────── Phase 3: 목표 진행 현황 ───────────
+  api.get('/goals', requireAuth, async (c) => {
+    const db = c.get('db');
+    const user = c.get('user');
+    const today = kstDateStr(0);
+    const dailySum = await db
+      .prepare(
+        `SELECT COALESCE(SUM(duration_minutes), 0) AS total
+         FROM hunt_sessions
+         WHERE user_id = ? AND date(started_at) = ? AND duration_minutes > 0`
+      )
+      .bind(user.id, today)
+      .first();
+    const dailyRow = await db
+      .prepare(
+        `SELECT achieved_at FROM daily_goals
+         WHERE user_id = ? AND goal_date = ? AND goal_code = 'daily_3h' AND character_name = ''`
+      )
+      .bind(user.id, today)
+      .first();
+    const now = new Date();
+    const kstNow = new Date(now.getTime() + 9 * 3600_000);
+    const dayOfWeek = kstNow.getUTCDay();
+    const daysFromMonday = dayOfWeek === 0 ? 6 : dayOfWeek - 1;
+    const monday = new Date(kstNow.getTime() - daysFromMonday * 86400_000);
+    monday.setUTCHours(0, 0, 0, 0);
+    const weekStart = monday.toISOString().slice(0, 10);
+    const weekEndDate = new Date(monday.getTime() + 7 * 86400_000);
+    const weekEnd = weekEndDate.toISOString().slice(0, 10);
+    const weeklySum = await db
+      .prepare(
+        `SELECT COALESCE(SUM(duration_minutes), 0) AS total
+         FROM hunt_sessions
+         WHERE user_id = ? AND date(started_at) >= ? AND date(started_at) < ? AND duration_minutes > 0`
+      )
+      .bind(user.id, weekStart, weekEnd)
+      .first();
+    const weeklyRow = await db
+      .prepare(
+        `SELECT achieved_at FROM daily_goals
+         WHERE user_id = ? AND goal_date = ? AND goal_code = 'weekly_20h' AND character_name = ''`
+      )
+      .bind(user.id, weekStart)
+      .first();
+    return c.json({
+      daily: {
+        code: 'daily_3h',
+        label: '오늘 사냥 3시간',
+        target_minutes: 180,
+        current_minutes: Number(dailySum?.total || 0),
+        achieved_at: dailyRow?.achieved_at || null,
+        points: 1,
+      },
+      weekly: {
+        code: 'weekly_20h',
+        label: '이번 주 사냥 20시간',
+        target_minutes: 1200,
+        current_minutes: Number(weeklySum?.total || 0),
+        week_start: weekStart,
+        week_end: weekEnd,
+        achieved_at: weeklyRow?.achieved_at || null,
+        points: 5,
+      },
+    });
+  });
+
+  // ─────────── Phase 3: 배지 (자리만, 로직은 나중에) ───────────
+  api.get('/badges', requireAuth, async (c) => {
+    const db = c.get('db');
+    const user = c.get('user');
+
+    const { results } = await db
+      .prepare(
+        `SELECT badge_code, badge_name, awarded_at, meta_json
+         FROM badges WHERE user_id = ? ORDER BY awarded_at DESC`
+      )
+      .bind(user.id)
+      .all();
+
+    const catalog = [
+      { code: 'weekly_1st', name: '주간 1위', desc: '주간 랭킹 1위 달성', icon: '🏆' },
+      { code: 'monthly_1st', name: '월간 1위', desc: '월간 랭킹 1위 달성', icon: '👑' },
+      { code: 'streak_7', name: '7일 연속', desc: '7일 연속 사냥 출석', icon: '🔥' },
+      { code: 'streak_30', name: '30일 연속', desc: '30일 연속 사냥 출석', icon: '💎' },
+      { code: 'enchant_success', name: '강화 성공', desc: '장비 강화 성공', icon: '⚔️' },
+      { code: 'level_50', name: 'Lv.50 달성', desc: '레벨 50 달성', icon: '⭐' },
+      { code: 'level_60', name: 'Lv.60 달성', desc: '레벨 60 달성', icon: '🌟' },
+      { code: 'golden_goblin', name: '황금 고블린', desc: '아이템 시세 1위', icon: '💰' },
+    ];
+
+    return c.json({
+      catalog,
+      awarded: (results || []).map((r) => ({
+        code: r.badge_code,
+        name: r.badge_name,
+        awarded_at: r.awarded_at,
+        meta: r.meta_json
+          ? (() => {
+              try {
+                return JSON.parse(r.meta_json);
+              } catch {
+                return {};
+              }
+            })()
+          : {},
+      })),
+      total_awarded: (results || []).length,
+    });
+  });
+
+  // ─────────── Phase 3: 황금고블린 랭킹 (자리만) ───────────
+  api.get('/golden-goblin', requireAuth, async (c) => {
+    const db = c.get('db');
+    const isMaster = c.get('user').role === 'master';
+    const rankingPublic = (await getMetaFlag(db, 'ranking_public', '0')) === '1';
+
+    if (!isMaster && !rankingPublic) {
+      return c.json({
+        rankingPublic: false,
+        maskedRecruiting: true,
+        entries: [],
+        note: '랭킹이 비공개 상태입니다.',
+      });
+    }
+
+    const { results } = await db
+      .prepare(
+        `SELECT g.*, u.nickname, u.username, u.role, u.points
+         FROM golden_goblin_scores g
+         JOIN users u ON u.id = g.user_id
+         WHERE u.status = 'active'
+         ORDER BY g.score DESC, g.updated_at DESC
+         LIMIT 100`
+      )
+      .all();
+
+    return c.json({
+      rankingPublic,
+      maskedRecruiting: false,
+      entries: (results || []).map((r) => ({
+        user_id: r.user_id,
+        nickname: r.nickname,
+        username: isMaster ? r.username : null,
+        role: r.role,
+        points: Number(r.points || 0),
+        character_name: r.character_name || '',
+        score: Number(r.score || 0),
+        details: r.details_json
+          ? (() => {
+              try {
+                return JSON.parse(r.details_json);
+              } catch {
+                return {};
+              }
+            })()
+          : {},
+        updated_at: r.updated_at,
+      })),
+      note: '아이템 시세 기반 황금고블린 랭킹입니다. 시세 데이터가 등록되면 순위가 표시됩니다.',
+    });
+  });
+
+  // ─────────── Phase 3: 인챈트 subtitle (2시간 후 노출) ───────────
+  api.get('/subtitle', requireAuth, async (c) => {
+    const db = c.get('db');
+    const user = c.get('user');
+    const twoHoursAgo = new Date(Date.now() - 2 * 3600_000).toISOString();
+    const dayAgo = new Date(Date.now() - 24 * 3600_000).toISOString();
+    const enchant = await db
+      .prepare(
+        `SELECT item_name, scroll_name, result, detected_at, after_level
+         FROM enchant_events
+         WHERE user_id = ? AND detected_at <= ? AND detected_at >= ?
+         ORDER BY detected_at DESC LIMIT 1`
+      )
+      .bind(user.id, twoHoursAgo, dayAgo)
+      .first();
+    let subtitle = '';
+    let event = null;
+    if (enchant) {
+      if (enchant.result === 'success') {
+        const lv = enchant.after_level != null ? ` +${enchant.after_level}` : '';
+        subtitle = `🎉 축하드립니다! ${enchant.item_name}${lv} 강화 성공!`;
+      } else if (enchant.result === 'fail') {
+        subtitle = `😢 다음엔 성공하실거예요. ${enchant.item_name} 강화 실패`;
+      }
+      event = {
+        item_name: enchant.item_name,
+        scroll_name: enchant.scroll_name,
+        result: enchant.result,
+        detected_at: enchant.detected_at,
+      };
+    }
+    return c.json({ subtitle, event });
+  });
+
+  // ─────────── 캐릭터 공개/비공개 토글 (마스터 전용, 본인만) ───────────
+  api.post('/records/:id/visibility', requireAuth, async (c) => {
+    const db = c.get('db');
+    const user = c.get('user');
+    if (user.role !== 'master') {
+      return c.json({ error: '마스터만 사용할 수 있습니다.' }, 403);
+    }
+    const id = Number(c.req.param('id'));
+    if (!Number.isInteger(id) || id <= 0) return c.json({ error: '잘못된 번호입니다.' }, 400);
+
+    const existing = await db
+      .prepare('SELECT id, user_id, is_hidden FROM character_records WHERE id = ?')
+      .bind(id)
+      .first();
+    if (!existing) return c.json({ error: '기록을 찾을 수 없습니다.' }, 404);
+    if (existing.user_id !== user.id) {
+      return c.json({ error: '본인 캐릭터만 전환할 수 있습니다.' }, 403);
+    }
+
+    const newVal = existing.is_hidden ? 0 : 1;
+    await db
+      .prepare('UPDATE character_records SET is_hidden = ? WHERE id = ?')
+      .bind(newVal, id)
+      .run();
+    return c.json({ ok: true, is_hidden: Boolean(newVal) });
+  });
+
+  return api;
+}
