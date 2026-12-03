@@ -731,6 +731,26 @@ class PlayncStage1Tests(unittest.TestCase):
         self.assertEqual(reasons["부캐다섯"], "5캐릭 초과 제외")
         self.assertEqual(reasons["부캐둘"], "정상 연동")
 
+    def test_sub_characters_saved_without_active_and_backfilled_in_analytics(self):
+        srv_payload = {
+            "1": [
+                {"characterId": "c1", "characterName": "캐릭하나", "level": 44, "serverName": "데포로쥬", "pcidName": "요정"},
+                {"characterId": "c2", "characterName": "캐릭둘", "level": 25, "serverName": "데포로쥬", "pcidName": "기사"},
+            ]
+        }
+        gamelog_app.save_network_json("https://lineageclassic.plaync.com/api/character/list", 200, "application/json", json.dumps(srv_payload, ensure_ascii=False))
+        # sub_characters table starts empty; fast_analytics_payload backfills from network_json
+        payload = gamelog_app.fast_analytics_payload()
+        self.assertEqual(len(payload["sub_characters"]), 2)
+
+        # Clear sub_characters table and verify record_progress still saves them even when active character is unresolved
+        with gamelog_app.db_connect() as c:
+            c.execute("DELETE FROM sub_characters")
+        gamelog_app.record_progress("")
+        with gamelog_app.db_connect() as c:
+            cnt = c.execute("SELECT COUNT(*) FROM sub_characters").fetchone()[0]
+        self.assertEqual(cnt, 2)
+
 
 if __name__ == "__main__":
     unittest.main()

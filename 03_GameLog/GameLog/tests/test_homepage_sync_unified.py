@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -126,12 +127,48 @@ class HomepageSyncUnifiedTests(unittest.TestCase):
             self.assertTrue(ok2, msg2)
             self.assertEqual(len(sent_payloads[0]["sub_characters"]), 0)
 
-            # 3) After 1 hour elapsed, forces full sub_characters resync again
+            # 3) Manual sync_once(force_sub=True) overrides hash skip even within 1 hour
+            sent_payloads.clear()
+            ok_manual, msg_manual = svc.sync_once(force_sub=True)
+            self.assertTrue(ok_manual, msg_manual)
+            self.assertEqual(len(sent_payloads[0]["sub_characters"]), 1)
+
+            # 4) After 1 hour elapsed, forces full sub_characters resync again
             svc._last_sub_full_sync_ts -= 3700.0
             sent_payloads.clear()
             ok3, msg3 = svc.sync_once()
             self.assertTrue(ok3, msg3)
             self.assertEqual(len(sent_payloads[0]["sub_characters"]), 1)
+
+    def test_post_api_distinguishes_unchanged_skip_from_uncollected_zero(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            svc = HomepageSyncService(config={"homepage_upload_token": "tok_" + ("y" * 28)}, local_dir=Path(tmp))
+            svc._last_sub_diag = {"eligible": 2, "raw": 2, "skipped": 2}
+            class _FakeResp:
+                def __init__(self, payload):
+                    self._b = json.dumps(payload).encode("utf-8")
+                def read(self):
+                    return self._b
+                def __enter__(self):
+                    return self
+                def __exit__(self, *a):
+                    return False
+
+            orig_urlopen = urllib.request.urlopen
+            try:
+                urllib.request.urlopen = lambda req, timeout=25: _FakeResp({
+                    "saved": {"characters": 2, "sub_characters": 0, "hunt_sessions": 0, "progress_samples": 4}
+                })
+                ok, msg, _ = svc._post_api("/api/ingest", {"characters": [{}]}, "tok_" + ("y" * 28))
+                self.assertTrue(ok)
+                self.assertIn("부캐=0(변동없음 2건)", msg)
+
+                svc._last_sub_diag = {"eligible": 0, "raw": 1, "skipped": 0}
+                ok2, msg2, _ = svc._post_api("/api/ingest", {"characters": [{}]}, "tok_" + ("y" * 28))
+                self.assertTrue(ok2)
+                self.assertIn("부캐=0(Lv10미만 1건)", msg2)
+            finally:
+                urllib.request.urlopen = orig_urlopen
 
 
 if __name__ == "__main__":

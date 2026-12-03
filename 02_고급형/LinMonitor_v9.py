@@ -2280,7 +2280,10 @@ class LineageMonitorApp:
 
     def _manual_sync_worker(self):
         try:
-            self.homepage_sync.sync_once()
+            try:
+                self.homepage_sync.sync_once(force_sub=True)
+            except TypeError:
+                self.homepage_sync.sync_once()
         except Exception as e:
             _log(f"manual sync: {e!r}")
         finally:

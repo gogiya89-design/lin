@@ -520,6 +520,11 @@ async def observe_response(response, page, route_context):
             status["character_api_seen"] = True
             status["state"] = "로그인 확인 · 캐릭터 데이터 수신 중"
             status["error"] = ""
+            try:
+                sync_sub_characters_from_network_json()
+                notify_dashboard_data_changed(analytics=True)
+            except Exception:
+                pass
         status["network_last"] = datetime.now().astimezone().isoformat(timespec="seconds")
         print(f"PLAYNC JSON 저장: {safe_url(response.url)} ({len(raw):,} bytes)")
     except Exception:
@@ -886,6 +891,38 @@ def save_sub_characters(sub_chars):
                     1 if ch.get("is_active") else 0, now,
                 ),
             )
+
+
+def sync_sub_characters_from_network_json():
+    """network_json의 최신 /api/character/list 응답에서 계정 캐릭터 목록을 즉시 복원·저장."""
+    try:
+        progress = extract_character_progress("")
+        subs = progress.get("sub_characters") or []
+        if subs:
+            save_sub_characters(subs)
+        return len(subs)
+    except Exception:
+        return 0
+
+
+def _read_sub_characters_with_backfill():
+    with db_connect(timeout=3) as c:
+        c.row_factory = sqlite3.Row
+        rows = [
+            dict(r) for r in c.execute(
+                "SELECT * FROM sub_characters ORDER BY is_active DESC, COALESCE(is_online, 0) DESC, level DESC, character_name ASC"
+            ).fetchall()
+        ]
+    if not rows:
+        sync_sub_characters_from_network_json()
+        with db_connect(timeout=3) as c:
+            c.row_factory = sqlite3.Row
+            rows = [
+                dict(r) for r in c.execute(
+                    "SELECT * FROM sub_characters ORDER BY is_active DESC, COALESCE(is_online, 0) DESC, level DESC, character_name ASC"
+                ).fetchall()
+            ]
+    return rows
 
 
 def save_extended_character_info(info):
@@ -1419,13 +1456,13 @@ def annotate_hunt_sessions_editability(sessions, samples):
 
 def record_progress(page_text=''):
     m = extract_character_progress(page_text)
-    if (m['level'] is None and m['exp_total'] is None) or not (m.get('character_name') or '').strip():
-        return
     if m.get('sub_characters'):
         try:
             save_sub_characters(m['sub_characters'])
         except Exception:
             pass
+    if (m['level'] is None and m['exp_total'] is None) or not (m.get('character_name') or '').strip():
+        return
     try:
         ext_info = build_extended_from_progress_and_dom(m, page_text)
         if ext_info.get('character_name') or ext_info.get('stat_str') is not None:
@@ -1854,11 +1891,7 @@ def analytics_payload():
             erow = c.execute("SELECT * FROM character_extended ORDER BY id DESC LIMIT 1").fetchone()
             if erow:
                 extended_row = dict(erow)
-            raw_subs = [
-                dict(r) for r in c.execute(
-                    "SELECT * FROM sub_characters ORDER BY is_active DESC, COALESCE(is_online, 0) DESC, level DESC, character_name ASC"
-                ).fetchall()
-            ]
+            raw_subs = _read_sub_characters_with_backfill()
             sub_chars = _filter_sub_characters(raw_subs)
             sub_chars_raw = _annotate_raw_sub_characters(raw_subs, sub_chars)
             eq_sql = (
@@ -2216,11 +2249,7 @@ def fast_analytics_payload():
             row = c.execute("SELECT * FROM character_extended ORDER BY id DESC LIMIT 1").fetchone()
             if row:
                 extended = dict(row)
-            raw_subs = [
-                dict(r) for r in c.execute(
-                    "SELECT * FROM sub_characters ORDER BY is_active DESC, COALESCE(is_online, 0) DESC, level DESC, character_name ASC"
-                ).fetchall()
-            ]
+            raw_subs = _read_sub_characters_with_backfill()
             sub_characters = _filter_sub_characters(raw_subs)
             sub_characters_raw = _annotate_raw_sub_characters(raw_subs, sub_characters)
             eq_sql = (

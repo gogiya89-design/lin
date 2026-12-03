@@ -65,6 +65,7 @@ class HomepageSyncService:
         self._sub_character_hashes: dict[str, str] = {}
         self._pending_sub_character_hashes: dict[str, str] = {}
         self._last_sub_full_sync_ts: float = 0.0
+        self._last_sub_diag: dict[str, int] = {"eligible": 0, "raw": 0, "skipped": 0}
         self._hunt_session_hashes: dict[str, str] = {}
         self._pending_hunt_session_hashes: dict[str, str] = {}
         self._load_sync_state()
@@ -151,7 +152,7 @@ class HomepageSyncService:
                 pass
 
     def sync_async(self):
-        threading.Thread(target=self.sync_once, daemon=True, name="std-manual-sync").start()
+        threading.Thread(target=lambda: self.sync_once(force_sub=True), daemon=True, name="std-manual-sync").start()
 
     def _loop(self):
         if self.stop_evt.wait(20):
@@ -186,9 +187,20 @@ class HomepageSyncService:
             with urllib.request.urlopen(req, timeout=25) as r:
                 body = json.loads(r.read().decode("utf-8"))
                 saved = body.get("saved") or {}
+                sub_saved = int(saved.get("sub_characters", 0) or 0)
+                diag = getattr(self, "_last_sub_diag", None) or {}
+                if sub_saved == 0 and payload:
+                    if diag.get("eligible", 0) > 0 and diag.get("skipped", 0) > 0:
+                        sub_txt = f"0(변동없음 {diag['eligible']}건)"
+                    elif diag.get("raw", 0) > 0:
+                        sub_txt = f"0(Lv10미만 {diag['raw']}건)"
+                    else:
+                        sub_txt = "0(수집 0건)"
+                else:
+                    sub_txt = str(sub_saved)
                 msg = (
                     f"캐릭터={saved.get('characters', 0)}, "
-                    f"부캐={saved.get('sub_characters', 0)}, "
+                    f"부캐={sub_txt}, "
                     f"사냥={saved.get('hunt_sessions', 0)}, "
                     f"표본={saved.get('progress_samples', 0)}"
                 )
@@ -481,9 +493,10 @@ class HomepageSyncService:
         except Exception:
             return []
 
-    def build_payload(self) -> tuple[dict | None, str]:
+    def build_payload(self, force_sub: bool = False) -> tuple[dict | None, str]:
         characters, sessions, dailies = [], [], []
         sub_characters = []
+        sub_raw_total, sub_eligible_total, sub_skipped_total = 0, 0, 0
         self._pending_sub_character_hashes = {}
         self._pending_hunt_session_hashes = {}
         heatmap_rows, equip_history, equipment_events, enchant_events, progress_samples = [], [], [], [], []
@@ -751,12 +764,15 @@ class HomepageSyncService:
                 }
             )
 
+            raw_sub_rows = data.get("sub_characters_raw") or data.get("sub_characters") or []
+            sub_raw_total += len(raw_sub_rows)
             eligible_subs = [
                 row for row in (data.get("sub_characters") or [])
                 if (row.get("character_name") or "").strip()
                 and row.get("level") is not None
                 and int(row.get("level")) >= 10
             ]
+            sub_eligible_total += len(eligible_subs)
             eligible_subs.sort(
                 key=lambda r: (
                     -(1 if r.get("is_active") else 0),
@@ -765,7 +781,7 @@ class HomepageSyncService:
                     str(r.get("character_name") or ""),
                 )
             )
-            force_sub_resync = (time.time() - getattr(self, "_last_sub_full_sync_ts", 0.0)) >= 3600
+            force_sub_resync = force_sub or (time.time() - getattr(self, "_last_sub_full_sync_ts", 0.0)) >= 3600
             for row in eligible_subs[:5]:
                 nm = (row.get("character_name") or "").strip()
                 sub_row = {
@@ -793,6 +809,8 @@ class HomepageSyncService:
                 if force_sub_resync or self._sub_character_hashes.get(sub_key) != sub_hash:
                     sub_characters.append(sub_row)
                     self._pending_sub_character_hashes[sub_key] = sub_hash
+                else:
+                    sub_skipped_total += 1
 
             heatmap_rows.extend(self._build_heatmap_rows(data, char_name, acc_label, server_name))
 
@@ -862,6 +880,11 @@ class HomepageSyncService:
                 if ek not in self._enchant_sent:
                     enchant_events.append(ev)
 
+        self._last_sub_diag = {
+            "eligible": sub_eligible_total,
+            "raw": sub_raw_total,
+            "skipped": sub_skipped_total,
+        }
         if not characters:
             return None, "실행 중인 GameLog 수집기가 없습니다 (계정1 또는 계정2를 먼저 시작하세요)."
 
@@ -953,7 +976,7 @@ class HomepageSyncService:
         except Exception:
             pass
 
-    def sync_once(self) -> tuple[bool, str]:
+    def sync_once(self, force_sub: bool = False) -> tuple[bool, str]:
         if not self._sync_lock.acquire(blocking=False):
             return False, "이미 동기화 실행 중입니다."
         process_lock = self._acquire_process_lock()
@@ -973,7 +996,7 @@ class HomepageSyncService:
                 return False, msg
 
             self._emit_status("◐ 1·2계정 GameLog 데이터 조회 중...", "#b07820", True)
-            payload, err = self.build_payload()
+            payload, err = self.build_payload(force_sub=force_sub)
             if err or not payload:
                 msg = f"실패: {err}"
                 with self._state_lock:
