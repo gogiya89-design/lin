@@ -693,6 +693,44 @@ class PlayncStage1Tests(unittest.TestCase):
         self.assertEqual(edited, 1)
         self.assertEqual(orig, "기란 마을")
 
+    def test_list_parser_accepts_missing_exp_and_merges_burst_responses_with_raw_diagnostics(self):
+        # PlayNC /api/character/list may omit exp on non-active characters or arrive per-server in separate calls
+        srv1_payload = {
+            "1": [
+                {"characterId": "c1", "nickname": "대표요정", "lv": 44, "worldname": "데포로쥬", "pcidName": "요정", "gold": 50000, "location": "기란 마을", "loginTime": "2026-12-03T01:00:00Z"},
+                {"characterId": "c2", "characterName": "부캐하나", "level": 25, "serverName": "데포로쥬", "pcidName": "기사", "adena": 1000},
+                {"characterId": "c3", "characterName": "저렙부캐", "level": 7, "serverName": "데포로쥬", "pcidName": "마법사", "adena": 100},
+            ]
+        }
+        srv2_payload = {
+            "2": [
+                {"characterId": "c4", "characterName": "부캐둘", "level": 32, "serverName": "켄라우헬", "pcidName": "다크엘프", "adena": 2000},
+                {"characterId": "c5", "characterName": "부캐셋", "level": 28, "serverName": "켄라우헬", "pcidName": "요정", "adena": 3000},
+                {"characterId": "c6", "characterName": "부캐넷", "level": 22, "serverName": "켄라우헬", "pcidName": "군주", "adena": 4000},
+                {"characterId": "c7", "characterName": "부캐다섯", "level": 18, "serverName": "켄라우헬", "pcidName": "기사", "adena": 5000},
+            ]
+        }
+        parsed1 = plaync_parser.parse_character_list_payload(srv1_payload)
+        self.assertEqual(len(parsed1), 3)
+        self.assertEqual(parsed1[0]["character_name"], "대표요정")
+        self.assertEqual(parsed1[0]["server_name"], "데포로쥬")
+        self.assertEqual(parsed1[0]["adena"], 50000)
+
+        gamelog_app.save_network_json("https://lineageclassic.plaync.com/api/character/list", 200, "application/json", json.dumps(srv1_payload, ensure_ascii=False))
+        gamelog_app.save_network_json("https://lineageclassic.plaync.com/api/character/list", 200, "application/json", json.dumps(srv2_payload, ensure_ascii=False))
+        gamelog_app.save_network_json("https://lineageclassic.plaync.com/api/character/profile", 200, "application/json", json.dumps(SAMPLE_PROFILE_PAYLOAD, ensure_ascii=False))
+        gamelog_app.record_progress("캐릭터\n대표요정")
+
+        payload = gamelog_app.fast_analytics_payload()
+        self.assertEqual(len(payload["sub_characters"]), 5)
+        raw = payload.get("sub_characters_raw") or []
+        self.assertEqual(len(raw), 7)
+        reasons = {r["character_name"]: r["filter_reason"] for r in raw}
+        self.assertEqual(reasons["대표요정"], "대표 (연동 포함)")
+        self.assertEqual(reasons["저렙부캐"], "Lv.10 미만 제외")
+        self.assertEqual(reasons["부캐다섯"], "5캐릭 초과 제외")
+        self.assertEqual(reasons["부캐둘"], "정상 연동")
+
 
 if __name__ == "__main__":
     unittest.main()

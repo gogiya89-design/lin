@@ -4115,11 +4115,22 @@ export function createApiRouter() {
       .first()
       .catch(() => null);
 
-    const rows = (results || []).filter((r) => Number(r.exp_gain_percent) > 0);
+    const rows = (results || []).filter((r) => r.exp_gain_percent != null && Number.isFinite(Number(r.exp_gain_percent)));
+    const todayVal = record.today_exp_percent != null && Number(record.today_exp_percent) > 0
+      ? Number(record.today_exp_percent)
+      : null;
+    let usedTodayFallback = false;
     const avgOf = (n) => {
       const slice = rows.slice(0, n);
-      if (!slice.length) return null;
-      return slice.reduce((s, r) => s + Number(r.exp_gain_percent), 0) / slice.length;
+      if (slice.length) {
+        const avg = slice.reduce((s, r) => s + Number(r.exp_gain_percent || 0), 0) / slice.length;
+        if (avg > 0) return avg;
+      }
+      if (todayVal != null) {
+        usedTodayFallback = true;
+        return todayVal;
+      }
+      return slice.length ? 0 : null;
     };
     const avg3 = avgOf(3);
     const avg7 = avgOf(7);
@@ -4154,7 +4165,8 @@ export function createApiRouter() {
       eta_3d: eta(avg3),
       eta_7d: eta(avg7),
       eta_30d: eta(avg30),
-      samples_used: rows.length,
+      samples_used: rows.length > 0 && !usedTodayFallback ? rows.length : (usedTodayFallback ? 1 : 0),
+      used_today_fallback: usedTodayFallback,
     });
   });
 

@@ -1150,7 +1150,7 @@ def extract_character_progress(text=''):
     profile_rows = []
     with db_connect() as c:
         list_rows = c.execute(
-            "SELECT body FROM network_json WHERE host_path LIKE '%/api/character/list%' ORDER BY captured_at DESC, id DESC LIMIT 5"
+            "SELECT captured_at, body FROM network_json WHERE host_path LIKE '%/api/character/list%' ORDER BY captured_at DESC, id DESC LIMIT 10"
         ).fetchall()
         profile_rows = c.execute(
             "SELECT body FROM network_json WHERE host_path LIKE '%/api/character/profile%' ORDER BY captured_at DESC, id DESC LIMIT 5"
@@ -1166,14 +1166,30 @@ def extract_character_progress(text=''):
         except Exception:
             continue
 
-    candidates = []
-    for (body,) in list_rows:
+    merged_candidates = {}
+    newest_list_dt = None
+    for captured_at, body in list_rows:
         try:
-            candidates = parse_character_list_payload(json.loads(body))
-            if candidates:
-                break
+            dt = datetime.fromisoformat(str(captured_at).replace("Z", "+00:00")) if captured_at else None
+        except Exception:
+            dt = None
+        if newest_list_dt is None and dt is not None:
+            newest_list_dt = dt
+        elif newest_list_dt is not None and dt is not None:
+            try:
+                if abs((newest_list_dt - dt).total_seconds()) > 600:
+                    continue
+            except Exception:
+                pass
+        try:
+            parsed_list = parse_character_list_payload(json.loads(body))
         except Exception:
             continue
+        for cand in parsed_list:
+            dedup_key = cand.get("character_id") or f"{cand.get('server_name') or ''}:{cand.get('character_name') or ''}"
+            if dedup_key and dedup_key not in merged_candidates:
+                merged_candidates[dedup_key] = cand
+    candidates = list(merged_candidates.values())
 
     active, sub_characters = select_active_character(candidates, profile=profile, visible_text=text or '')
 
@@ -1844,6 +1860,7 @@ def analytics_payload():
                 ).fetchall()
             ]
             sub_chars = _filter_sub_characters(raw_subs)
+            sub_chars_raw = _annotate_raw_sub_characters(raw_subs, sub_chars)
             eq_sql = (
                 "SELECT character_name, item_name, scroll_name, before_level, after_level, result, detected_at "
                 "FROM enchant_events "
@@ -1860,13 +1877,13 @@ def analytics_payload():
                 ]
             network_signals = latest_network_signals(c)
     except Exception:
-        pass
+        sub_chars_raw = []
     latest_dict = dict(latest) if latest else None
     char_summary = _build_character_summary(latest_dict, extended_row)
     annotate_hunt_sessions_editability(sessions, samples)
     return {'samples':samples,'sessions':sessions,'hunt_groups':list(groups.values()),'latest':latest_dict,
             'items':combined,'item_changes':deltas,'item_change_session':item_change_session,'ledger':ledger[:1200],
-            'extended':extended_row,'sub_characters':sub_chars,'character_summary':char_summary,
+            'extended':extended_row,'sub_characters':sub_chars,'sub_characters_raw':sub_chars_raw,'character_summary':char_summary,
             'enchant_events':enchant_events,'network_signals':network_signals}
 
 
@@ -1945,6 +1962,34 @@ def _filter_sub_characters(rows, min_level=10, limit=5):
         )
     )
     return eligible[:limit]
+
+
+def _annotate_raw_sub_characters(raw_rows, filtered_rows, min_level=10):
+    """PC 대시보드 진단용: 수집된 전체 캐릭터와 필터링 사유를 함께 반환."""
+    included_keys = {
+        r.get("character_key") or r.get("character_id") or f"{r.get('server_name') or ''}:{r.get('character_name') or ''}"
+        for r in (filtered_rows or [])
+    }
+    annotated = []
+    for r in (raw_rows or []):
+        item = dict(r)
+        key = r.get("character_key") or r.get("character_id") or f"{r.get('server_name') or ''}:{r.get('character_name') or ''}"
+        lv = r.get("level")
+        try:
+            lv_num = int(lv) if lv is not None else None
+        except Exception:
+            lv_num = None
+        if key in included_keys:
+            item["sync_included"] = True
+            item["filter_reason"] = "대표 (연동 포함)" if r.get("is_active") else "정상 연동"
+        elif lv_num is None or lv_num < min_level:
+            item["sync_included"] = False
+            item["filter_reason"] = f"Lv.{min_level} 미만 제외"
+        else:
+            item["sync_included"] = False
+            item["filter_reason"] = "5캐릭 초과 제외"
+        annotated.append(item)
+    return annotated
 
 
 def latest_network_signals(c):
@@ -2162,6 +2207,7 @@ def fast_analytics_payload():
     # v1: 최신 확장 정보 + 부캐 목록 (Lv10+, 최대 5캐릭터) + 인챈트/신호
     extended = None
     sub_characters = []
+    sub_characters_raw = []
     enchant_events = []
     network_signals = {"unread_notifications": None, "captcha_required": False, "captcha_checked_at": ""}
     try:
@@ -2176,6 +2222,7 @@ def fast_analytics_payload():
                 ).fetchall()
             ]
             sub_characters = _filter_sub_characters(raw_subs)
+            sub_characters_raw = _annotate_raw_sub_characters(raw_subs, sub_characters)
             eq_sql = (
                 "SELECT character_name, item_name, scroll_name, before_level, after_level, result, detected_at "
                 "FROM enchant_events "
@@ -2246,6 +2293,7 @@ def fast_analytics_payload():
         'ledger': list(reversed(merge_nearby_ledger_rows(ledger, 15)))[:1200],
         'extended': extended,
         'sub_characters': sub_characters,
+        'sub_characters_raw': sub_characters_raw,
         'character_summary': character_summary,
         'heatmap': heatmap,
         'equip_history': equip_history, 'equipment_events': equipment_events,

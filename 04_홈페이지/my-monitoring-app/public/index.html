@@ -578,6 +578,7 @@
       flex: none;
     }
     .online-dot.is-on { background: #22c55e; box-shadow: 0 0 6px rgba(34, 197, 94, 0.7); }
+    .online-dot.is-stale { background: #f59e0b; box-shadow: 0 0 6px rgba(245, 158, 11, 0.65); }
     .online-dot.is-off { background: var(--muted); opacity: 0.55; }
     .loc-pill {
       display: inline-flex;
@@ -591,6 +592,7 @@
     }
     .loc-pill.is-town { background: rgba(245, 158, 11, 0.14); color: var(--accent-text); border-color: rgba(245, 158, 11, 0.35); }
     .loc-pill.is-hunt { background: rgba(34, 197, 94, 0.14); color: var(--green-text); border-color: rgba(34, 197, 94, 0.35); }
+    .loc-pill.is-stale { background: rgba(245, 158, 11, 0.1); color: var(--accent-text); border-color: rgba(245, 158, 11, 0.28); }
     .loc-pill.is-guild { color: var(--accent-text); border-color: rgba(251, 191, 36, 0.32); background: rgba(251, 191, 36, 0.08); }
     .loc-pill.is-off { color: var(--muted); background: rgba(148, 163, 184, 0.08); }
     .item-chip {
@@ -698,7 +700,7 @@
 
     /* Records dashboard: top identity+activity split + 4 horizontal blocks + 4 summary cards */
     .records-overview{padding:16px;margin-bottom:14px}
-    .records-top-split{display:grid;grid-template-columns:minmax(380px,1.2fr) minmax(330px,0.8fr);gap:14px;align-items:start;padding-bottom:13px;border-bottom:1px solid var(--border)}
+    .records-top-split{display:grid;grid-template-columns:minmax(260px,fit-content(40%)) minmax(420px,1fr);gap:16px;align-items:center;padding-bottom:13px;border-bottom:1px solid var(--border)}
     .records-identity-row{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
     .records-identity-name{font-size:20px;font-weight:800;letter-spacing:-0.01em;margin-right:2px}
     .records-profile-meta{font-size:12px;color:var(--muted);margin-top:6px}
@@ -978,7 +980,7 @@
           <div class="records-top-split">
             <div id="recordsIdentityBar"><div class="empty-state">대표 캐릭터 정보를 불러오는 중...</div></div>
             <section class="records-activity">
-              <div class="records-activity-head"><span>⏱ 최근 24시간 활동</span><span style="font-size:10px;color:var(--muted);font-weight:400">🟩 사냥 기록 · 🟧 현재 마을 · ⬛ 사냥 기록 없음</span></div>
+              <div class="records-activity-head"><span>⏱ 최근 24시간 활동</span><span style="font-size:10px;color:var(--muted);font-weight:400">🟩 사냥터 · 🟧 마을/대기 · ⬛ 오프라인/미수집</span></div>
               <div class="records-timeline" id="recordsActivityTimeline"></div>
               <div class="records-hour-labels" id="recordsActivityHours"></div>
             </section>
@@ -1522,6 +1524,7 @@
     let cachedMySubChars = [];
     let cachedMyDaily = [];
     let cachedMySessions = [];
+    let cachedMainSamples = [];
     let cachedRankings = [];
     let cachedRecordsRankings = { points: [], level: [], today_exp: [] };
     let cachedClassAverages = [];
@@ -2903,6 +2906,216 @@
       return /마을|아지트|여관|광장/i.test(String(loc || ''));
     }
 
+    const STALE_STATUS_MINUTES = 25;
+
+    function evaluateCharacterActivityState(r, sessions = [], nowMs = Date.now()) {
+      const locRaw = String(r?.current_location || r?.hunt_location || '').trim();
+      const loc = locRaw && locRaw !== '-' ? locRaw : '';
+      const isTown = Boolean(loc && isTownLocation(loc));
+      const updatedMs = r?.updated_at ? Date.parse(r.updated_at) : NaN;
+      const minsAgo = Number.isFinite(updatedMs) ? Math.max(0, (nowMs - updatedMs) / 60000) : null;
+      const isOnlineFlag = (r?.is_online === 1 || r?.is_online === true)
+        ? 1
+        : ((r?.is_online === 0 || r?.is_online === false) ? 0 : null);
+      const acct = r?.account_label || '계정1';
+      const srv = r?.server_name || '';
+      const hasOpenSession = (sessions || []).some((s) =>
+        s.character_name === r?.character_name
+        && (s.account_label || '계정1') === acct
+        && (s.server_name || '') === srv
+        && !s.ended_at
+      );
+      const hasExpRate = Number(r?.exp_per_hour || 0) > 0 || Number(r?.percent_per_hour || 0) > 0;
+      const recentExpUp = hasOpenSession || (hasExpRate && !isTown);
+
+      let kind = 'unknown';
+      let onlineLabel = '상태 미확인';
+      let dotClass = 'is-off';
+      let pillClass = 'is-off';
+      if (isOnlineFlag === 0) {
+        kind = 'offline';
+        onlineLabel = '오프라인';
+      } else if (isOnlineFlag === 1 && minsAgo != null && minsAgo > STALE_STATUS_MINUTES) {
+        kind = 'stale';
+        onlineLabel = `확인 지연 (${Math.floor(minsAgo)}분 전)`;
+        dotClass = 'is-stale';
+        pillClass = 'is-stale';
+      } else if (isOnlineFlag === 1) {
+        kind = 'online';
+        onlineLabel = '접속 중';
+        dotClass = 'is-on';
+        pillClass = 'is-hunt';
+      }
+
+      let activityKind = 'offline';
+      let activityLabel = '미접속';
+      if (kind === 'online') {
+        if ((minsAgo == null || minsAgo <= 15) && recentExpUp) {
+          activityKind = 'hunt';
+          activityLabel = '사냥중';
+        } else {
+          activityKind = 'rest';
+          activityLabel = '휴식중';
+        }
+      } else if (kind === 'stale') {
+        activityKind = 'stale';
+        activityLabel = '확인 지연';
+      }
+
+      let locBadgeText = '';
+      let locPillClass = 'is-off';
+      if (loc) {
+        if (isTown) {
+          locBadgeText = `🏠 ${loc}`;
+          locPillClass = 'is-town';
+        } else if (kind === 'offline') {
+          locBadgeText = `📍 ${loc} (미접속)`;
+          locPillClass = 'is-off';
+        } else if (kind === 'stale') {
+          locBadgeText = `📍 ${loc} (최근 위치)`;
+          locPillClass = 'is-stale';
+        } else if (activityKind === 'hunt') {
+          locBadgeText = `⚔ 사냥중 · ${loc}`;
+          locPillClass = 'is-hunt';
+        } else if (kind === 'online') {
+          locBadgeText = `⏸ 휴식중 · ${loc}`;
+          locPillClass = 'is-town';
+        } else {
+          locBadgeText = `📍 ${loc}`;
+          locPillClass = 'is-off';
+        }
+      }
+
+      const dotHtml = `<span class="online-dot ${dotClass}" title="${escHtml(onlineLabel)}" style="margin-right:2px"></span>`;
+      const onBadgeHtml = `<span class="loc-pill ${pillClass}">${dotHtml}${escHtml(onlineLabel)}</span>`;
+      const locBadgeHtml = loc ? `<span class="loc-pill ${locPillClass}">${escHtml(locBadgeText)}</span>` : '';
+      return {
+        kind,
+        activityKind,
+        activityLabel,
+        onlineLabel,
+        minsAgo,
+        recentExpUp,
+        loc,
+        isTown,
+        dotClass,
+        pillClass,
+        locBadgeText,
+        locPillClass,
+        onBadgeHtml,
+        locBadgeHtml,
+      };
+    }
+
+    function build24hActivitySlots(samples = [], sessions = [], mainRecord = null, nowMs = Date.now()) {
+      const start24 = nowMs - 24 * 3600_000;
+      const pts = (samples || [])
+        .map((s) => ({ ...s, _ms: new Date(s.captured_at).getTime() }))
+        .filter((s) => Number.isFinite(s._ms) && s._ms >= start24 && s._ms <= nowMs)
+        .sort((a, b) => a._ms - b._ms);
+
+      const slots = [];
+      for (let i = 0; i < 24; i++) {
+        const bStart = nowMs - (24 - i) * 3600_000;
+        const bEnd = bStart + 3600_000;
+        const label = new Date(bEnd).toLocaleTimeString('ko-KR', { hour: '2-digit', hour12: false });
+        const inSlot = pts.filter((p) => p._ms >= bStart && p._ms < bEnd);
+        let st = 'offline';
+        let locName = '활동 기록 없음';
+        if (inSlot.length) {
+          const anyOnline = inSlot.some((p) => p.is_online === 1 || p.is_online === true);
+          const allOffline = inSlot.every((p) => p.is_online === 0 || p.is_online === false);
+          const loc = inSlot.map((p) => p.location).filter(Boolean).pop() || '';
+          if (allOffline) {
+            st = 'offline';
+            locName = loc ? `${loc} (오프라인)` : '오프라인';
+          } else if (loc && isTownLocation(loc)) {
+            st = 'town';
+            locName = loc;
+          } else if (anyOnline) {
+            st = 'hunt';
+            locName = loc || '사냥터';
+          } else {
+            st = 'offline';
+            locName = loc || '기록 없음';
+          }
+        } else {
+          const ss = (sessions || []).find((s) => {
+            const s0 = new Date(s.started_at).getTime();
+            const s1 = s.ended_at ? new Date(s.ended_at).getTime() : nowMs;
+            return Number.isFinite(s0) && s0 < bEnd && s1 > bStart;
+          });
+          if (ss) {
+            st = isTownLocation(ss.hunt_location) ? 'town' : 'hunt';
+            locName = ss.hunt_location || (st === 'town' ? '마을/대기' : '사냥터');
+          } else if (i === 23 && mainRecord) {
+            const live = evaluateCharacterActivityState(mainRecord, sessions, nowMs);
+            if (live.kind === 'online') {
+              st = (live.isTown || live.activityKind === 'rest') ? 'town' : 'hunt';
+              locName = live.loc || (st === 'town' ? '마을/대기' : '사냥 중');
+            } else if (live.loc) {
+              locName = `${live.loc} (${live.onlineLabel})`;
+            }
+          }
+        }
+        slots.push({ hourStart: bStart, hourEnd: bEnd, label, st, locName });
+      }
+      return slots;
+    }
+
+    function calcUnifiedEta(dailyRows = [], record = null, etaDays = 3, nowMs = Date.now()) {
+      const acct = record?.account_label || '계정1';
+      const srv = record?.server_name || '';
+      const cname = record?.character_name || '';
+      const validDaily = (dailyRows || [])
+        .filter((d) => (!cname || d.character_name === cname)
+          && (!record?.account_label || (d.account_label || '계정1') === acct)
+          && (record?.server_name == null || (d.server_name || '') === srv)
+          && d.exp_gain_percent != null
+          && Number.isFinite(Number(d.exp_gain_percent)))
+        .sort((a, b) => String(a.summary_date || '').localeCompare(String(b.summary_date || '')))
+        .slice(-Math.max(1, Number(etaDays) || 3));
+
+      let rate = 0;
+      let usedDays = validDaily.length;
+      let isTodayFallback = false;
+      if (validDaily.length > 0) {
+        const sumPct = validDaily.reduce((acc, d) => acc + Number(d.exp_gain_percent || 0), 0);
+        rate = sumPct / validDaily.length;
+      }
+      if (rate <= 0 && record?.today_exp_percent != null && Number(record.today_exp_percent) > 0) {
+        rate = Number(record.today_exp_percent);
+        usedDays = 1;
+        isTodayFallback = true;
+      }
+
+      const expPct = record?.exp_percent != null ? Number(record.exp_percent) : null;
+      const remainPct = expPct != null ? Math.max(0, 100 - expPct) : null;
+      if (!rate || rate <= 0 || remainPct == null || expPct >= 100) {
+        return { rate: 0, usedDays: 0, isTodayFallback: false, remainPct, days: null, hours: null, ceilDays: null, etaDate: null };
+      }
+      const totalHours = (remainPct / rate) * 24;
+      const days = Math.floor(totalHours / 24);
+      const hours = Math.round(totalHours % 24);
+      const ceilDays = Math.max(1, Math.ceil(remainPct / rate));
+      const etaDate = new Date(nowMs + totalHours * 3600_000);
+      return { rate, usedDays, isTodayFallback, remainPct, totalHours, days, hours, ceilDays, etaDate };
+    }
+
+    function formatBuffTagHtml(nowVal, maxVal, color = 'var(--green-text)') {
+      if (nowVal == null || maxVal == null || Number(nowVal) <= Number(maxVal)) return '';
+      return ` <b style="color:${color}">(버프 +${fmtNum(Number(nowVal) - Number(maxVal))})</b>`;
+    }
+
+    window.LinStatus = {
+      STALE_STATUS_MINUTES,
+      isTownLocation,
+      evaluateCharacterActivityState,
+      build24hActivitySlots,
+      calcUnifiedEta,
+      formatBuffTagHtml,
+    };
+
     function parseJsonArr(raw) {
       if (Array.isArray(raw)) return raw;
       if (typeof raw !== 'string' || !raw.trim()) return [];
@@ -3008,8 +3221,7 @@
         const valid = price?.price_status === 'priced' && price.currency === 'KRW' && price.price_amount != null;
         return { qty, price, valid, total: valid ? Number(price.price_amount) * qty : null };
       };
-      const loc = r.current_location || r.hunt_location || '';
-      const isTown = loc ? isTownLocation(loc) : false;
+      const st = evaluateCharacterActivityState(r, cachedMySessions);
 
       let ageDays = null;
       if (r.character_created_at) {
@@ -3031,11 +3243,7 @@
       const bodyBox = el('div', {});
 
       function renderStatusTab() {
-        const onBadge = r.is_online === 1
-          ? '<span class="loc-pill is-hunt"><span class="online-dot is-on" style="margin-right:2px"></span>접속 중</span>'
-          : r.is_online === 0
-            ? '<span class="loc-pill"><span class="online-dot is-off" style="margin-right:2px"></span>오프라인</span>'
-            : '';
+        const onBadge = st.onBadgeHtml;
         const hpNow = r.now_hp ?? r.max_hp;
         const hpMax = r.max_hp;
         const hpOver = hpNow != null && hpMax != null && Number(hpNow) > Number(hpMax);
@@ -3068,7 +3276,7 @@
                 ${r.party_name ? `<span class="loc-pill">파티 ${escHtml(r.party_name)}</span>` : ''}
                 ${r.character_class ? `<span class="loc-pill">${escHtml(r.character_class)}${r.gender_name ? ` (${escHtml(r.gender_name)})` : ''}</span>` : ''}
                 ${onBadge}
-                ${loc ? `<span class="loc-pill ${isTown ? 'is-town' : 'is-hunt'}">${isTown ? '🏠 마을/대기' : '⚔ 사냥 중'} · ${escHtml(loc)}</span>` : ''}
+                ${st.locBadgeHtml}
               </div>
               <div style="font-size:12px;color:var(--muted);margin-top:5px">
                 ${escHtml(r.server_name || '서버 미지정')} · ${escHtml(r.account_label || '계정1')}
@@ -3088,14 +3296,14 @@
               <div style="display:grid;gap:12px">
                 <div>
                   <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px">
-                    <span style="color:var(--muted)">HP ${hpOver ? `<b style="color:var(--green-text)">(버프 +${fmtNum(Number(hpNow) - Number(hpMax))})</b>` : ''}</span>
+                    <span style="color:var(--muted)">HP${formatBuffTagHtml(hpNow, hpMax, 'var(--green-text)')}</span>
                     <b class="mono">${fmtNum(hpNow)} / ${fmtNum(hpMax)}</b>
                   </div>
                   <div class="rpg-bar-track"><div class="rpg-bar-fill" style="width:${hpPct}%;background:${hpOver ? '#22c55e' : '#ef4444'}"></div></div>
                 </div>
                 <div>
                   <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px">
-                    <span style="color:var(--muted)">MP ${mpOver ? `<b style="color:#38bdf8">(버프 +${fmtNum(Number(mpNow) - Number(mpMax))})</b>` : ''}</span>
+                    <span style="color:var(--muted)">MP${formatBuffTagHtml(mpNow, mpMax, '#38bdf8')}</span>
                     <b class="mono">${fmtNum(mpNow)} / ${fmtNum(mpMax)}</b>
                   </div>
                   <div class="rpg-bar-track"><div class="rpg-bar-fill" style="width:${mpPct}%;background:#3b82f6"></div></div>
@@ -3362,38 +3570,7 @@
             }).join('');
             return `<div style="margin:10px 0"><div style="font-size:11px;color:var(--muted);margin-bottom:5px">${label}</div><div style="overflow-x:auto"><div style="display:flex;align-items:flex-end;gap:3px;min-width:${Math.max(100, rows.length * 9)}px;height:84px;border-bottom:1px solid var(--border)">${bars}</div></div><div style="display:flex;justify-content:space-between;font-size:9px;color:var(--muted);margin-top:3px"><span>${escHtml(rows[0]?.summary_date || '')}</span><span>${escHtml(rows[rows.length - 1]?.summary_date || '')}</span></div></div>`;
           };
-          const now = Date.now();
-          const start24 = now - 24 * 3600_000;
-          const pts24 = samples.map((s) => ({ ...s, _ms: new Date(s.captured_at).getTime() }))
-            .filter((s) => Number.isFinite(s._ms) && s._ms >= start24 && s._ms <= now);
-
-          const slots = [];
-          for (let h = 23; h >= 0; h--) {
-            const bStart = now - (h + 1) * 3600_000;
-            const bEnd = now - h * 3600_000;
-            const label = new Date(bEnd).toLocaleTimeString('ko-KR', { hour: '2-digit', hour12: false });
-            const inSlot = pts24.filter((p) => p._ms >= bStart && p._ms < bEnd);
-            let st = 'offline';
-            let locName = '미수집';
-            if (inSlot.length) {
-              const locStr = inSlot.map((p) => p.location).filter(Boolean).pop() || '';
-              const anyOff = inSlot.every((p) => p.is_online === 0);
-              if (anyOff && !locStr) { st = 'offline'; locName = '오프라인'; }
-              else if (locStr && isTownLocation(locStr)) { st = 'town'; locName = locStr; }
-              else { st = 'hunt'; locName = locStr || '사냥 중'; }
-            } else {
-              const ss = sessions.find((s) => {
-                const s0 = new Date(s.started_at).getTime();
-                const s1 = s.ended_at ? new Date(s.ended_at).getTime() : now;
-                return Number.isFinite(s0) && s0 < bEnd && s1 > bStart;
-              });
-              if (ss) {
-                st = isTownLocation(ss.hunt_location) ? 'town' : 'hunt';
-                locName = ss.hunt_location || '사냥터';
-              }
-            }
-            slots.push({ label, st, locName });
-          }
+          const slots = build24hActivitySlots(samples, sessions, r);
 
           bodyBox.innerHTML = `
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">
@@ -3720,11 +3897,10 @@
       displayList.forEach((e, idx) => {
         const makeCharCell = () => {
           if (!e.character_name) return el('td', { style: 'color:var(--muted);', text: '연동 대기' });
-          const dot = e.is_online === 1
-            ? el('span', { className: 'online-dot is-on', title: '접속 중' })
-            : e.is_online === 0
-              ? el('span', { className: 'online-dot is-off', title: '오프라인' })
-              : null;
+          const stInfo = evaluateCharacterActivityState(e);
+          const dot = stInfo.kind !== 'unknown'
+            ? el('span', { className: `online-dot ${stInfo.dotClass}`, title: stInfo.onlineLabel })
+            : null;
           const subBits = [];
           if (e.guild_name) subBits.push(`[${e.guild_name}]`);
           if (e.character_class) subBits.push(e.character_class);
@@ -4030,11 +4206,10 @@
       for (const r of records) {
         const isMain = Number(r.is_main) === 1;
         const slotText = `${r.account_label || '계정1'}${isMain ? ' · 대표' : ''}`;
-        const onDot = r.is_online === 1
-          ? el('span', { className: 'online-dot is-on', title: '접속 중' })
-          : r.is_online === 0
-            ? el('span', { className: 'online-dot is-off', title: '오프라인' })
-            : null;
+        const recSt = evaluateCharacterActivityState(r, cachedMySessions);
+        const onDot = recSt.kind !== 'unknown'
+          ? el('span', { className: `online-dot ${recSt.dotClass}`, title: recSt.onlineLabel })
+          : null;
         const charSub = [
           r.server_name || '서버 미지정',
           r.guild_name ? `[${r.guild_name}]` : '',
@@ -4061,11 +4236,10 @@
         }
         adenaParts.push(`합 ${fmtNum(r.total_adena)}`);
 
-        const curLoc = r.current_location || r.hunt_location || '-';
-        const locIsTown = curLoc !== '-' && isTownLocation(curLoc);
+        const curLoc = recSt.loc || '-';
         const huntNode = el('div', {}, [
           el('div', {}, [
-            curLoc !== '-' ? el('span', { className: `loc-pill ${locIsTown ? 'is-town' : 'is-hunt'}`, text: curLoc }) : '-',
+            curLoc !== '-' ? el('span', { className: `loc-pill ${recSt.locPillClass}`, text: recSt.isTown ? curLoc : recSt.locBadgeText }) : '-',
           ]),
           r.exp_per_hour != null ? el('div', { className: 'mono', style: 'font-size:11px; color:var(--muted); margin-top:2px;', text: `${Number(r.exp_per_hour).toFixed(0)} EXP/h` }) : null,
         ]);
@@ -4075,9 +4249,11 @@
         if (r.today_adena_gain != null) todayParts.push(fmtSignedNum(r.today_adena_gain));
         const st = r.monitor_state || 'normal';
         const hpParts = [];
-        if (r.now_hp != null || r.max_hp != null) hpParts.push(`HP ${fmtNum(r.now_hp ?? r.max_hp)}/${fmtNum(r.max_hp)}`);
+        const hpBuffTxt = (r.now_hp != null && r.max_hp != null && Number(r.now_hp) > Number(r.max_hp)) ? ` (+${fmtNum(Number(r.now_hp) - Number(r.max_hp))})` : '';
+        const mpBuffTxt = (r.now_mp != null && r.max_mp != null && Number(r.now_mp) > Number(r.max_mp)) ? ` (+${fmtNum(Number(r.now_mp) - Number(r.max_mp))})` : '';
+        if (r.now_hp != null || r.max_hp != null) hpParts.push(`HP ${fmtNum(r.now_hp ?? r.max_hp)}/${fmtNum(r.max_hp)}${hpBuffTxt}`);
         else if (r.min_hp_pct != null) hpParts.push(`최저HP ${Number(r.min_hp_pct).toFixed(0)}%`);
-        if (r.now_mp != null || r.max_mp != null) hpParts.push(`MP ${fmtNum(r.now_mp ?? r.max_mp)}/${fmtNum(r.max_mp)}`);
+        if (r.now_mp != null || r.max_mp != null) hpParts.push(`MP ${fmtNum(r.now_mp ?? r.max_mp)}/${fmtNum(r.max_mp)}${mpBuffTxt}`);
         if (r.pet_min_hp_pct != null) hpParts.push(`펫 ${Number(r.pet_min_hp_pct).toFixed(0)}%`);
         const monNode = el('div', {}, [
           el('div', { className: `state-${st}`, text: monitorStateLabel(st) }),
@@ -5086,17 +5262,8 @@
         return;
       }
 
-      const loc = main.current_location || main.hunt_location || '-';
-      const town = loc !== '-' && isTownLocation(loc);
+      const mainSt = evaluateCharacterActivityState(main, cachedMySessions);
       const ageDays = main.character_created_at ? Math.max(0, Math.floor((Date.now() - new Date(main.character_created_at).getTime()) / 86400000)) : null;
-      const onBadge = main.is_online === 1
-        ? '<span class="loc-pill is-hunt"><span class="online-dot is-on" style="margin-right:2px"></span>접속 중</span>'
-        : main.is_online === 0
-          ? '<span class="loc-pill is-off"><span class="online-dot is-off" style="margin-right:2px"></span>오프라인</span>'
-          : '<span class="loc-pill is-off">상태 미확인</span>';
-      const locBadge = loc !== '-'
-        ? `<span class="loc-pill ${town ? 'is-town' : 'is-hunt'}">${town ? '🏠 마을/대기' : '⚔ 사냥 중'} · ${esc(loc)}</span>`
-        : '';
 
       if (idBar) {
         idBar.innerHTML = `
@@ -5105,8 +5272,8 @@
             ${main.guild_name ? `<span class="loc-pill is-guild">[${esc(main.guild_name)}]</span>` : ''}
             ${main.party_name ? `<span class="loc-pill">파티 ${esc(main.party_name)}</span>` : ''}
             ${main.character_class ? `<span class="loc-pill">${esc(main.character_class)}${main.gender_name ? ` (${esc(main.gender_name)})` : ''}</span>` : ''}
-            ${onBadge}
-            ${locBadge}
+            ${mainSt.onBadgeHtml}
+            ${mainSt.locBadgeHtml}
           </div>
           <div class="records-profile-meta">
             ${esc(main.server_name || '서버 미지정')} · ${esc(main.account_label || '계정1')}
@@ -5123,8 +5290,8 @@
       const mpOver = mp != null && main.max_mp != null && Number(mp) > Number(main.max_mp);
       const hpPct = hp != null && Number(main.max_hp) > 0 ? Math.min(100, Math.max(0, Number(hp) / Number(main.max_hp) * 100)) : 0;
       const mpPct = mp != null && Number(main.max_mp) > 0 ? Math.min(100, Math.max(0, Number(mp) / Number(main.max_mp) * 100)) : 0;
-      const hpBuff = hpOver ? ` <b style="color:var(--green-text)">(버프 +${fmtNum(Number(hp)-Number(main.max_hp))})</b>` : '';
-      const mpBuff = mpOver ? ` <b style="color:#38bdf8">(버프 +${fmtNum(Number(mp)-Number(main.max_mp))})</b>` : '';
+      const hpBuff = formatBuffTagHtml(hp, main.max_hp, 'var(--green-text)');
+      const mpBuff = formatBuffTagHtml(mp, main.max_mp, '#38bdf8');
       const xpPct = main.exp_percent == null ? 0 : Math.min(100, Math.max(0, Number(main.exp_percent)));
       const align = Number(main.align_point ?? main.lawful ?? 0);
       const alignPct = Math.max(0, Math.min(100, (align + 32768) / 65535 * 100));
@@ -5174,19 +5341,23 @@
           .join('');
       }
 
-      // 24h activity bars from actual hunting sessions for selected main
+      // 24h activity bars unified with samples + sessions + live main state
       const timeline = $('#recordsActivityTimeline');
       const hours = $('#recordsActivityHours');
       timeline.innerHTML = ''; hours.innerHTML = '';
       const now = Date.now();
       const recentSessions = (cachedMySessions || []).filter((x) => x.character_name === main.character_name && (x.account_label || '계정1') === (main.account_label || '계정1') && (x.server_name || '') === (main.server_name || ''));
-      for (let i=0;i<24;i++) {
-        const hourStart = now - (24-i)*3600_000;
-        const hourEnd = hourStart + 3600_000;
-        const active = recentSessions.some((x) => { const a=new Date(x.started_at).getTime(); const b=x.ended_at?new Date(x.ended_at).getTime():now; return Number.isFinite(a) && a < hourEnd && b > hourStart; });
-        const cell=document.createElement('div'); cell.className='records-hour '+(active?'hunt':(i===23 && town?'town':'off')); cell.title=`${new Date(hourStart).toLocaleString('ko-KR',{hour:'2-digit'})} · ${active?'사냥 기록':(i===23&&town?'마을/대기':'활동 기록 없음')}`; timeline.appendChild(cell);
-        const label=document.createElement('div'); label.textContent=new Date(hourStart).getHours()+'시'; hours.appendChild(label);
-      }
+      const slots = build24hActivitySlots(cachedMainSamples || [], recentSessions, main, now);
+      slots.forEach((slot) => {
+        const cell = document.createElement('div');
+        cell.className = `records-hour ${slot.st === 'hunt' ? 'hunt' : slot.st === 'town' ? 'town' : 'off'}`;
+        const kindTxt = slot.st === 'hunt' ? '사냥터' : slot.st === 'town' ? '마을/대기' : '오프라인/미수집';
+        cell.title = `${slot.label}시 · ${kindTxt} (${slot.locName})`;
+        timeline.appendChild(cell);
+        const label = document.createElement('div');
+        label.textContent = `${slot.label}시`;
+        hours.appendChild(label);
+      });
 
       // Equipment + inventory +4/+ swap items (no redundant "+6 · 장비")
       const equip = parseJsonArr(main.equip_snapshot).map((raw) => (typeof raw === 'string' ? { name: raw } : (raw || {}))).filter((it) => String(it.name || '').trim());
@@ -5207,15 +5378,20 @@
         </div>`;
       }).join('') : '<div class="empty-state">대표 캐릭터 착용 장비가 수집되지 않았습니다.</div>';
 
-      // Other characters
-      const mainNames = new Set(mains.map((r)=>`${r.account_label||'계정1'}|${r.server_name||''}|${r.character_name}`));
+      // Other characters (dedup safely even when server_name is empty)
+      const isSameAsMain = (x) => mains.some((m) =>
+        (m.account_label || '계정1') === (x.account_label || '계정1')
+        && String(m.character_name || '') === String(x.character_name || '')
+        && (!m.server_name || !x.server_name || m.server_name === x.server_name)
+      );
       const others = [
-        ...records.filter((r)=>!mainNames.has(`${r.account_label||'계정1'}|${r.server_name||''}|${r.character_name}`)).map((r)=>({character_name:r.character_name,server_name:r.server_name,guild_name:r.guild_name,character_class:r.character_class,level:r.level,account_label:r.account_label,is_online:r.is_online})),
-        ...subs.filter((sc)=>!mainNames.has(`${sc.account_label||'계정1'}|${sc.server_name||''}|${sc.character_name}`)).map((sc)=>({...sc})),
+        ...records.filter((r) => !isSameAsMain(r)).map((r) => ({ character_name: r.character_name, server_name: r.server_name, guild_name: r.guild_name, character_class: r.character_class, level: r.level, account_label: r.account_label, is_online: r.is_online, updated_at: r.updated_at })),
+        ...subs.filter((sc) => !isSameAsMain(sc)).map((sc) => ({ ...sc })),
       ];
-      const uniqueOthers = [...new Map(others.map((x)=>[`${x.account_label||'계정1'}|${x.server_name||''}|${x.character_name}`,x])).values()];
+      const uniqueOthers = [...new Map(others.map((x) => [`${x.account_label || '계정1'}|${x.server_name || ''}|${x.character_name}`, x])).values()];
       $('#recordsOtherCharacters').innerHTML = uniqueOthers.length ? uniqueOthers.slice(0, 14).map((x) => {
-        const dot = x.is_online === 1 ? '<span class="online-dot is-on"></span>' : x.is_online === 0 ? '<span class="online-dot is-off"></span>' : '';
+        const subSt = evaluateCharacterActivityState(x);
+        const dot = subSt.kind !== 'unknown' ? `<span class="online-dot ${subSt.dotClass}" title="${esc(subSt.onlineLabel)}"></span>` : '';
         return `<div class="records-subchar">
           <div class="records-subchar-top"><span>${dot}${esc(x.character_name)} <span class="loc-pill" style="padding:1px 5px;font-size:10px">${esc(x.account_label||'계정1')}</span></span><span class="mono" style="color:var(--accent-text)">Lv.${esc(x.level)}</span></div>
           <small>${esc(x.server_name)} · ${esc(x.guild_name||'무소속')} · ${esc(x.character_class)}</small>
@@ -5271,24 +5447,21 @@
         </div>
       `).join('') : '<div class="empty-state">성장 기록 없음</div>';
 
-      // Summary 3: 3-state Hunt / Rest / Offline (10-minute recent record + exp gain check)
+      // Summary 3: Unified 4-stage Hunt / Rest / Stale / Offline
       $('#recordsHuntSummary').innerHTML = mains.length ? mains.map((r) => {
-        const location = r.current_location || r.hunt_location || '';
-        const updatedMs = r.updated_at ? Date.parse(r.updated_at) : NaN;
-        const minsAgo = Number.isFinite(updatedMs) ? Math.max(0, (now - updatedMs) / 60000) : null;
-        const hasOpenSession = (cachedMySessions || []).some((s) =>
-          s.character_name === r.character_name
-          && (s.account_label || '계정1') === (r.account_label || '계정1')
-          && (s.server_name || '') === (r.server_name || '')
-          && !s.ended_at
-        );
-        const recentExpUp = hasOpenSession || (Number(r.exp_per_hour || 0) > 0 && !isTownLocation(location));
+        const st = evaluateCharacterActivityState(r, cachedMySessions, now);
+        const location = st.loc;
+        const minsAgo = st.minsAgo;
+        const recentExpUp = st.recentExpUp;
         let label = '미접속';
         let color = 'var(--muted)';
         if (r.is_online === 1) {
           if (minsAgo != null && minsAgo <= 15 && recentExpUp) {
             label = `사냥중${location ? ` · ${location}` : ''}`;
             color = 'var(--green-text)';
+          } else if (minsAgo != null && minsAgo > STALE_STATUS_MINUTES) {
+            label = `확인 지연 (${Math.floor(minsAgo)}분 전)${location ? ` · ${location}` : ''}`;
+            color = 'var(--accent-text)';
           } else {
             label = `휴식중${location ? ` · ${location}` : ''}`;
             color = 'var(--accent-text)';
@@ -5297,31 +5470,20 @@
         return `<div class="records-state-line"><span><b>${esc(r.character_name)}</b> <small style="color:var(--muted)">${esc(r.account_label || '계정1')}</small></span><b style="color:${color}">${esc(label)}</b></div>`;
       }).join('') : '<div class="empty-state">상태 기록 없음</div>';
 
-      // Summary 4: Level-Up ETA (3d / 7d toggle, calculates immediately from available records)
-      const today = new Date();
+      // Summary 4: Level-Up ETA (3d / 7d toggle, unified formula across dashboard & /api/prediction)
       $('#recordsLevelEta').innerHTML = mains.length ? mains.map((r) => {
-        const daily = (cachedMyDaily || [])
-          .filter((d) => d.character_name === r.character_name && (d.account_label || '계정1') === (r.account_label || '계정1') && (d.server_name || '') === (r.server_name || ''))
-          .sort((a, b) => String(a.summary_date).localeCompare(String(b.summary_date)))
-          .slice(-recordsEtaDays);
-        let rate = 0;
-        let usedDays = daily.length;
-        if (daily.length > 0) {
-          const totalPct = daily.reduce((v, d) => v + Number(d.exp_gain_percent || 0), 0);
-          rate = totalPct / daily.length;
-        } else if (r.today_exp_percent != null && Number(r.today_exp_percent) > 0) {
-          rate = Number(r.today_exp_percent);
-          usedDays = 1;
-        }
-        if (!rate || r.exp_percent == null || r.exp_percent >= 100) {
+        const res = calcUnifiedEta(cachedMyDaily, r, recordsEtaDays, now);
+        if (!res.rate || res.etaDate == null) {
           return `<div class="records-eta-line"><div><b>${esc(r.character_name)}</b><span style="display:block;color:var(--muted);font-size:10px">성장 기록 대기</span></div><span style="color:var(--muted)">-</span></div>`;
         }
-        const days = Math.max(1, Math.ceil((100 - Number(r.exp_percent)) / rate));
-        const eta = new Date(today);
-        eta.setDate(eta.getDate() + days);
+        const eta = res.etaDate;
+        const subDesc = res.isTodayFallback
+          ? `오늘 획득률 +${res.rate.toFixed(2)}%/일 기준`
+          : `확보된 ${res.usedDays}일 평균 +${res.rate.toFixed(2)}%/일`;
+        const etaSpan = res.days > 0 ? `${res.days}일 ${res.hours}시간 후` : `${Math.max(1, res.hours)}시간 후`;
         return `<div class="records-eta-line">
-          <div><b>${esc(r.character_name)} Lv.${esc(r.level)}</b><span style="display:block;color:var(--muted);font-size:10px">확보된 ${usedDays}일 평균 +${rate.toFixed(2)}%/일</span></div>
-          <strong class="mono" style="color:var(--accent-text)">${eta.getMonth()+1}월 ${eta.getDate()}일 (${days}일 후)</strong>
+          <div><b>${esc(r.character_name)} Lv.${esc(r.level)}</b><span style="display:block;color:var(--muted);font-size:10px">${esc(subDesc)}</span></div>
+          <strong class="mono" style="color:var(--accent-text)">${eta.getMonth()+1}월 ${eta.getDate()}일 (${etaSpan})</strong>
         </div>`;
       }).join('') : '<div class="empty-state">예상 정보 없음</div>';
     }
@@ -5352,6 +5514,7 @@
         cachedMySessions = sessData.sessions || [];
         cachedMySubChars = subData.sub_characters || [];
         cachedRecordsRankings = { points: pointsRank.entries || [], level: levelRank.entries || [], today_exp: todayExpRank.entries || [] };
+        cachedMainSamples = [];
 
         updateMyKpis();
         renderRecordsOverview();
@@ -5361,6 +5524,19 @@
         renderDailyTrend(cachedMyDaily);
         buildDailyRows($('#myDailyBody'), cachedMyDaily, false, loadMyDashboard);
         buildSessionRows($('#mySessionsBody'), cachedMySessions, false, loadMyDashboard);
+
+        const mainChar = cachedMyRecords.find((r) => (r.account_label || '계정1') === '계정1' && Number(r.is_main) === 1)
+          || cachedMyRecords.find((r) => Number(r.is_main) === 1)
+          || cachedMyRecords[0];
+        if (mainChar && mainChar.character_name) {
+          const aq = `&account_label=${encodeURIComponent(mainChar.account_label || '계정1')}&server_name=${encodeURIComponent(mainChar.server_name || '')}`;
+          apiFetch(`/api/character-analytics?character=${encodeURIComponent(mainChar.character_name)}&days=2${aq}`)
+            .then((analytics) => {
+              cachedMainSamples = analytics.samples || [];
+              renderRecordsOverview();
+            })
+            .catch(() => {});
+        }
       } catch (err) {
         showBanner('globalAlert', err.message, 'error');
       }

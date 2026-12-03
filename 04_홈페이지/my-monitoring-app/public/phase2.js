@@ -287,62 +287,66 @@
     return out;
   }
 
-  function render24hActivityTimeline(samples, sessions) {
+  function render24hActivityTimeline(samples, sessions, mainRecord = null) {
     const now = Date.now();
-    const start24 = now - 24 * 3600_000;
-    const pts = (samples || [])
-      .map((s) => ({ ...s, _ms: new Date(s.captured_at).getTime() }))
-      .filter((s) => Number.isFinite(s._ms) && s._ms >= start24 && s._ms <= now)
-      .sort((a, b) => a._ms - b._ms);
+    let slots;
+    if (window.LinStatus?.build24hActivitySlots) {
+      slots = window.LinStatus.build24hActivitySlots(samples, sessions, mainRecord, now).map((s) => ({
+        hourLabel: s.label,
+        state: s.st,
+        locName: s.locName,
+      }));
+    } else {
+      const start24 = now - 24 * 3600_000;
+      const pts = (samples || [])
+        .map((s) => ({ ...s, _ms: new Date(s.captured_at).getTime() }))
+        .filter((s) => Number.isFinite(s._ms) && s._ms >= start24 && s._ms <= now)
+        .sort((a, b) => a._ms - b._ms);
 
-    const slots = [];
+      slots = [];
+      for (let h = 23; h >= 0; h--) {
+        const bStart = now - (h + 1) * 3600_000;
+        const bEnd = now - h * 3600_000;
+        const hourLabel = new Date(bEnd).toLocaleTimeString('ko-KR', { hour: '2-digit', hour12: false });
+        const inSlot = pts.filter((p) => p._ms >= bStart && p._ms < bEnd);
+        let state = 'offline';
+        let locName = '활동 기록 없음';
+        if (inSlot.length) {
+          const anyOnline = inSlot.some((p) => p.is_online === 1 || p.is_online === true);
+          const allOffline = inSlot.every((p) => p.is_online === 0 || p.is_online === false);
+          const loc = inSlot.map((p) => p.location).filter(Boolean).pop() || '';
+          if (allOffline) {
+            state = 'offline';
+            locName = loc ? `${loc} (오프라인)` : '오프라인';
+          } else if (loc && isTownLocation(loc)) {
+            state = 'town';
+            locName = loc;
+          } else if (anyOnline) {
+            state = 'hunt';
+            locName = loc || '사냥터';
+          }
+        } else {
+          const matchingSess = (sessions || []).find((ss) => {
+            const st = new Date(ss.started_at).getTime();
+            const en = ss.ended_at ? new Date(ss.ended_at).getTime() : now;
+            return Number.isFinite(st) && st < bEnd && en > bStart;
+          });
+          if (matchingSess) {
+            state = isTownLocation(matchingSess.hunt_location) ? 'town' : 'hunt';
+            locName = matchingSess.hunt_location || '사냥터';
+          }
+        }
+        slots.push({ hourLabel, state, locName });
+      }
+    }
+
     let huntMins = 0;
     let townMins = 0;
     let offlineMins = 0;
-
-    for (let h = 23; h >= 0; h--) {
-      const bStart = now - (h + 1) * 3600_000;
-      const bEnd = now - h * 3600_000;
-      const hourLabel = new Date(bEnd).toLocaleTimeString('ko-KR', { hour: '2-digit', hour12: false });
-      const inSlot = pts.filter((p) => p._ms >= bStart && p._ms < bEnd);
-
-      let state = 'offline';
-      let locName = '기록 없음';
-
-      if (inSlot.length) {
-        const last = inSlot[inSlot.length - 1];
-        const anyOnline = inSlot.some((p) => p.is_online === 1 || p.is_online === true);
-        const anyOffline = inSlot.every((p) => p.is_online === 0 || p.is_online === false);
-        const loc = inSlot.map((p) => p.location).filter(Boolean).pop() || '';
-        if (anyOffline && !loc) {
-          state = 'offline';
-          locName = '오프라인';
-        } else if (loc && isTownLocation(loc)) {
-          state = 'town';
-          locName = loc;
-        } else if (anyOnline || loc) {
-          state = 'hunt';
-          locName = loc || '사냥 중';
-        } else {
-          state = 'offline';
-        }
-      } else {
-        const matchingSess = (sessions || []).find((ss) => {
-          const st = new Date(ss.started_at).getTime();
-          const en = ss.ended_at ? new Date(ss.ended_at).getTime() : now;
-          return Number.isFinite(st) && st < bEnd && en > bStart;
-        });
-        if (matchingSess) {
-          state = isTownLocation(matchingSess.hunt_location) ? 'town' : 'hunt';
-          locName = matchingSess.hunt_location || '사냥터';
-        }
-      }
-
-      if (state === 'hunt') huntMins += 60;
-      else if (state === 'town') townMins += 60;
+    for (const s of slots) {
+      if (s.state === 'hunt') huntMins += 60;
+      else if (s.state === 'town') townMins += 60;
       else offlineMins += 60;
-
-      slots.push({ hourLabel, state, locName });
     }
 
     const colorOf = (st) => st === 'hunt' ? '#22c55e' : st === 'town' ? '#f59e0b' : 'var(--surface-alt)';
@@ -805,11 +809,12 @@
       const whItems = parseJsonArr(rec.warehouse_snapshot);
 
       const intervalLabel = _candleMinutes === 1440 ? '1일' : _candleMinutes === 60 ? '1시간' : `${_candleMinutes}분`;
-      const onDot = rec.is_online === 1
-        ? '<span class="online-dot is-on" title="접속 중"></span>'
-        : rec.is_online === 0
-          ? '<span class="online-dot is-off" title="오프라인"></span>'
-          : '';
+      const actSt = window.LinStatus?.evaluateCharacterActivityState
+        ? window.LinStatus.evaluateCharacterActivityState(rec, sessions)
+        : null;
+      const onDot = actSt
+        ? (actSt.kind !== 'unknown' ? `<span class="online-dot ${actSt.dotClass}" title="${esc(actSt.onlineLabel)}"></span>` : '')
+        : (rec.is_online === 1 ? '<span class="online-dot is-on" title="접속 중"></span>' : rec.is_online === 0 ? '<span class="online-dot is-off" title="오프라인"></span>' : '');
       const hpNow = rec.now_hp ?? rec.max_hp;
       const hpMax = rec.max_hp;
       const hpPct = hpNow != null && hpMax > 0 ? Math.min(100, Math.round((Number(hpNow) / Number(hpMax)) * 100)) : null;
@@ -817,6 +822,11 @@
       const mpMax = rec.max_mp;
       const mpPct = mpNow != null && mpMax > 0 ? Math.min(100, Math.round((Number(mpNow) / Number(mpMax)) * 100)) : null;
       const curLoc = rec.current_location || rec.hunt_location || '';
+      const hpBuff = window.LinStatus?.formatBuffTagHtml ? window.LinStatus.formatBuffTagHtml(hpNow, hpMax, 'var(--green-text)') : '';
+      const mpBuff = window.LinStatus?.formatBuffTagHtml ? window.LinStatus.formatBuffTagHtml(mpNow, mpMax, '#38bdf8') : '';
+      const locBadge = actSt
+        ? actSt.locBadgeHtml
+        : (curLoc ? `<span class="loc-pill ${isTownLocation(curLoc) ? 'is-town' : 'is-hunt'}">${isTownLocation(curLoc) ? '🏠 ' : '⚔ '}${esc(curLoc)}</span>` : '');
 
       let html = `
         <div style="background:var(--surface-alt);border:1px solid var(--border);border-radius:10px;padding:12px 14px;margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px">
@@ -825,13 +835,14 @@
               <strong style="font-size:15px">${onDot}${esc(rec.character_name || _selectedChar)}</strong>
               ${rec.guild_name ? `<span class="loc-pill">[${esc(rec.guild_name)}]</span>` : ''}
               ${rec.party_name ? `<span class="loc-pill" style="color:var(--accent-text)">파티 ${esc(rec.party_name)}</span>` : ''}
-              ${curLoc ? `<span class="loc-pill ${isTownLocation(curLoc) ? 'is-town' : 'is-hunt'}">${isTownLocation(curLoc) ? '🏠 ' : '⚔ '}${esc(curLoc)}</span>` : ''}
+              ${actSt ? actSt.onBadgeHtml : ''}
+              ${locBadge}
             </div>
             <div style="font-size:11px;color:var(--muted);margin-top:4px">${esc(rec.account_label || _selectedAccount || '계정1')} · ${esc(rec.server_name || _selectedServer || '서버 미상')}${rec.character_class ? ` · ${esc(rec.character_class)}` : ''} · Lv.${rec.level ?? '-'} (${rec.exp_percent != null ? Number(rec.exp_percent).toFixed(4) + '%' : '-'})</div>
           </div>
           <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;font-size:12px">
-            ${hpPct != null ? `<div><span style="color:var(--muted)">HP</span> <b class="mono">${fmt(hpNow)}/${fmt(hpMax)}</b></div>` : ''}
-            ${mpPct != null ? `<div><span style="color:var(--muted)">MP</span> <b class="mono">${fmt(mpNow)}/${fmt(mpMax)}</b></div>` : ''}
+            ${hpPct != null ? `<div><span style="color:var(--muted)">HP${hpBuff}</span> <b class="mono">${fmt(hpNow)}/${fmt(hpMax)}</b></div>` : ''}
+            ${mpPct != null ? `<div><span style="color:var(--muted)">MP${mpBuff}</span> <b class="mono">${fmt(mpNow)}/${fmt(mpMax)}</b></div>` : ''}
             <div><span style="color:var(--muted)">AC / MR</span> <b class="mono">${rec.ac ?? '-'} / ${rec.mr ?? '-'}</b></div>
             <div><span style="color:var(--muted)">강화합</span> <b class="mono" style="color:var(--accent-text)">+${rec.equip_enhance_sum || 0}</b></div>
             ${rec.today_exp_percent != null || rec.today_adena_gain != null ? `<div><span style="color:var(--muted)">오늘</span> <b class="mono" style="color:var(--green-text)">${rec.today_exp_percent != null ? `+${Number(rec.today_exp_percent).toFixed(3)}%` : '-'}</b> · <b class="mono">${rec.today_adena_gain != null ? fmtSigned(rec.today_adena_gain) : '-'}</b></div>` : ''}
@@ -853,7 +864,7 @@
         </div>
       `;
 
-      html += render24hActivityTimeline(samples, sessions);
+      html += render24hActivityTimeline(samples, sessions, rec);
 
       html += `
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px;margin-bottom:16px">
@@ -1055,7 +1066,7 @@
           </div>
           <div id="predSimResult" style="font-size:13px"></div>
         </div>
-        <p style="color:var(--muted);font-size:12px;margin-top:12px">데이터 ${data.samples_used}일 기반 · <b>${esc(_selectedChar)}</b> (${esc(data.account_label || _selectedAccount || '계정1')})</p>
+        <p style="color:var(--muted);font-size:12px;margin-top:12px">${data.used_today_fallback ? '일별 기록 부족으로 오늘 획득률 기반 계산' : `확보된 데이터 ${data.samples_used}일 평균 기반`} · <b>${esc(_selectedChar)}</b> (${esc(data.account_label || _selectedAccount || '계정1')})</p>
       `;
 
       const updateSim = () => {
@@ -1405,27 +1416,30 @@
           const expPct = ((c.exp_percent || 0) / maxExp) * 100;
           const isMine = myIds.includes(c.id);
           const isPicked = _compareSelectedIds.includes(Number(c.id));
-          const onDot = c.is_online === 1
-            ? '<span class="online-dot is-on" title="접속 중"></span>'
-            : c.is_online === 0
-              ? '<span class="online-dot is-off" title="오프라인"></span>'
-              : '';
+          const cmpSt = window.LinStatus?.evaluateCharacterActivityState
+            ? window.LinStatus.evaluateCharacterActivityState(c)
+            : null;
+          const onDot = cmpSt
+            ? (cmpSt.kind !== 'unknown' ? `<span class="online-dot ${cmpSt.dotClass}" title="${esc(cmpSt.onlineLabel)}"></span>` : '')
+            : (c.is_online === 1 ? '<span class="online-dot is-on" title="접속 중"></span>' : c.is_online === 0 ? '<span class="online-dot is-off" title="오프라인"></span>' : '');
           const loc = c.current_location || c.hunt_location || '';
           const equipArr = parseJsonArr(c.equip_snapshot);
           const hpOver = c.now_hp != null && c.max_hp != null && Number(c.now_hp) > Number(c.max_hp);
+          const mpOver = c.now_mp != null && c.max_mp != null && Number(c.now_mp) > Number(c.max_mp);
           const hpLabel = c.now_hp != null || c.max_hp != null
-            ? `${fmt(c.now_hp ?? c.max_hp)} / ${fmt(c.max_hp)}${hpOver ? ' (버프)' : ''}`
+            ? `${fmt(c.now_hp ?? c.max_hp)} / ${fmt(c.max_hp)}${hpOver ? ` (버프 +${fmt(Number(c.now_hp) - Number(c.max_hp))})` : ''}`
             : '-';
           const mpLabel = c.now_mp != null || c.max_mp != null
-            ? `${fmt(c.now_mp ?? c.max_mp)} / ${fmt(c.max_mp)}`
+            ? `${fmt(c.now_mp ?? c.max_mp)} / ${fmt(c.max_mp)}${mpOver ? ` (버프 +${fmt(Number(c.now_mp) - Number(c.max_mp))})` : ''}`
             : '-';
+          const locText = cmpSt ? cmpSt.locBadgeText : (loc ? `${isTownLocation(loc) ? '🏠 ' : '⚔ '}${loc}` : '');
 
           html += `
             <div style="background:var(--surface-alt);padding:14px;border-radius:10px;border:2px solid ${isPicked ? 'var(--accent)' : 'var(--border)'};opacity:${isPicked ? 1 : 0.72}">
               <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;flex-wrap:wrap">
                 <div>
                   <div style="font-weight:700">${onDot}${esc(c.character_name)} ${c.guild_name ? `<span style="color:var(--accent-text);font-size:12px">[${esc(c.guild_name)}]</span>` : ''} <span style="color:var(--muted);font-size:12px">(${esc(c.account_label)})${isMine ? ' · 내 캐릭터' : ''}</span></div>
-                  <div style="color:var(--muted);font-size:12px">${esc(c.nickname)}${c.character_class ? ' · ' + esc(c.character_class) : ''}${loc ? ` · ${isTownLocation(loc) ? '🏠 ' : '⚔ '}${esc(loc)}` : ''}</div>
+                  <div style="color:var(--muted);font-size:12px">${esc(c.nickname)}${c.character_class ? ' · ' + esc(c.character_class) : ''}${locText ? ` · ${esc(locText)}` : ''}</div>
                 </div>
                 <div style="text-align:right">
                   <div style="font-size:20px;font-weight:700">Lv ${c.level || '-'}</div>

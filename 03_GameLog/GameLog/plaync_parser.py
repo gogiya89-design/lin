@@ -103,22 +103,22 @@ def parse_character_list_payload(obj):
         name = next(
             (
                 str(keys[k]).strip()
-                for k in ("charactername", "charname", "name")
+                for k in ("charactername", "charname", "name", "nickname")
                 if isinstance(keys.get(k), str) and str(keys.get(k)).strip()
             ),
             "",
         )
-        level = _to_int(next((keys[k] for k in ("level", "charlevel") if k in keys), None))
+        level = _to_int(next((keys[k] for k in ("level", "charlevel", "lv") if k in keys), None))
         exp = _to_int(
             next(
                 (keys[k] for k in ("exp", "experience", "expvalue", "totalexp", "experiencepoint") if k in keys),
                 None,
             )
         )
-        if not name or level is None or exp is None:
-            continue
         char_id = str(keys.get("characterid") or keys.get("charid") or "").strip()
-        server_name = str(keys.get("servername") or "").strip()
+        server_name = str(keys.get("servername") or keys.get("worldname") or "").strip()
+        if not name or (level is None and not (char_id and server_name)):
+            continue
         dedup_key = char_id or f"{server_name}:{name}"
         if dedup_key in seen:
             continue
@@ -138,7 +138,7 @@ def parse_character_list_payload(obj):
                 "guild_name": str(keys.get("guildname") or "").strip(),
                 "level": level,
                 "exp_total": exp,
-                "adena": _to_int(keys.get("adena")),
+                "adena": _to_int(keys.get("adena") if "adena" in keys else keys.get("gold")),
                 "location": str(keys.get("location") or "").strip(),
                 "login_time": login_time,
                 "logout_time": logout_time,

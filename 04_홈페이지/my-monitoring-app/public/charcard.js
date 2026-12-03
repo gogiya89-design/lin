@@ -172,8 +172,9 @@
       .cc-track { height:10px; border-radius:5px; background:var(--surface-alt); border:1px solid var(--border); overflow:hidden; }
       .cc-fill { height:100%; }
       .cc-fill.hp { background:#e5484d; }
+      .cc-fill.hp.over { background:#22c55e; }
       .cc-fill.mp { background:#4c8df6; }
-      .cc-over { color:var(--accent-text); font-weight:700; }
+      .cc-over { color:var(--green-text); font-weight:700; }
       .cc-align { grid-column:1 / -1; }
       .cc-atrack { position:relative; height:10px; border-radius:5px; background:var(--surface-alt); border:1px solid var(--border); }
       .cc-atrack::before { content:''; position:absolute; left:50%; top:-3px; bottom:-3px; width:1px; background:var(--border-strong); }
@@ -222,17 +223,20 @@
   function gaugeNode(label, cls, parts) {
     if (!parts) return null;
     const valueText = parts.max ? `${fmt(parts.now)} / ${fmt(parts.max)}` : fmt(parts.now);
+    const overColor = cls === 'mp' ? 'color:#38bdf8' : '';
     const top = h('div', { className: 'cc-gauge-top' }, [
-      h('span', { text: label }),
+      h('span', {}, [
+        label,
+        parts.over > 0 ? h('span', { className: 'cc-over', style: overColor, text: ` (버프 +${fmt(parts.over)})` }) : null,
+      ]),
       h('span', {}, [
         h('b', { text: valueText }),
-        parts.over > 0 ? h('span', { className: 'cc-over', text: ` +${fmt(parts.over)}` }) : null,
       ]),
     ]);
     const track = h('div', {
       className: 'cc-track', role: 'progressbar', 'aria-label': label,
       'aria-valuemin': 0, 'aria-valuemax': parts.max || 0, 'aria-valuenow': parts.now ?? 0,
-    }, h('div', { className: `cc-fill ${cls}`, style: `width:${parts.fill.toFixed(1)}%` }));
+    }, h('div', { className: `cc-fill ${cls}${parts.over > 0 ? ' over' : ''}`, style: `width:${parts.fill.toFixed(1)}%` }));
     return h('div', {}, [top, track]);
   }
 

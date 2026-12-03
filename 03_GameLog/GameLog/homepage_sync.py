@@ -64,6 +64,7 @@ class HomepageSyncService:
         self._pending_snapshot_hashes: dict[str, str] = {}
         self._sub_character_hashes: dict[str, str] = {}
         self._pending_sub_character_hashes: dict[str, str] = {}
+        self._last_sub_full_sync_ts: float = 0.0
         self._hunt_session_hashes: dict[str, str] = {}
         self._pending_hunt_session_hashes: dict[str, str] = {}
         self._load_sync_state()
@@ -255,12 +256,29 @@ class HomepageSyncService:
         day_samples.sort(key=lambda p: p[0])
         first, last = day_samples[0][1], day_samples[-1][1]
         exp_delta = None
-        if (
-            first.get("level") == last.get("level")
-            and first.get("exp_percent") is not None
-            and last.get("exp_percent") is not None
-        ):
-            exp_delta = float(last["exp_percent"]) - float(first["exp_percent"])
+        pct_samples = [
+            s for _, s in day_samples
+            if s.get("level") is not None and s.get("exp_percent") is not None
+        ]
+        if len(pct_samples) >= 2:
+            total_pct = 0.0
+            valid_segments = 0
+            for prev_s, cur_s in zip(pct_samples, pct_samples[1:]):
+                try:
+                    lv0 = int(prev_s["level"])
+                    lv1 = int(cur_s["level"])
+                    p0 = float(prev_s["exp_percent"])
+                    p1 = float(cur_s["exp_percent"])
+                except Exception:
+                    continue
+                if lv1 == lv0:
+                    total_pct += (p1 - p0)
+                    valid_segments += 1
+                elif lv1 > lv0 and (lv1 - lv0) <= 5:
+                    total_pct += (100.0 - p0) + ((lv1 - lv0 - 1) * 100.0) + p1
+                    valid_segments += 1
+            if valid_segments > 0:
+                exp_delta = total_pct
         adena_delta = None
         if first.get("total_adena") is not None and last.get("total_adena") is not None:
             adena_delta = int(last["total_adena"]) - int(first["total_adena"])
@@ -747,6 +765,7 @@ class HomepageSyncService:
                     str(r.get("character_name") or ""),
                 )
             )
+            force_sub_resync = (time.time() - getattr(self, "_last_sub_full_sync_ts", 0.0)) >= 3600
             for row in eligible_subs[:5]:
                 nm = (row.get("character_name") or "").strip()
                 sub_row = {
@@ -771,7 +790,7 @@ class HomepageSyncService:
                 hash_input = dict(sub_row)
                 hash_input.pop("updated_at", None)
                 sub_hash = hashlib.sha256(json.dumps(hash_input, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
-                if self._sub_character_hashes.get(sub_key) != sub_hash:
+                if force_sub_resync or self._sub_character_hashes.get(sub_key) != sub_hash:
                     sub_characters.append(sub_row)
                     self._pending_sub_character_hashes[sub_key] = sub_hash
 
@@ -993,6 +1012,8 @@ class HomepageSyncService:
                     self._enchant_sent.add((ev.get("account_label", ""), ev.get("server_name", ""), ev.get("character_name", ""), ev.get("detected_at", ""), ev.get("item_name", ""), ev.get("result", "")))
                 self._snapshot_hashes.update(self._pending_snapshot_hashes)
                 self._sub_character_hashes.update(self._pending_sub_character_hashes)
+                if payload.get("sub_characters"):
+                    self._last_sub_full_sync_ts = time.time()
                 self._hunt_session_hashes.update(self._pending_hunt_session_hashes)
                 self._save_sync_state()
 
