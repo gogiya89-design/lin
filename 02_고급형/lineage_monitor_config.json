@@ -1,0 +1,138 @@
+{
+ "hp1_rect": null,
+ "hp2_rect": null,
+ "mp_rect": null,
+ "pet_area_rect": null,
+ "hp1_thresh": 40,
+ "hp2_thresh": 80,
+ "mp_thresh": 98,
+ "pet_thresh": 80,
+ "monster_rect": null,
+ "monster_dir": "",
+ "redblood_rect": null,
+ "redblood_dir": "",
+ "redblood_threshold": 68,
+ "redblood_count_threshold": 1,
+ "monster_threshold": 60,
+ "monster_count_threshold": 3,
+ "volume": 50,
+ "enable_hp1": false,
+ "enable_hp2": false,
+ "enable_mp": true,
+ "enable_pet": false,
+ "enable_monster": false,
+ "enable_redblood": false,
+ "interval_hp1": 0.5,
+ "interval_hp2": 0.5,
+ "interval_mp": 0.5,
+ "interval_pet": 2.0,
+ "interval_monster": 2.0,
+ "interval_redblood": 2.0,
+ "consecutive_hp1": 1,
+ "consecutive_hp2": 1,
+ "consecutive_mp": 1,
+ "consecutive_pet": 2,
+ "consecutive_monster": 1,
+ "consecutive_redblood": 1,
+ "alarm_hp1": false,
+ "alarm_hp2": false,
+ "alarm_mp": true,
+ "alarm_pet": false,
+ "alarm_monster": false,
+ "alarm_redblood": false,
+ "alarm_on_disconnect": true,
+ "preview_show_regions": true,
+ "gamelog_dir": "",
+ "homepage_upload_token": "22767195acb960b5f1c1030f3b2e81b01647e9e1551af283",
+ "homepage_auto_sync": true,
+ "config_version": 4,
+ "sources": [
+  {
+   "id": "w1",
+   "name": "감시 창 1",
+   "hwnd": 724380,
+   "title": "Lineage Classic - 26.12.02.2003 [LIVE] - Login [QCTKUGPF0N2A@plaync.com]",
+   "cls": "GLFW30",
+   "pid": 26732,
+   "exe": "LC.exe",
+   "account_label": "미지정",
+   "rects": {
+    "hp1_rect": [
+     343,
+     961,
+     341,
+     25
+    ],
+    "pet_area_rect": [
+     307,
+     147,
+     1050,
+     638
+    ]
+   },
+   "rect_sizes": {
+    "hp1_rect": [
+     1563,
+     1202
+    ],
+    "pet_area_rect": [
+     1563,
+     1202
+    ]
+   }
+  },
+  {
+   "id": "w2",
+   "name": "감시 창 2",
+   "hwnd": 1970156,
+   "title": "Lineage Classic - 26.12.02.2003 [LIVE] - Login [purple20260311@gmail.com]",
+   "cls": "GLFW30",
+   "pid": 13780,
+   "exe": "LC.exe",
+   "account_label": "미지정",
+   "rects": {
+    "hp2_rect": [
+     283,
+     790,
+     280,
+     31
+    ],
+    "mp_rect": [
+     670,
+     795,
+     266,
+     20
+    ],
+    "pet_area_rect": [
+     99,
+     114,
+     1056,
+     593
+    ]
+   },
+   "rect_sizes": {
+    "hp2_rect": [
+     1282,
+     992
+    ],
+    "mp_rect": [
+     1282,
+     992
+    ],
+    "pet_area_rect": [
+     1282,
+     992
+    ]
+   }
+  }
+ ],
+ "feature_sources": {
+  "hp1": "w1",
+  "hp2": "w2",
+  "mp": "w2",
+  "pet": "w2",
+  "monster": null,
+  "redblood": null
+ },
+ "buff_minutes": 20
+}
