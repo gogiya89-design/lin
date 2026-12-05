@@ -578,7 +578,8 @@
       flex: none;
     }
     .online-dot.is-on { background: #22c55e; box-shadow: 0 0 6px rgba(34, 197, 94, 0.7); }
-    .online-dot.is-stale { background: #f59e0b; box-shadow: 0 0 6px rgba(245, 158, 11, 0.65); }
+    .online-dot.is-rest { background: #f59e0b; box-shadow: 0 0 6px rgba(245, 158, 11, 0.6); }
+    .online-dot.is-stale { background: transparent; border: 2px dashed #eab308; box-sizing: border-box; }
     .online-dot.is-off { background: var(--muted); opacity: 0.55; }
     .loc-pill {
       display: inline-flex;
@@ -592,7 +593,7 @@
     }
     .loc-pill.is-town { background: rgba(245, 158, 11, 0.14); color: var(--accent-text); border-color: rgba(245, 158, 11, 0.35); }
     .loc-pill.is-hunt { background: rgba(34, 197, 94, 0.14); color: var(--green-text); border-color: rgba(34, 197, 94, 0.35); }
-    .loc-pill.is-stale { background: rgba(245, 158, 11, 0.1); color: var(--accent-text); border-color: rgba(245, 158, 11, 0.28); }
+    .loc-pill.is-stale { background: rgba(234, 179, 8, 0.1); color: #facc15; border: 1px dashed rgba(234, 179, 8, 0.5); }
     .loc-pill.is-guild { color: var(--accent-text); border-color: rgba(251, 191, 36, 0.32); background: rgba(251, 191, 36, 0.08); }
     .loc-pill.is-off { color: var(--muted); background: rgba(148, 163, 184, 0.08); }
     .item-chip {
@@ -2868,6 +2869,19 @@
     }
 
     const STALE_STATUS_MINUTES = 25;
+    const STALE_OFFLINE_EXTRA_MINUTES = 30;
+    const OFFLINE_UNCOLLECTED_MINUTES = STALE_STATUS_MINUTES + STALE_OFFLINE_EXTRA_MINUTES;
+
+    function formatElapsedAgo(minsAgo) {
+      if (minsAgo == null || !Number.isFinite(Number(minsAgo))) return '';
+      const total = Math.max(0, Math.floor(Number(minsAgo)));
+      if (total < 60) return `${total}분 전`;
+      const days = Math.floor(total / 1440);
+      const hours = Math.floor((total % 1440) / 60);
+      const mins = total % 60;
+      if (days > 0) return hours > 0 ? `${days}일 ${hours}시간 전` : `${days}일 전`;
+      return mins > 0 ? `${hours}시간 ${mins}분 전` : `${hours}시간 전`;
+    }
 
     function evaluateCharacterActivityState(r, sessions = [], nowMs = Date.now()) {
       const locRaw = String(r?.current_location || r?.hunt_location || '').trim();
@@ -2890,15 +2904,22 @@
       const recentExpUp = hasOpenSession || (hasExpRate && !isTown);
 
       let kind = 'unknown';
+      let isUncollected = false;
       let onlineLabel = '상태 미확인';
       let dotClass = 'is-off';
       let pillClass = 'is-off';
       if (isOnlineFlag === 0) {
         kind = 'offline';
         onlineLabel = '오프라인';
+      } else if (isOnlineFlag === 1 && minsAgo != null && minsAgo > OFFLINE_UNCOLLECTED_MINUTES) {
+        kind = 'offline';
+        isUncollected = true;
+        onlineLabel = `오프라인 / 미수집 (${formatElapsedAgo(minsAgo)})`;
+        dotClass = 'is-off';
+        pillClass = 'is-off';
       } else if (isOnlineFlag === 1 && minsAgo != null && minsAgo > STALE_STATUS_MINUTES) {
         kind = 'stale';
-        onlineLabel = `확인 지연 (${Math.floor(minsAgo)}분 전)`;
+        onlineLabel = `확인 지연 (${formatElapsedAgo(minsAgo)})`;
         dotClass = 'is-stale';
         pillClass = 'is-stale';
       } else if (isOnlineFlag === 1) {
@@ -2909,14 +2930,18 @@
       }
 
       let activityKind = 'offline';
-      let activityLabel = '미접속';
+      let activityLabel = isUncollected ? '오프라인 / 미수집' : '미접속';
       if (kind === 'online') {
-        if ((minsAgo == null || minsAgo <= 15) && recentExpUp) {
+        if ((minsAgo == null || minsAgo <= 15) && recentExpUp && !isTown) {
           activityKind = 'hunt';
           activityLabel = '사냥중';
+          dotClass = 'is-on';
+          pillClass = 'is-hunt';
         } else {
           activityKind = 'rest';
           activityLabel = '휴식중';
+          dotClass = 'is-rest';
+          pillClass = 'is-town';
         }
       } else if (kind === 'stale') {
         activityKind = 'stale';
@@ -2926,12 +2951,12 @@
       let locBadgeText = '';
       let locPillClass = 'is-off';
       if (loc) {
-        if (isTown) {
+        if (kind === 'offline') {
+          locBadgeText = isUncollected ? `📍 ${loc} (미수집)` : `📍 ${loc} (미접속)`;
+          locPillClass = 'is-off';
+        } else if (isTown) {
           locBadgeText = `🏠 ${loc}`;
           locPillClass = 'is-town';
-        } else if (kind === 'offline') {
-          locBadgeText = `📍 ${loc} (미접속)`;
-          locPillClass = 'is-off';
         } else if (kind === 'stale') {
           locBadgeText = `📍 ${loc} (최근 위치)`;
           locPillClass = 'is-stale';
@@ -2952,6 +2977,7 @@
       const locBadgeHtml = loc ? `<span class="loc-pill ${locPillClass}">${escHtml(locBadgeText)}</span>` : '';
       return {
         kind,
+        isUncollected,
         activityKind,
         activityLabel,
         onlineLabel,
@@ -3092,6 +3118,9 @@
 
     window.LinStatus = {
       STALE_STATUS_MINUTES,
+      STALE_OFFLINE_EXTRA_MINUTES,
+      OFFLINE_UNCOLLECTED_MINUTES,
+      formatElapsedAgo,
       isTownLocation,
       evaluateCharacterActivityState,
       build24hActivitySlots,
@@ -5539,25 +5568,23 @@
         </div>
       `).join('') : '<div class="empty-state">성장 기록 없음</div>';
 
-      // Summary 3: Unified 4-stage Hunt / Rest / Stale / Offline
+      // Summary 3: Unified Hunt / Rest / Stale (25~55m) / Offline-Uncollected (>55m)
       $('#recordsHuntSummary').innerHTML = mains.length ? mains.map((r) => {
         const st = evaluateCharacterActivityState(r, cachedMySessions, now);
         const location = st.loc;
-        const minsAgo = st.minsAgo;
-        const recentExpUp = st.recentExpUp;
-        let label = '미접속';
+        let label = st.isUncollected ? st.onlineLabel : '미접속';
         let color = 'var(--muted)';
-        if (r.is_online === 1) {
-          if (minsAgo != null && minsAgo <= 15 && recentExpUp) {
+        if (st.kind === 'online') {
+          if (st.activityKind === 'hunt') {
             label = `사냥중${location ? ` · ${location}` : ''}`;
             color = 'var(--green-text)';
-          } else if (minsAgo != null && minsAgo > STALE_STATUS_MINUTES) {
-            label = `확인 지연 (${Math.floor(minsAgo)}분 전)${location ? ` · ${location}` : ''}`;
-            color = 'var(--accent-text)';
           } else {
             label = `휴식중${location ? ` · ${location}` : ''}`;
             color = 'var(--accent-text)';
           }
+        } else if (st.kind === 'stale') {
+          label = `${st.onlineLabel}${location ? ` · ${location}` : ''}`;
+          color = '#facc15';
         }
         return `<div class="records-state-line"><span><b>${esc(r.character_name)}</b> <small style="color:var(--muted)">${esc(r.account_label || '계정1')}</small></span><b style="color:${color}">${esc(label)}</b></div>`;
       }).join('') : '<div class="empty-state">상태 기록 없음</div>';

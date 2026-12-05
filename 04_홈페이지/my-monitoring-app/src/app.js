@@ -2550,7 +2550,9 @@ export function createApiRouter() {
       const loc = String(s.hunt_location || '').trim();
       const orig = String(s.original_location || '').trim();
       const edited = Number(s.location_edited || 0) === 1;
-      const isTownEligible = isTownLocation(loc) || (edited && isTownLocation(orig));
+      const durMin = Number(s.duration_minutes ?? 0);
+      const isShortTownBoundary = isTownLocation(loc) && durMin <= 20;
+      const isTownEligible = isShortTownBoundary || (edited && isTownLocation(orig));
       const ctx = ctxByKey.get(`${s.user_id}||${s.account_label || '계정1'}||${s.server_name || ''}||${s.character_name || ''}`);
       const startMs = Date.parse(s.started_at || '');
       const hasRecentHunt = Boolean(
@@ -4765,11 +4767,13 @@ export function createApiRouter() {
       .bind(...params);
 
     const { results } = await stmt.all();
-    const locations = (results || []).map((r) => {
-      const minutes = Number(r.total_minutes || 0);
-      const hours = minutes / 60;
-      return {
-        location: r.hunt_location || '(미지정)',
+    const locations = (results || [])
+      .filter((r) => !isTownLocation(r.hunt_location || ''))
+      .map((r) => {
+        const minutes = Number(r.total_minutes || 0);
+        const hours = minutes / 60;
+        return {
+          location: r.hunt_location || '(미지정)',
         sessions: Number(r.sessions || 0),
         total_minutes: minutes,
         total_hours: Math.round(hours * 10) / 10,

@@ -57,11 +57,13 @@
   let _myChars = [];
   let _candleMinutes = 60;
   let _candleDays = 7;
+  let _candleViewMode = 'both';
   let _dailySpan = 30;
   let _selectedDay = '';
   let _highlightedSessionId = null;
   let _ledgerPeriod = 'today';
   let _ledgerMode = 'all';
+  let _ledgerOpen = false;
   let _battleMyKey = '';
   let _battleOppKey = '';
   let _battlePinnedOpp = null;
@@ -572,14 +574,26 @@
     }
   }
 
+  const isPureOrLegacyTownSession = (h) => {
+    const loc = String(h?.hunt_location || h?.location || '').trim();
+    if (!loc || !isTownLocation(loc)) return false;
+    if (Number(h?.location_edited || 0) === 1) return false;
+    const dur = Number(h?.duration_minutes || 0);
+    const expPct = Number(h?.exp_gain_percent ?? 0);
+    const expAbs = Number(h?.exp_gained ?? h?.exp_gain ?? 0);
+    const hasExpGain = expPct > 0 || expAbs > 0 || Number(h?.exp_per_hour || 0) > 0;
+    return !hasExpGain || dur > 20;
+  };
+
   function renderRecentHuntSegments(sessions, opts = {}) {
     const selectedDay = String(opts.selectedDay || '').trim();
     const highlightedId = opts.highlightedId != null ? String(opts.highlightedId) : '';
     const maxCount = selectedDay ? 24 : (opts.maxCount || 4);
+    const visibleSessions = (sessions || []).filter((h) => h.started_at && !isPureOrLegacyTownSession(h));
     const title = selectedDay
-      ? `⚔ ${selectedDay} 사냥 구간 · 위험도 (${(sessions || []).length}건)`
+      ? `⚔ ${selectedDay} 사냥 구간 · 위험도 (${visibleSessions.length}건)`
       : `⚔ 최근 사냥 구간 요약 (최대 ${maxCount}개)`;
-    const rows = (sessions || []).filter((h) => h.started_at).slice(0, maxCount);
+    const rows = visibleSessions.slice(0, maxCount);
     if (!rows.length) {
       return `
         <div style="background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:12px;margin-top:14px">
@@ -613,9 +627,10 @@
       const pctPerH = h.percent_per_hour != null
         ? Number(h.percent_per_hour)
         : (hrs > 0 && h.exp_gain_percent != null ? Number(h.exp_gain_percent) / hrs : null);
+      const isAutoMerged = Boolean(h.auto_merged) || (String(h.note || '').includes('경계 자동 결합'));
       const editedBadge = Number(h.location_edited) === 1
-        ? ` <span style="font-size:10px;padding:1px 6px;border-radius:10px;background:rgba(245,158,11,0.16);color:var(--accent-text);border:1px solid rgba(245,158,11,0.35)" title="${esc(h.original_location ? '기존: ' + h.original_location : '마을 기록에서 수정됨')}">(수정)</span>`
-        : '';
+        ? ` <span style="font-size:10px;padding:1px 6px;border-radius:10px;background:rgba(245,158,11,0.16);color:var(--accent-text);border:1px solid rgba(245,158,11,0.35)" title="${esc(h.original_location ? '기존: ' + h.original_location : '마을 기록에서 수정됨')}">${isAutoMerged ? '(보정)' : '(수정)'}</span>`
+        : (isAutoMerged ? ` <span style="font-size:10px;padding:1px 6px;border-radius:10px;background:rgba(34,197,94,0.14);color:var(--green-text);border:1px solid rgba(34,197,94,0.35)" title="마을 경계 10분 경험치 상승이 인접 사냥터에 자동 결합됨">(보정)</span>` : '');
       const risk = riskMeta(h);
       const minHp = h.min_hp_pct != null ? `최저 HP ${Number(h.min_hp_pct).toFixed(1)}%` : '';
       const editableList = Array.isArray(h.editable_locations) ? h.editable_locations : [];
@@ -744,7 +759,7 @@
     `;
   }
 
-  function buildLedgerHtml(samples) {
+  function buildLedgerHtml(samples, selectedDay = '') {
     const sorted = (samples || [])
       .map((s) => ({ ...s, _ms: new Date(s.captured_at).getTime() }))
       .filter((s) => Number.isFinite(s._ms))
@@ -777,18 +792,20 @@
     const now = new Date();
     let startMs = null;
     let endMs = null;
-    if (_ledgerPeriod === 'today') {
-      const d = new Date(now);
-      d.setHours(0, 0, 0, 0);
-      startMs = d.getTime();
-    } else if (_ledgerPeriod === 'yesterday') {
-      const d = new Date(now);
-      d.setDate(d.getDate() - 1);
-      d.setHours(0, 0, 0, 0);
-      startMs = d.getTime();
-      endMs = startMs + 86400_000 - 1;
-    } else if (_ledgerPeriod === '7d') {
-      startMs = now.getTime() - 7 * 86400_000;
+    if (!selectedDay) {
+      if (_ledgerPeriod === 'today') {
+        const d = new Date(now);
+        d.setHours(0, 0, 0, 0);
+        startMs = d.getTime();
+      } else if (_ledgerPeriod === 'yesterday') {
+        const d = new Date(now);
+        d.setDate(d.getDate() - 1);
+        d.setHours(0, 0, 0, 0);
+        startMs = d.getTime();
+        endMs = startMs + 86400_000 - 1;
+      } else if (_ledgerPeriod === '7d') {
+        startMs = now.getTime() - 7 * 86400_000;
+      }
     }
 
     const filtered = rows.filter((r) => (!startMs || r._ms >= startMs) && (!endMs || r._ms <= endMs));
@@ -867,17 +884,21 @@
     view.reverse();
     const recentView = view.slice(0, 60);
 
+    const dayBadge = selectedDay
+      ? `<span style="font-size:11px;padding:2px 7px;border-radius:10px;background:rgba(251,191,36,0.14);color:#fbbf24;border:1px solid rgba(251,191,36,0.35);margin-left:6px">${esc(selectedDay)} 연동</span>`
+      : '';
     return `
-      <div style="background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:12px;margin-top:14px">
-        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
-          <div>
-            <div style="font-size:13px;font-weight:700">📒 시간별 성장 · 재산 변동 기록 (${recentView.length}건 · PC 대시보드 동일 · 추가 서버 부하 없음)</div>
-            <div style="font-size:11px;color:var(--muted)">이미 불러온 샘플 표본으로 브라우저에서 계산되며 무변화 구간은 자동으로 묶어 표시합니다.</div>
-          </div>
+      <details data-ledger-details="1"${_ledgerOpen || selectedDay ? ' open' : ''} style="border-top:1px solid var(--border);margin-top:12px;padding-top:10px">
+        <summary style="cursor:pointer;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;list-style:none;font-size:13px;font-weight:700">
+          <span>📒 시간별 성장 · 재산 변동 기록 (${recentView.length}건)${dayBadge}</span>
+          <span style="font-size:11px;color:var(--muted);font-weight:400">클릭하여 펼치기 / 접기 · 무변화 구간 자동 묶음</span>
+        </summary>
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin:10px 0">
+          <div style="font-size:11px;color:var(--muted)">${selectedDay ? `${esc(selectedDay)} 하루 동안의 표본 기준 (추가 서버 부하 없음)` : '이미 불러온 표본으로 계산되며 무변화 구간은 자동으로 묶어 표시합니다.'}</div>
           <div style="display:flex;gap:6px;flex-wrap:wrap">
-            ${[['today','오늘'],['yesterday','전날'],['7d','7일'],['all','전체']].map(([p,lbl]) =>
+            ${!selectedDay ? [['today','오늘'],['yesterday','전날'],['7d','7일'],['all','전체']].map(([p,lbl]) =>
               `<button type="button" data-ledger-period="${p}" class="btn btn-sm ${_ledgerPeriod===p?'btn-primary':'btn-secondary'}">${lbl}</button>`
-            ).join('')}
+            ).join('') : ''}
             ${[['all','전체 변동'],['xp','경험치 변화 기준']].map(([m,lbl]) =>
               `<button type="button" data-ledger-mode="${m}" class="btn btn-sm ${_ledgerMode===m?'btn-primary':'btn-secondary'}">${lbl}</button>`
             ).join('')}
@@ -923,7 +944,7 @@
             </table>
           </div>
         ` : '<div style="color:var(--muted);font-size:12px;padding:10px 0">선택한 기간에 기록된 변동 내역이 없습니다.</div>'}
-      </div>
+      </details>
     `;
   }
 
@@ -1052,26 +1073,51 @@
         </div>
       `;
 
-      html += renderDailySummaryStrip(charDaily, _dailySpan, _selectedDay);
+      const candleStepLbl = effectiveCandleMin === 1440 ? '1일' : effectiveCandleMin === 60 ? '1시간' : `${effectiveCandleMin}분`;
+      const showXpCandle = _candleViewMode === 'both' || _candleViewMode === 'xp';
+      const showAdenaCandle = _candleViewMode === 'both' || _candleViewMode === 'adena';
+      const xpCardHtml = showXpCandle ? `
+        <div style="background:var(--surface-alt);border:1px solid var(--border);border-radius:9px;padding:10px 12px">
+          <div style="font-size:13px;font-weight:700">📈 경험치 추이 · ${_selectedDay ? `${esc(_selectedDay)} · ` : ''}${esc(candleStepLbl)} 캔들</div>
+          <div style="font-size:11px;color:var(--muted);margin:3px 0 8px">현재 Lv.${rec.level ?? '-'} · ${rec.exp_percent != null ? Number(rec.exp_percent).toFixed(4) + '%' : '-'} · 표본 ${samples.length}건</div>
+          <div style="overflow-x:auto">${drawCandlesSvg(xpCandles, 'xp', effectiveCandleMin)}</div>
+        </div>
+      ` : '';
+      const adenaCardHtml = showAdenaCandle ? `
+        <div style="background:var(--surface-alt);border:1px solid var(--border);border-radius:9px;padding:10px 12px">
+          <div style="font-size:13px;font-weight:700">🪙 아데나 총액 추이 · ${_selectedDay ? `${esc(_selectedDay)} · ` : ''}${esc(candleStepLbl)} 캔들</div>
+          <div style="font-size:11px;color:var(--muted);margin:3px 0 8px">총 ${fmt(rec.total_adena)} (인벤 ${fmt(rec.inven_adena)} / 창고 ${fmt(rec.warehouse_adena)})</div>
+          <div style="overflow-x:auto">${drawCandlesSvg(adenaCandles, 'adena', effectiveCandleMin)}</div>
+        </div>
+      ` : '';
+
+      html += `
+        <div style="background:var(--bg);border:1px solid var(--border);border-radius:12px;padding:14px;margin-bottom:16px">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid var(--border)">
+            <div>
+              <div style="font-size:15px;font-weight:700">📊 성장 · 자산 통합 요약</div>
+              <div style="font-size:11px;color:var(--muted)">일별 요약에서 날짜를 클릭하면 아래 1시간 캔들·변동 기록·타임라인·사냥 구간이 함께 연동됩니다.</div>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+              <span style="font-size:11px;color:var(--muted)">캔들 보기</span>
+              ${[['both','동시 보기(2단)'],['xp','경험치'],['adena','아데나']].map(([mode,lbl]) =>
+                `<button type="button" data-p2-cview="${mode}" class="btn btn-sm ${_candleViewMode===mode?'btn-primary':'btn-secondary'}">${lbl}</button>`
+              ).join('')}
+            </div>
+          </div>
+          ${renderDailySummaryStrip(charDaily, _dailySpan, _selectedDay)}
+          <div style="display:grid;grid-template-columns:${_candleViewMode === 'both' ? 'repeat(auto-fit,minmax(320px,1fr))' : '1fr'};gap:12px">
+            ${xpCardHtml}
+            ${adenaCardHtml}
+          </div>
+          <div id="phase2LedgerBox">${buildLedgerHtml(samples, _selectedDay)}</div>
+        </div>
+      `;
+
       html += render24hActivityTimeline(allSamples, allSessions, rec, {
         selectedDay: _selectedDay,
         highlightRange,
       });
-
-      html += `
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px;margin-bottom:16px">
-          <div style="background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:12px">
-            <div style="font-size:14px;font-weight:700">📈 경험치 추이 · ${_selectedDay ? `${esc(_selectedDay)} · ` : ''}${esc(effectiveCandleMin === 1440 ? '1일' : effectiveCandleMin === 60 ? '1시간' : `${effectiveCandleMin}분`)} 캔들</div>
-            <div style="font-size:11px;color:var(--muted);margin:3px 0 8px">현재 Lv.${rec.level ?? '-'} · ${rec.exp_percent != null ? Number(rec.exp_percent).toFixed(4) + '%' : '-'} · 표본 ${samples.length}건</div>
-            <div style="overflow-x:auto">${drawCandlesSvg(xpCandles, 'xp', effectiveCandleMin)}</div>
-          </div>
-          <div style="background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:12px">
-            <div style="font-size:14px;font-weight:700">🪙 아데나 총액 추이 · ${_selectedDay ? `${esc(_selectedDay)} · ` : ''}${esc(effectiveCandleMin === 1440 ? '1일' : effectiveCandleMin === 60 ? '1시간' : `${effectiveCandleMin}분`)} 캔들</div>
-            <div style="font-size:11px;color:var(--muted);margin:3px 0 8px">총 ${fmt(rec.total_adena)} (인벤 ${fmt(rec.inven_adena)} / 창고 ${fmt(rec.warehouse_adena)})</div>
-            <div style="overflow-x:auto">${drawCandlesSvg(adenaCandles, 'adena', effectiveCandleMin)}</div>
-          </div>
-        </div>
-      `;
 
       html += renderRecentHuntSegments(sessions, {
         selectedDay: _selectedDay,
@@ -1112,8 +1158,6 @@
         </div>
       `;
 
-      html += `<div id="phase2LedgerBox">${buildLedgerHtml(samples)}</div>`;
-
       el.innerHTML = html;
       el.querySelectorAll('[data-p2-days]').forEach((b) => {
         b.onclick = () => {
@@ -1125,6 +1169,9 @@
       });
       el.querySelectorAll('[data-p2-min]').forEach((b) => {
         b.onclick = () => { _candleMinutes = Number(b.dataset.p2Min); renderCandlesAndActivity(); };
+      });
+      el.querySelectorAll('[data-p2-cview]').forEach((b) => {
+        b.onclick = () => { _candleViewMode = b.dataset.p2Cview || 'both'; renderCandlesAndActivity(); };
       });
       el.querySelectorAll('[data-p2-span]').forEach((b) => {
         b.onclick = () => { _dailySpan = Number(b.dataset.p2Span); renderCandlesAndActivity(); };
@@ -1176,17 +1223,23 @@
       const bindLedgerEvents = () => {
         const box = document.getElementById('phase2LedgerBox');
         if (!box) return;
+        const det = box.querySelector('[data-ledger-details]');
+        if (det) {
+          det.ontoggle = () => { _ledgerOpen = det.open; };
+        }
         box.querySelectorAll('[data-ledger-period]').forEach((b) => {
           b.onclick = () => {
             _ledgerPeriod = b.dataset.ledgerPeriod;
-            box.innerHTML = buildLedgerHtml(samples);
+            _ledgerOpen = true;
+            box.innerHTML = buildLedgerHtml(samples, _selectedDay);
             bindLedgerEvents();
           };
         });
         box.querySelectorAll('[data-ledger-mode]').forEach((b) => {
           b.onclick = () => {
             _ledgerMode = b.dataset.ledgerMode;
-            box.innerHTML = buildLedgerHtml(samples);
+            _ledgerOpen = true;
+            box.innerHTML = buildLedgerHtml(samples, _selectedDay);
             bindLedgerEvents();
           };
         });

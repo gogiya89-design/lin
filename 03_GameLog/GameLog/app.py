@@ -1488,7 +1488,8 @@ def annotate_hunt_sessions_editability(sessions, samples):
         loc = str(h.get("location") or "").strip()
         orig = str(h.get("original_location") or "").strip()
         edited = bool(h.get("location_edited"))
-        is_town_eligible = is_town_location(loc) or (edited and is_town_location(orig))
+        dur_min = float(h.get("duration_minutes") or 0)
+        is_town_eligible = (is_town_location(loc) and dur_min <= 20) or (edited and is_town_location(orig))
         start_dt = _parse_iso_dt(h.get("started_at"))
         has_recent_hunt = False
         if start_dt is not None and non_town_points:
@@ -1574,41 +1575,67 @@ def record_progress(page_text=''):
                 if not active:
                     effective_loc = api_loc
                     reopened = False
+                    orig_town_loc = ""
+                    now_dt = _parse_iso_dt(now)
+                    prev_dt = _parse_iso_dt(prev[0])
+                    gap_mins = (now_dt - prev_dt).total_seconds() / 60 if (now_dt and prev_dt) else 10
                     if not api_loc or is_town_location(api_loc):
                         recent_loc = find_recent_hunt_location(c, prev[0], now, max_minutes=20, character_key=char_key)
                         if recent_loc:
+                            orig_town_loc = api_loc if (api_loc and is_town_location(api_loc)) else ""
                             effective_loc = recent_loc
-                            # 바로 10~15분 전 같은 사냥터 세션이 종료됐었다면 해당 사냥터 세션과 다시 묶음
+                            # 바로 20분 이내 같은 사냥터 세션이 종료됐었다면 경계 10분 경험치를 직전 사냥터와 자동 결합
                             last_closed = c.execute(
-                                "SELECT id,started_at,ended_at,start_level,start_exp,start_percent,location FROM hunt_sessions "
+                                "SELECT id,started_at,ended_at,start_level,start_exp,start_percent,location,original_location FROM hunt_sessions "
                                 "WHERE ended_at IS NOT NULL AND character_key=? AND COALESCE(editor_hidden, 0) = 0 ORDER BY id DESC LIMIT 1", (char_key,)
                             ).fetchone()
                             if last_closed and (last_closed[6] or '').strip() == recent_loc:
-                                prev_dt = _parse_iso_dt(prev[0])
                                 lc_end_dt = _parse_iso_dt(last_closed[2])
-                                if prev_dt and lc_end_dt and abs((prev_dt - lc_end_dt).total_seconds()) <= 900:
+                                if prev_dt and lc_end_dt and abs((prev_dt - lc_end_dt).total_seconds()) <= 1200 and gap_mins <= 20:
                                     lc_start_dt = _parse_iso_dt(last_closed[1])
-                                    now_dt = _parse_iso_dt(now)
                                     mins = max(1, (now_dt - lc_start_dt).total_seconds() / 60) if (now_dt and lc_start_dt) else 10
                                     gained = max(0, m['exp_total'] - (last_closed[4] or prev[2]))
                                     pg = (m['exp_percent'] - last_closed[5]) if m['exp_percent'] is not None and last_closed[5] is not None and m['level'] == last_closed[3] else None
                                     pph = (pg / (mins / 60)) if pg is not None else None
+                                    kept_orig = (last_closed[7] or '').strip() or orig_town_loc
                                     c.execute(
-                                        "UPDATE hunt_sessions SET ended_at=NULL,last_gain_at=?,end_level=?,end_exp=?,exp_gained=?,duration_minutes=?,exp_per_hour=?,status='사냥 중',end_percent=?,percent_gained=?,percent_per_hour=? WHERE id=?",
-                                        (now, m['level'], m['exp_total'], gained, mins, gained / (mins / 60), m['exp_percent'], pg, pph, last_closed[0]),
+                                        "UPDATE hunt_sessions SET ended_at=NULL,last_gain_at=?,end_level=?,end_exp=?,exp_gained=?,duration_minutes=?,exp_per_hour=?,status='사냥 중',end_percent=?,percent_gained=?,percent_per_hour=?,original_location=? WHERE id=?",
+                                        (now, m['level'], m['exp_total'], gained, mins, gained / (mins / 60), m['exp_percent'], pg, pph, kept_orig, last_closed[0]),
                                     )
                                     reopened = True
+                    elif api_loc and not is_town_location(api_loc) and gap_mins <= 20:
+                        # 직전 종료된 세션이 20분 이내 짧은 마을 경계(<=20분)였다면 새 사냥터에 자동 결합
+                        last_closed = c.execute(
+                            "SELECT id,started_at,ended_at,start_level,start_exp,start_percent,location,duration_minutes FROM hunt_sessions "
+                            "WHERE ended_at IS NOT NULL AND character_key=? AND COALESCE(editor_hidden, 0) = 0 ORDER BY id DESC LIMIT 1", (char_key,)
+                        ).fetchone()
+                        if last_closed and is_town_location(last_closed[6] or '') and float(last_closed[7] or 0) <= 20:
+                            lc_end_dt = _parse_iso_dt(last_closed[2])
+                            if prev_dt and lc_end_dt and abs((prev_dt - lc_end_dt).total_seconds()) <= 1200:
+                                lc_start_dt = _parse_iso_dt(last_closed[1])
+                                mins = max(1, (now_dt - lc_start_dt).total_seconds() / 60) if (now_dt and lc_start_dt) else 10
+                                gained = max(0, m['exp_total'] - (last_closed[4] or prev[2]))
+                                pg = (m['exp_percent'] - last_closed[5]) if m['exp_percent'] is not None and last_closed[5] is not None and m['level'] == last_closed[3] else None
+                                pph = (pg / (mins / 60)) if pg is not None else None
+                                c.execute(
+                                    "UPDATE hunt_sessions SET ended_at=NULL,last_gain_at=?,end_level=?,end_exp=?,exp_gained=?,duration_minutes=?,exp_per_hour=?,status='사냥 중',location=?,auto_location=1,original_location=?,end_percent=?,percent_gained=?,percent_per_hour=? WHERE id=?",
+                                    (now, m['level'], m['exp_total'], gained, mins, gained / (mins / 60), api_loc, (last_closed[6] or '').strip(), m['exp_percent'], pg, pph, last_closed[0]),
+                                )
+                                reopened = True
                     if not reopened:
-                        try:
-                            initial_minutes = max(1, (datetime.fromisoformat(now) - datetime.fromisoformat(prev[0])).total_seconds() / 60)
-                        except Exception:
-                            initial_minutes = 10
+                        # 샘플 공백이 20분을 초과한 경우 공백 전체를 사냥 시간으로 잡지 않고 10분으로 캡핑
+                        if gap_mins > 20 and now_dt is not None:
+                            effective_start_iso = (now_dt - timedelta(minutes=10)).isoformat(timespec="seconds")
+                            initial_minutes = 10.0
+                        else:
+                            effective_start_iso = prev[0]
+                            initial_minutes = max(1.0, gap_mins)
                         pg = (m['exp_percent'] - prev[3]) if m['exp_percent'] is not None and prev[3] is not None and m['level'] == prev[1] else None
                         pph = (pg / (initial_minutes / 60)) if pg is not None else None
                         auto_loc_flag = 1 if effective_loc else 0
                         c.execute(
-                            "INSERT INTO hunt_sessions(started_at,last_gain_at,start_level,end_level,start_exp,end_exp,exp_gained,duration_minutes,exp_per_hour,status,location,auto_location,start_percent,end_percent,percent_gained,percent_per_hour,character_key) VALUES(?,?,?,?,?,?,?,?,?,'사냥 중',?,?,?,?,?,?,?)",
-                            (prev[0], now, prev[1], m['level'], prev[2], m['exp_total'], delta, initial_minutes, delta / (initial_minutes / 60), effective_loc, auto_loc_flag, prev[3], m['exp_percent'], pg, pph, char_key),
+                            "INSERT INTO hunt_sessions(started_at,last_gain_at,start_level,end_level,start_exp,end_exp,exp_gained,duration_minutes,exp_per_hour,status,location,auto_location,original_location,start_percent,end_percent,percent_gained,percent_per_hour,character_key) VALUES(?,?,?,?,?,?,?,?,?,'사냥 중',?,?,?,?,?,?,?,?)",
+                            (effective_start_iso, now, prev[1], m['level'], prev[2], m['exp_total'], delta, initial_minutes, delta / (initial_minutes / 60), effective_loc, auto_loc_flag, orig_town_loc, prev[3], m['exp_percent'], pg, pph, char_key),
                         )
                 else:
                     start_dt = datetime.fromisoformat(active[1])
@@ -1619,6 +1646,7 @@ def record_progress(page_text=''):
                     pph = (pg / (mins / 60)) if pg is not None else None
                     cur_loc = (active[9] or '').strip()
                     cur_auto = int(active[10] or 0)
+                    merged_orig = None
                     if cur_loc and not is_town_location(cur_loc):
                         # 이미 사냥터가 기록된 상태에서 경험치가 올랐다면 마을 스냅샷(잠시 귀환)으로 덮어쓰지 않음
                         if api_loc and not is_town_location(api_loc) and cur_auto == 1:
@@ -1626,30 +1654,35 @@ def record_progress(page_text=''):
                         else:
                             next_loc, next_auto = cur_loc, cur_auto
                     elif api_loc and not is_town_location(api_loc) and (not cur_loc or cur_auto == 1):
+                        if cur_loc and is_town_location(cur_loc):
+                            merged_orig = cur_loc
                         next_loc, next_auto = api_loc, 1
                     elif (not api_loc or is_town_location(api_loc)) and (not cur_loc or cur_auto == 1):
                         recent_loc = find_recent_hunt_location(c, active[1], now, max_minutes=20, character_key=char_key)
                         if recent_loc:
+                            if api_loc and is_town_location(api_loc):
+                                merged_orig = api_loc
                             next_loc, next_auto = recent_loc, 1
                         else:
                             next_loc, next_auto = (api_loc or cur_loc), (1 if (api_loc or cur_loc) else cur_auto)
                     else:
                         next_loc, next_auto = cur_loc, cur_auto
                     c.execute(
-                        "UPDATE hunt_sessions SET last_gain_at=?,end_level=?,end_exp=?,exp_gained=?,duration_minutes=?,exp_per_hour=?,status='사냥 중',location=?,auto_location=?,end_percent=?,percent_gained=?,percent_per_hour=? WHERE id=?",
-                        (now, m['level'], m['exp_total'], gained, mins, gained / (mins / 60), next_loc, next_auto, m['exp_percent'], pg, pph, active[0]),
+                        "UPDATE hunt_sessions SET last_gain_at=?,end_level=?,end_exp=?,exp_gained=?,duration_minutes=?,exp_per_hour=?,status='사냥 중',location=?,auto_location=?,original_location=COALESCE(NULLIF(original_location,''), ?),end_percent=?,percent_gained=?,percent_per_hour=? WHERE id=?",
+                        (now, m['level'], m['exp_total'], gained, mins, gained / (mins / 60), next_loc, next_auto, merged_orig or '', m['exp_percent'], pg, pph, active[0]),
                     )
             else:
                 if active:
-                    # 다음 10분 확인에서 경험치가 늘지 않았으면 그 즉시 종료로 판정
-                    end_dt = datetime.fromisoformat(now)
-                    start_dt = datetime.fromisoformat(active[1])
+                    # 다음 10분 확인에서 경험치가 늘지 않았으면 마지막 상승 시각(last_gain_at) 기준으로 종료 확정 (마을 휴식·공백 시간 미포함)
+                    close_iso = active[2] or now
+                    end_dt = _parse_iso_dt(close_iso) or datetime.fromisoformat(now)
+                    start_dt = _parse_iso_dt(active[1]) or end_dt
                     duration = max(1, (end_dt - start_dt).total_seconds() / 60)
                     gained = max(0, (active[7] if active[7] is not None else active[6] if active[6] is not None else active[4] or 0) - (active[4] or 0))
                     pg = (active[8] - active[5]) if active[8] is not None and active[5] is not None and active[6] == active[3] else None
                     pph = (pg / (duration / 60)) if pg is not None else None
                     c.execute("UPDATE hunt_sessions SET ended_at=?,duration_minutes=?,exp_gained=?,exp_per_hour=?,status='종료',percent_gained=?,percent_per_hour=? WHERE id=?",
-                              (now, duration, gained, gained / (duration / 60), pg, pph, active[0]))
+                              (close_iso, duration, gained, gained / (duration / 60), pg, pph, active[0]))
     notify_dashboard_data_changed(analytics=True)
 
 
@@ -1871,8 +1904,9 @@ def analytics_payload():
             h['adena_gained']=None; h['adena_per_hour']=None
     groups={}
     for h in sessions:
-        if not h.get('location') or h.get('start_level') is None: continue
-        key=f"{h['start_level']}|{h['location'].strip()}"
+        loc_clean = (h.get('location') or '').strip()
+        if not loc_clean or h.get('start_level') is None or is_town_location(loc_clean): continue
+        key=f"{h['start_level']}|{loc_clean}"
         g=groups.setdefault(key, {'level':h['start_level'],'location':h['location'].strip(),'sessions':0,'exp_gained':0,'exp_rates':[],'percent_rates':[],'records':[],'has_edited':False})
         g['sessions']+=1; g['exp_gained']+=int(h.get('exp_gained') or 0); g['records'].append({k:h.get(k) for k in ('id','started_at','ended_at','start_level','end_level','start_percent','end_percent','percent_gained','percent_per_hour','exp_gained','exp_per_hour','duration_minutes','adena_gained','adena_per_hour','status','location','location_edited','original_location')})
         if h.get('location_edited'): g['has_edited']=True
@@ -2034,7 +2068,7 @@ def fast_hunt_groups(sessions):
     groups = {}
     for h in sessions:
         location = (h.get('location') or '').strip()
-        if not location or h.get('start_level') is None:
+        if not location or h.get('start_level') is None or is_town_location(location):
             continue
         key = f"{h['start_level']}|{location}"
         g = groups.setdefault(key, {'level': h['start_level'], 'location': location, 'sessions': 0,
@@ -2079,8 +2113,8 @@ def _filter_sub_characters(rows, min_level=SUB_MIN_LEVEL, limit=SUB_MAX_CHARACTE
     eligible.sort(
         key=lambda r: (
             -(1 if r.get("is_active") else 0),
-            -(1 if r.get("is_online") == 1 else 0),
             -(int(r.get("level") or 0)),
+            -(int(r.get("adena") or 0)),
             str(r.get("character_name") or ""),
         )
     )

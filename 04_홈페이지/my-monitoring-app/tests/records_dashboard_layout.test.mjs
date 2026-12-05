@@ -48,9 +48,10 @@ test('랭킹 블록은 실제 단원 랭킹 API 순위를 사용한다', () => {
   assert.doesNotMatch(html, /랭킹 정보 통합 영역/);
 });
 
-test('대표 캐릭터 사냥·휴식 카드는 접속 여부와 최근 경험치 상승 기준으로 3가지 상태를 표시한다', () => {
-  assert.match(html, /minsAgo != null && minsAgo <= 15 && recentExpUp/);
+test('대표 캐릭터 사냥·휴식 카드는 통합 상태 판정 기준으로 사냥중·휴식중·확인 지연·미접속 상태를 표시한다', () => {
+  assert.match(html, /const st = evaluateCharacterActivityState\(r, cachedMySessions, now\);/);
+  assert.match(html, /minsAgo == null \|\| minsAgo <= 15\) && recentExpUp && !isTown/);
   assert.match(html, /`사냥중\$\{location \? ` · \$\{location\}` : ''\}`/);
   assert.match(html, /`휴식중\$\{location \? ` · \$\{location\}` : ''\}`/);
-  assert.match(html, /let label = '미접속'/);
+  assert.match(html, /let label = st\.isUncollected \? st\.onlineLabel : '미접속'/);
 });

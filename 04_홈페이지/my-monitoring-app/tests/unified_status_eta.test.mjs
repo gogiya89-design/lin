@@ -62,7 +62,7 @@ test('통합 상태 판정(LinStatus)은 4단계 접속·확인 지연·사냥/�
   assert.equal(town.activityKind, 'rest');
   assert.equal(town.locBadgeText, '🏠 기란 마을');
 
-  // 25분 초과 -> stale (확인 지연)
+  // 25~55분 -> stale (확인 지연)
   const stale = L.evaluateCharacterActivityState({
     character_name: '국민의힘',
     is_online: 1,
@@ -72,7 +72,22 @@ test('통합 상태 판정(LinStatus)은 4단계 접속·확인 지연·사냥/�
   }, [], NOW);
   assert.equal(stale.kind, 'stale');
   assert.equal(stale.dotClass, 'is-stale');
+  assert.equal(stale.onlineLabel, '확인 지연 (30분 전)');
   assert.doesNotMatch(stale.locBadgeText, /^⚔ 사냥중/);
+
+  // 55분 초과 (확인 지연 + 30분) -> 오프라인 / 미수집 (회색)
+  const uncollected = L.evaluateCharacterActivityState({
+    character_name: '국민의힘',
+    is_online: 1,
+    current_location: '용의 계곡',
+    exp_per_hour: 12000,
+    updated_at: ago(686),
+  }, [], NOW);
+  assert.equal(uncollected.kind, 'offline');
+  assert.equal(uncollected.isUncollected, true);
+  assert.equal(uncollected.dotClass, 'is-off');
+  assert.equal(uncollected.onlineLabel, '오프라인 / 미수집 (11시간 26분 전)');
+  assert.equal(uncollected.locBadgeText, '📍 용의 계곡 (미수집)');
 
   // 오프라인 + 과거 사냥터 -> 미접속 (사냥중으로 표기 금지)
   const off = L.evaluateCharacterActivityState({
