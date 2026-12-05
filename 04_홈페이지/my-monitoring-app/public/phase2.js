@@ -57,7 +57,6 @@
   let _myChars = [];
   let _candleMinutes = 60;
   let _candleDays = 7;
-  let _candleViewMode = 'both';
   let _dailySpan = 30;
   let _selectedDay = '';
   let _highlightedSessionId = null;
@@ -1066,47 +1065,37 @@
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
             <span style="font-size:12px;color:var(--muted)">캔들 간격</span>
-            ${[[1440,'1일'],[60,'1시간'],[30,'30분'],[10,'10분']].map(([m,lbl]) =>
+            ${[[1440,'1일'],[60,'1시간']].map(([m,lbl]) =>
               `<button type="button" data-p2-min="${m}" class="btn btn-sm ${_candleMinutes===m?'btn-primary':'btn-secondary'}">${lbl}</button>`
             ).join('')}
           </div>
         </div>
       `;
 
-      const candleStepLbl = effectiveCandleMin === 1440 ? '1일' : effectiveCandleMin === 60 ? '1시간' : `${effectiveCandleMin}분`;
-      const showXpCandle = _candleViewMode === 'both' || _candleViewMode === 'xp';
-      const showAdenaCandle = _candleViewMode === 'both' || _candleViewMode === 'adena';
-      const xpCardHtml = showXpCandle ? `
+      const candleStepLbl = effectiveCandleMin === 1440 ? '1일' : '1시간';
+      const xpCardHtml = `
         <div style="background:var(--surface-alt);border:1px solid var(--border);border-radius:9px;padding:10px 12px">
           <div style="font-size:13px;font-weight:700">📈 경험치 추이 · ${_selectedDay ? `${esc(_selectedDay)} · ` : ''}${esc(candleStepLbl)} 캔들</div>
           <div style="font-size:11px;color:var(--muted);margin:3px 0 8px">현재 Lv.${rec.level ?? '-'} · ${rec.exp_percent != null ? Number(rec.exp_percent).toFixed(4) + '%' : '-'} · 표본 ${samples.length}건</div>
           <div style="overflow-x:auto">${drawCandlesSvg(xpCandles, 'xp', effectiveCandleMin)}</div>
         </div>
-      ` : '';
-      const adenaCardHtml = showAdenaCandle ? `
+      `;
+      const adenaCardHtml = `
         <div style="background:var(--surface-alt);border:1px solid var(--border);border-radius:9px;padding:10px 12px">
           <div style="font-size:13px;font-weight:700">🪙 아데나 총액 추이 · ${_selectedDay ? `${esc(_selectedDay)} · ` : ''}${esc(candleStepLbl)} 캔들</div>
           <div style="font-size:11px;color:var(--muted);margin:3px 0 8px">총 ${fmt(rec.total_adena)} (인벤 ${fmt(rec.inven_adena)} / 창고 ${fmt(rec.warehouse_adena)})</div>
           <div style="overflow-x:auto">${drawCandlesSvg(adenaCandles, 'adena', effectiveCandleMin)}</div>
         </div>
-      ` : '';
+      `;
 
       html += `
         <div style="background:var(--bg);border:1px solid var(--border);border-radius:12px;padding:14px;margin-bottom:16px">
-          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid var(--border)">
-            <div>
-              <div style="font-size:15px;font-weight:700">📊 성장 · 자산 통합 요약</div>
-              <div style="font-size:11px;color:var(--muted)">일별 요약에서 날짜를 클릭하면 아래 1시간 캔들·변동 기록·타임라인·사냥 구간이 함께 연동됩니다.</div>
-            </div>
-            <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
-              <span style="font-size:11px;color:var(--muted)">캔들 보기</span>
-              ${[['both','동시 보기(2단)'],['xp','경험치'],['adena','아데나']].map(([mode,lbl]) =>
-                `<button type="button" data-p2-cview="${mode}" class="btn btn-sm ${_candleViewMode===mode?'btn-primary':'btn-secondary'}">${lbl}</button>`
-              ).join('')}
-            </div>
+          <div style="margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid var(--border)">
+            <div style="font-size:15px;font-weight:700">📊 성장 · 자산 통합 요약</div>
+            <div style="font-size:11px;color:var(--muted)">일별 요약에서 날짜를 클릭하면 아래 1시간 캔들·변동 기록·타임라인·사냥 구간이 함께 연동됩니다.</div>
           </div>
           ${renderDailySummaryStrip(charDaily, _dailySpan, _selectedDay)}
-          <div style="display:grid;grid-template-columns:${_candleViewMode === 'both' ? 'repeat(auto-fit,minmax(320px,1fr))' : '1fr'};gap:12px">
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px">
             ${xpCardHtml}
             ${adenaCardHtml}
           </div>
@@ -1169,9 +1158,6 @@
       });
       el.querySelectorAll('[data-p2-min]').forEach((b) => {
         b.onclick = () => { _candleMinutes = Number(b.dataset.p2Min); renderCandlesAndActivity(); };
-      });
-      el.querySelectorAll('[data-p2-cview]').forEach((b) => {
-        b.onclick = () => { _candleViewMode = b.dataset.p2Cview || 'both'; renderCandlesAndActivity(); };
       });
       el.querySelectorAll('[data-p2-span]').forEach((b) => {
         b.onclick = () => { _dailySpan = Number(b.dataset.p2Span); renderCandlesAndActivity(); };

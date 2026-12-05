@@ -197,7 +197,9 @@ def db_init():
         ):
             if name not in ext_cols:
                 c.execute(f"ALTER TABLE character_extended ADD COLUMN {name} {typ}")
-        if "date_key" not in ext_cols and "captured_at" in ext_cols:
+        ext_cols = {r[1] for r in c.execute("PRAGMA table_info(character_extended)")}
+        if "id" not in ext_cols or "date_key" not in ext_cols:
+            c.execute("DROP TABLE IF EXISTS character_extended_new")
             c.execute("""CREATE TABLE character_extended_new(
                 id INTEGER PRIMARY KEY AUTOINCREMENT, date_key TEXT NOT NULL,
                 character_name TEXT DEFAULT '', character_class TEXT DEFAULT '',
@@ -212,18 +214,27 @@ def db_init():
                 now_hp INTEGER, now_mp INTEGER, last_login_time TEXT DEFAULT '',
                 login_time TEXT DEFAULT '', logout_time TEXT DEFAULT '',
                 is_online INTEGER, location TEXT DEFAULT '', character_id TEXT DEFAULT '')""")
-            c.execute("""INSERT INTO character_extended_new(
-                id, date_key, character_name, character_class, character_created_at,
-                stat_str, stat_dex, stat_int, stat_con, stat_wis, stat_cha,
-                ac, mr, max_hp, max_mp, pk_count, lawful, weight,
-                server_name, guild_name, gender_name, party_name, align, align_point,
-                now_hp, now_mp, last_login_time, login_time, logout_time, is_online, location, character_id)
-                SELECT id, COALESCE(captured_at, ''), character_name, character_class, character_created_at,
-                stat_str, stat_dex, stat_int, stat_con, stat_wis, stat_cha,
-                ac, mr, max_hp, max_mp, pk_count, lawful, weight,
-                server_name, guild_name, gender_name, party_name, align, align_point,
-                now_hp, now_mp, last_login_time, login_time, logout_time, is_online, location, character_id
-                FROM character_extended""")
+            date_expr = (
+                "COALESCE(date_key, '')" if "date_key" in ext_cols
+                else ("COALESCE(captured_at, '')" if "captured_at" in ext_cols else "''")
+            )
+            data_cols = (
+                "character_name, character_class, character_created_at, "
+                "stat_str, stat_dex, stat_int, stat_con, stat_wis, stat_cha, "
+                "ac, mr, max_hp, max_mp, pk_count, lawful, weight, "
+                "server_name, guild_name, gender_name, party_name, align, align_point, "
+                "now_hp, now_mp, last_login_time, login_time, logout_time, is_online, location, character_id"
+            )
+            if "id" in ext_cols:
+                c.execute(
+                    f"INSERT INTO character_extended_new(id, date_key, {data_cols}) "
+                    f"SELECT id, {date_expr}, {data_cols} FROM character_extended ORDER BY rowid ASC"
+                )
+            else:
+                c.execute(
+                    f"INSERT INTO character_extended_new(date_key, {data_cols}) "
+                    f"SELECT {date_expr}, {data_cols} FROM character_extended ORDER BY rowid ASC"
+                )
             c.execute("DROP TABLE character_extended")
             c.execute("ALTER TABLE character_extended_new RENAME TO character_extended")
         c.execute("""CREATE TABLE IF NOT EXISTS sub_characters(
