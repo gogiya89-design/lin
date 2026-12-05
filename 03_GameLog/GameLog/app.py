@@ -1232,12 +1232,25 @@ def extract_character_progress(text=''):
         ).fetchall()
 
     profile = {}
+    primary_profile_id = None
     for (body,) in profile_rows:
         try:
             parsed = parse_character_profile_payload(json.loads(body))
-            if parsed:
-                profile = parsed
-                break
+            if not parsed:
+                continue
+            cand_id = parsed.get("character_id") or parsed.get("character_name") or None
+            if not profile:
+                profile = dict(parsed)
+                primary_profile_id = cand_id
+            else:
+                if primary_profile_id and cand_id and str(cand_id) != str(primary_profile_id):
+                    continue
+                for pk, pv in parsed.items():
+                    if pv is None or pv == "":
+                        continue
+                    cur_v = profile.get(pk)
+                    if cur_v is None or cur_v == "":
+                        profile[pk] = pv
         except Exception:
             continue
 
@@ -1933,9 +1946,32 @@ def analytics_payload():
     try:
         with db_connect(timeout=5) as c:
             c.row_factory = sqlite3.Row
-            erow = c.execute("SELECT * FROM character_extended ORDER BY rowid DESC LIMIT 1").fetchone()
+            cur_cname_full = (latest["character_name"] if latest and "character_name" in latest.keys() else "") or ""
+            erow = None
+            if cur_cname_full:
+                erow = c.execute(
+                    "SELECT * FROM character_extended WHERE character_name=? ORDER BY rowid DESC LIMIT 1",
+                    (cur_cname_full,),
+                ).fetchone()
+            if not erow:
+                erow = c.execute("SELECT * FROM character_extended ORDER BY rowid DESC LIMIT 1").fetchone()
             if erow:
                 extended_row = dict(erow)
+                stat_cols = (
+                    "stat_str", "stat_dex", "stat_int", "stat_con", "stat_wis", "stat_cha",
+                    "ac", "mr", "pk_count", "align", "align_point", "lawful", "weight",
+                )
+                if any(extended_row.get(k) is None or extended_row.get(k) == "" for k in stat_cols):
+                    hist_rows = c.execute(
+                        "SELECT stat_str, stat_dex, stat_int, stat_con, stat_wis, stat_cha, "
+                        "ac, mr, pk_count, align, align_point, lawful, weight "
+                        "FROM character_extended WHERE character_name=? ORDER BY rowid DESC LIMIT 10",
+                        (extended_row.get("character_name") or cur_cname_full,),
+                    ).fetchall()
+                    for hr in hist_rows:
+                        for k in stat_cols:
+                            if (extended_row.get(k) is None or extended_row.get(k) == "") and hr[k] is not None and hr[k] != "":
+                                extended_row[k] = hr[k]
             eq_sql = (
                 "SELECT character_name, item_name, scroll_name, before_level, after_level, result, detected_at "
                 "FROM enchant_events "
@@ -2176,6 +2212,14 @@ def _build_character_summary(latest_dict, extended_dict):
         "lawful": e_dict.get("lawful"),
         "weight": e_dict.get("weight"),
         "pk_count": e_dict.get("pk_count"),
+        "stat_str": e_dict.get("stat_str"),
+        "stat_dex": e_dict.get("stat_dex"),
+        "stat_int": e_dict.get("stat_int"),
+        "stat_con": e_dict.get("stat_con"),
+        "stat_wis": e_dict.get("stat_wis"),
+        "stat_cha": e_dict.get("stat_cha"),
+        "ac": e_dict.get("ac"),
+        "mr": e_dict.get("mr"),
     }
 
 
@@ -2365,16 +2409,20 @@ def fast_analytics_payload():
                 row = c.execute("SELECT * FROM character_extended ORDER BY rowid DESC LIMIT 1").fetchone()
             if row:
                 extended = dict(row)
-                stat_cols = ("stat_str", "stat_dex", "stat_int", "stat_con", "stat_wis", "stat_cha", "ac", "mr")
-                if any(extended.get(k) is None for k in stat_cols):
+                stat_cols = (
+                    "stat_str", "stat_dex", "stat_int", "stat_con", "stat_wis", "stat_cha",
+                    "ac", "mr", "pk_count", "align", "align_point", "lawful", "weight",
+                )
+                if any(extended.get(k) is None or extended.get(k) == "" for k in stat_cols):
                     hist_rows = c.execute(
-                        "SELECT stat_str, stat_dex, stat_int, stat_con, stat_wis, stat_cha, ac, mr "
+                        "SELECT stat_str, stat_dex, stat_int, stat_con, stat_wis, stat_cha, "
+                        "ac, mr, pk_count, align, align_point, lawful, weight "
                         "FROM character_extended WHERE character_name=? ORDER BY rowid DESC LIMIT 10",
                         (extended.get("character_name") or cur_cname,),
                     ).fetchall()
                     for hr in hist_rows:
                         for k in stat_cols:
-                            if extended.get(k) is None and hr[k] is not None:
+                            if (extended.get(k) is None or extended.get(k) == "") and hr[k] is not None and hr[k] != "":
                                 extended[k] = hr[k]
             eq_sql = (
                 "SELECT character_name, item_name, scroll_name, before_level, after_level, result, detected_at "

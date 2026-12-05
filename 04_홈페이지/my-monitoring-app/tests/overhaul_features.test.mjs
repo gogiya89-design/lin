@@ -120,7 +120,7 @@ test('기존 schema_version 21 DB에서 party_name 컬럼이 없어도 v22 자�
   });
   assert.equal(res.status, 200);
   const ver = sqlite.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get();
-  assert.equal(ver?.value, '22');
+  assert.equal(ver?.value, '23');
 });
 
 test('옛 모양의 sub_characters 테이블이어도 ingest 가 부캐를 실제로 저장하고, 저장 실패는 응답으로 알려준다', async () => {

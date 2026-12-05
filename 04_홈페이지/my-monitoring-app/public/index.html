@@ -932,8 +932,8 @@
           </div>
           <div class="inline-actions">
             <div class="seg-bar" role="tablist">
-              <button class="seg-tab active" type="button" data-rank-sort="level" title="누적 절대 EXP 기준 정렬 · 레벨 및 경험치(%) 표시">레벨 순</button>
-              <button class="seg-tab" type="button" data-rank-sort="today_surge" title="하루 동안 증가한 절대 EXP 10당 1점 + 아데나 1당 1점 합산">🔥 오늘 급상승</button>
+              <button class="seg-tab active" type="button" data-rank-sort="level" title="누적 절대 EXP 기준 정렬 · 레벨 및 경험치(%) 표시">최고레벨</button>
+              <button class="seg-tab" type="button" data-rank-sort="today_surge" title="하루 동안 증가한 절대 EXP 1,000당 1점 + 아데나 100당 1점 합산">🔥 오늘 급상승</button>
               <button class="seg-tab" type="button" data-rank-sort="points" title="홈페이지 아이디 1개 기준 해골투구 · 활동 포인트">해골투구 · 포인트</button>
               <button class="seg-tab" type="button" data-rank-sort="invites">초대 랭킹</button>
               <button class="seg-tab" type="button" data-rank-sort="wallet" title="10분 내 전체 캐릭터(1·2계정+부캐) 합산 아데나 100만 이상 급증 시 100만당 100점 누적 (이동·감소 제외)">지갑전사</button>
@@ -958,7 +958,6 @@
                   <th>서버 · 사냥터</th>
                   <th class="num-col">레벨 (%)</th>
                   <th class="num-col">오늘 성장</th>
-                  <th>감시 상태</th>
                   <th>최근 갱신</th>
                 </tr>
               </thead>
@@ -3334,7 +3333,7 @@
         let dist = r.adena_distribution || null;
         if (!dist && r.user_id && currentUser && Number(r.user_id) === Number(currentUser.id) && Array.isArray(cachedMyRecords) && cachedMyRecords.length) {
           const recs = cachedMyRecords;
-          const subs = Array.isArray(cachedSubChars) ? cachedSubChars : [];
+          const subs = Array.isArray(cachedMySubChars) ? cachedMySubChars : [];
           const pickMain = (acc) => recs.find((x) => (x.account_label || '계정1') === acc && Number(x.is_main) === 1) || recs.find((x) => (x.account_label || '계정1') === acc) || null;
           const m1 = pickMain('계정1');
           const m2 = pickMain('계정2');
@@ -3609,12 +3608,6 @@
               <div style="font-size:11px;color:var(--muted);margin-top:8px">표본 HP ${Number(monitor.hp_sample_count || 0)}회 · MP ${Number(monitor.mp_sample_count || 0)}회 · 펫 ${Number(monitor.pet_sample_count || 0)}회 · 상태 ${escHtml(monitor.monitor_state || 'normal')}</div>
             </div>` : '<div class="empty-state" style="padding:12px 0">선택한 기간에 고급형 감시 기록이 없습니다. LinMonitor 실행 후 홈페이지 동기화를 진행해 주세요.</div>'}
             ${monitorRows.length ? `<div style="background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:12px;margin-bottom:12px">
-              <div style="font-size:13px;font-weight:700;margin-bottom:10px">📉 날짜별 HP·MP·펫 최저치 추이</div>
-              ${trendChart('HP 최저 비율', 'min_hp_pct', 100, '%')}
-              ${trendChart('MP 최저 비율', 'min_mp_pct', 100, '%')}
-              ${trendChart('펫 HP 최저 비율', 'pet_min_hp_pct', 100, '%')}
-            </div>
-            <div style="background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:12px;margin-bottom:12px">
               <div style="font-size:13px;font-weight:700;margin-bottom:10px">🚨 날짜별 경보 추이</div>
               ${trendChart('경보 횟수', 'alarm_count', maxAlarm, '회')}
             </div>
@@ -3823,7 +3816,7 @@
     async function loadRankings() {
       const tbody = $('#rankingsBody');
       tbody.innerHTML = '';
-      tbody.appendChild(el('tr', {}, el('td', { colspan: '8', className: 'empty-state', text: '랭킹을 불러오는 중...' })));
+      tbody.appendChild(el('tr', {}, el('td', { colspan: '7', className: 'empty-state', text: '랭킹을 불러오는 중...' })));
       try {
         const data = await apiFetch(`/api/rankings?sort=${rankSort}`);
         rankingPublic = Boolean(data.rankingPublic);
@@ -3861,7 +3854,6 @@
             el('th', { className: 'num-col', text: '초대 포인트' }),
             el('th', { className: 'num-col', text: '총 포인트 · 출석' }),
             el('th', { text: '대표 캐릭터' }),
-            el('th', { text: '감시 상태' }),
             el('th', { text: '최근 갱신' }),
           ])
         );
@@ -3883,7 +3875,6 @@
             el('th', { text: '서버 · 위치' }),
             el('th', { className: 'num-col', text: '레벨 (%)' }),
             el('th', { className: 'num-col', text: metricColLabel }),
-            el('th', { text: '감시 상태' }),
             el('th', { text: '최근 갱신' }),
           ])
         );
@@ -3905,7 +3896,7 @@
             'tr',
             {},
             el('td', {
-              colspan: '8',
+              colspan: '7',
               className: 'empty-state',
               text: '현재 단원 모집중 기간입니다. 추후 업데이트 됩니다',
             })
@@ -3919,7 +3910,7 @@
             'tr',
             {},
             el('td', {
-              colspan: '8',
+              colspan: '7',
               className: 'empty-state',
               text: rankSort === 'invites' ? '아직 30일 사냥을 완료한 초대가 없습니다.' : '등록된 활성 단원이 없습니다.',
             })
@@ -3962,7 +3953,6 @@
         if (e.today_exp_percent != null) growthParts.push(fmtPct(e.today_exp_percent, true));
         if (e.today_adena_gain != null) growthParts.push(`${fmtSignedNum(e.today_adena_gain)} 아데나`);
         const growthLabel = growthParts.join(' · ') || '-';
-        const st = e.monitor_state || 'normal';
 
         if (rankSort === 'invites') {
           tbody.appendChild(
@@ -3973,7 +3963,6 @@
               el('td', { className: 'num-col', text: `+${fmtNum(e.invite_points ?? 0)} P` }),
               el('td', { className: 'num-col', text: `${fmtNum(e.points ?? 0)}P (${e.active_days_count ?? 0}일)` }),
               makeCharCell(),
-              el('td', { className: `state-${st}`, text: e.character_name ? monitorStateLabel(st) : '-' }),
               el('td', { text: fmtDate(e.updated_at) }),
             ])
           );
@@ -3988,7 +3977,7 @@
             const subParts = [];
             if (e.today_exp_gain != null) subParts.push(`EXP +${fmtNum(e.today_exp_gain)} (${fmtNum(e.today_surge_exp_score ?? 0)}점)`);
             else if (e.today_exp_percent != null) subParts.push(`EXP ${fmtPct(e.today_exp_percent, true)}`);
-            if (e.today_adena_gain != null) subParts.push(`아데나 ${fmtSignedNum(e.today_adena_gain)}`);
+            if (e.today_adena_gain != null) subParts.push(`아데나 ${fmtSignedNum(e.today_adena_gain)} (${fmtNum(e.today_surge_adena_score ?? 0)}점)`);
             return el('td', { className: 'num-col' }, [
               el('div', { className: 'mono', style: 'font-weight:700;color:var(--accent-text);', text: `${fmtNum(e.today_surge_score ?? 0)}점` }),
               subParts.length ? el('div', { style: 'font-size:10px;color:var(--muted);margin-top:2px;', text: subParts.join(' · ') }) : null,
@@ -4011,7 +4000,6 @@
             el('td', { text: locLabel }),
             el('td', { className: 'num-col', text: lvLabel }),
             makeMetricCell(),
-            el('td', { className: `state-${st}`, text: e.character_name ? monitorStateLabel(st) : '-' }),
             el('td', { text: fmtDate(e.updated_at) }),
           ])
         );

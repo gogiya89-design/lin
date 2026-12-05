@@ -42,7 +42,7 @@ test('캐릭터 활동 탭에 고급형 감시 요약을 표시한다', () => {
 test('감시 기록 화면은 7·30·90일 조회와 날짜별 추이 차트를 제공한다', () => {
   assert.match(html, /data-monitor-days/);
   assert.match(html, /\[7, 30, 90\]/);
-  assert.match(html, /날짜별 HP·MP·펫 최저치 추이/);
+  assert.doesNotMatch(html, /날짜별 HP·MP·펫 최저치 추이/);
   assert.match(html, /날짜별 경보 추이/);
   assert.match(html, /monitorRows\.slice\(\)\.reverse\(\)/);
 });

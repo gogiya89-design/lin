@@ -14,7 +14,7 @@ const SESSION_TTL_DAYS = 30;
 const SESSION_COOKIE_NAME = 'circus_session';
 const MAX_LOGIN_FAILURES = 5;
 const LOGIN_LOCK_MINUTES = 5;
-const CURRENT_SCHEMA_VERSION = '22';
+const CURRENT_SCHEMA_VERSION = '23';
 const MAX_ATTACHMENT_BYTES = 512 * 1024;
 const REFERRAL_TARGET_DAYS = 30;
 const REFERRAL_REWARD_POINTS = 100;
@@ -2056,15 +2056,15 @@ export function createApiRouter() {
     const statCha = toIntOrNull(payload.stat_cha ?? payload.cha);
     const ac = toIntOrNull(payload.ac ?? payload.armor_class);
     const mr = toIntOrNull(payload.mr ?? payload.magic_resist ?? payload.magic_resistance);
-    const nowHp = toIntOrNull(payload.now_hp);
-    const maxHp = toIntOrNull(payload.max_hp);
-    const nowMp = toIntOrNull(payload.now_mp);
-    const maxMp = toIntOrNull(payload.max_mp);
-    const pkCount = toIntOrNull(payload.pk_count);
-    const align = String(payload.align || '').trim().slice(0, 32);
-    const alignPoint = toIntOrNull(payload.align_point);
+    const nowHp = toIntOrNull(payload.now_hp ?? payload.nowHp);
+    const maxHp = toIntOrNull(payload.max_hp ?? payload.maxHp);
+    const nowMp = toIntOrNull(payload.now_mp ?? payload.nowMp);
+    const maxMp = toIntOrNull(payload.max_mp ?? payload.maxMp);
+    const pkCount = toIntOrNull(payload.pk_count ?? payload.pkCount);
+    const align = String(payload.align ?? '').trim().slice(0, 32);
+    const alignPoint = toIntOrNull(payload.align_point ?? payload.alignPoint);
     const lawful = toIntOrNull(payload.lawful) ?? alignPoint;
-    const weight = toIntOrNull(payload.weight);
+    const weight = toIntOrNull(payload.weight ?? payload.nowWeight);
     const equipSnapshot = sanitizeJsonSnapshot(payload.equip_snapshot, 10000);
     const equipEnhanceSum = computeWornEnhanceSum(equipSnapshot, payload.equip_enhance_sum);
     // Inventory and warehouse are complete PLAYNC snapshots: never cut by
@@ -4098,20 +4098,49 @@ export function createApiRouter() {
       .all();
 
     const charWhere = isMaster ? '' : 'WHERE is_hidden = 0';
-    const { results: charRows } = await db
-      .prepare(
-        `SELECT id, user_id, character_id, character_name, account_label, is_main, server_name, level, exp_total, exp_percent,
-                inven_adena, warehouse_adena, total_adena, hunt_location, current_location, exp_per_hour, today_exp_percent,
-                today_exp_gain, today_exp_date, today_adena_gain,
-                monitor_state, highlight_items, updated_at, is_hidden,
-                equip_enhance_sum, equip_snapshot, inventory_snapshot, warehouse_snapshot, character_class, character_created_at, guild_name, party_name, gender_name,
-                is_online, login_time, logout_time, now_hp, max_hp, now_mp, max_mp, ac, mr, pk_count, lawful,
-                align, align_point, weight, stat_str, stat_dex, stat_int, stat_con, stat_wis, stat_cha
-         FROM character_records
-         ${charWhere}
-         ORDER BY is_main DESC, COALESCE(exp_total, 0) DESC, COALESCE(level, 0) DESC, updated_at DESC`
-      )
-      .all();
+    let charRows = [];
+    try {
+      const res = await db
+        .prepare(
+          `SELECT id, user_id, character_id, character_name, account_label, is_main, server_name, level, exp_total, exp_percent,
+                  inven_adena, warehouse_adena, total_adena, hunt_location, current_location, exp_per_hour, today_exp_percent,
+                  today_exp_gain, today_exp_date, today_adena_gain,
+                  monitor_state, highlight_items, updated_at, is_hidden,
+                  equip_enhance_sum, equip_snapshot, inventory_snapshot, warehouse_snapshot, character_class, character_created_at, guild_name, party_name, gender_name,
+                  is_online, login_time, logout_time, now_hp, max_hp, now_mp, max_mp, ac, mr, pk_count, lawful,
+                  align, align_point, weight, stat_str, stat_dex, stat_int, stat_con, stat_wis, stat_cha
+           FROM character_records
+           ${charWhere}
+           ORDER BY is_main DESC, COALESCE(exp_total, 0) DESC, COALESCE(level, 0) DESC, updated_at DESC`
+        )
+        .all();
+      charRows = res.results || [];
+    } catch {
+      // 구형 DB(v22 이하)에서 today_exp_gain/today_exp_date 컬럼 누락 시 자동 보강 후 재조회
+      for (const [col, def] of [
+        ['today_exp_gain', 'INTEGER'],
+        ['today_exp_base', 'INTEGER'],
+        ['today_exp_date', "TEXT NOT NULL DEFAULT ''"],
+        ['party_name', "TEXT NOT NULL DEFAULT ''"],
+      ]) {
+        await db.prepare(`ALTER TABLE character_records ADD COLUMN ${col} ${def}`).run().catch(() => {});
+      }
+      const res = await db
+        .prepare(
+          `SELECT id, user_id, character_id, character_name, account_label, is_main, server_name, level, exp_total, exp_percent,
+                  inven_adena, warehouse_adena, total_adena, hunt_location, current_location, exp_per_hour, today_exp_percent,
+                  NULL AS today_exp_gain, '' AS today_exp_date, today_adena_gain,
+                  monitor_state, highlight_items, updated_at, is_hidden,
+                  equip_enhance_sum, equip_snapshot, inventory_snapshot, warehouse_snapshot, character_class, character_created_at, guild_name, '' AS party_name, gender_name,
+                  is_online, login_time, logout_time, now_hp, max_hp, now_mp, max_mp, ac, mr, pk_count, lawful,
+                  align, align_point, weight, stat_str, stat_dex, stat_int, stat_con, stat_wis, stat_cha
+           FROM character_records
+           ${charWhere}
+           ORDER BY is_main DESC, COALESCE(exp_total, 0) DESC, COALESCE(level, 0) DESC, updated_at DESC`
+        )
+        .all();
+      charRows = res.results || [];
+    }
 
     const { results: subRows } = await db
       .prepare('SELECT user_id, account_label, character_name, adena FROM sub_characters')
@@ -4261,8 +4290,8 @@ export function createApiRouter() {
       const isFreshExpGain = ch && ch.today_exp_gain != null && (!ch.today_exp_date || ch.today_exp_date === todayKey);
       const todayExpGain = isFreshExpGain ? Math.max(0, Number(ch.today_exp_gain || 0)) : null;
       const todayAdenaGain = ch?.today_adena_gain ?? null;
-      const surgeExpPts = todayExpGain != null ? Math.floor(todayExpGain / 10) : 0;
-      const surgeAdenaPts = todayAdenaGain != null ? Math.max(0, Math.floor(Number(todayAdenaGain))) : 0;
+      const surgeExpPts = todayExpGain != null ? Math.floor(todayExpGain / 1000) : 0;
+      const surgeAdenaPts = todayAdenaGain != null ? Math.max(0, Math.floor(Number(todayAdenaGain) / 100)) : 0;
       const todaySurgeScore = surgeExpPts + surgeAdenaPts;
       return {
         id: ch?.id ?? null,
