@@ -982,7 +982,7 @@
           <div class="records-top-split">
             <div id="recordsIdentityBar"><div class="empty-state">대표 캐릭터 정보를 불러오는 중...</div></div>
             <section class="records-activity">
-              <div class="records-activity-head"><span>⏱ 최근 24시간 활동</span><span style="font-size:10px;color:var(--muted);font-weight:400">🟩 사냥터 · 🟧 마을/대기 · ⬛ 오프라인/미수집</span></div>
+              <div class="records-activity-head"><span>⏱ 최근 24시간 활동 <small id="recordsActivitySummary" style="font-weight:400;color:var(--muted);margin-left:6px"></small></span><span style="font-size:10px;color:var(--muted);font-weight:400">🟩 사냥터 · 🟧 마을/대기 · ⬛ 오프라인/미수집</span></div>
               <div class="records-timeline" id="recordsActivityTimeline"></div>
               <div class="records-hour-labels" id="recordsActivityHours"></div>
             </section>
@@ -1215,46 +1215,6 @@
               <tbody id="adminUsersBody"></tbody>
             </table>
           </div>
-        </div>
-
-        <div class="panel" id="adminItemPricePanel" style="margin-bottom: 18px;">
-          <div class="section-head" style="margin-bottom: 10px;">
-            <div>
-              <h3 style="margin: 0; font-size: 16px;">아이템 시세 기준표 관리</h3>
-              <p class="section-sub">실제 수집된 아이템 변형만 선택해 가격을 등록합니다. 출처가 없는 가격은 저장하지 않으며, 미평가는 0원이 아닌 별도 상태로 유지합니다.</p>
-            </div>
-            <div class="inline-actions">
-              <button id="refreshItemPricesBtn" class="btn btn-secondary btn-sm" type="button">아이템 다시 불러오기</button>
-            </div>
-          </div>
-          <div class="form-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;align-items:end;">
-            <label class="field"><span>수집된 아이템 선택</span><select id="priceObservedSelect" class="input"><option value="">수집된 아이템 불러오는 중...</option></select></label>
-            <label class="field"><span>아이템 변형 키</span><input id="priceItemKey" class="input mono" placeholder="li1_..." maxlength="80" /></label>
-            <label class="field"><span>표시 이름</span><input id="priceItemName" class="input" maxlength="100" placeholder="예: +6 축복받은 요정족 활" /></label>
-            <label class="field"><span>기본 아이템명</span><input id="priceBaseName" class="input" maxlength="100" placeholder="예: 요정족 활" /></label>
-            <label class="field"><span>PLAYNC 아이템 ID</span><input id="priceItemId" class="input" maxlength="80" placeholder="선택 입력" /></label>
-            <label class="field"><span>강화 단계</span><input id="priceEnchant" class="input" type="number" min="-20" max="100" step="1" placeholder="예: 6" /></label>
-            <label class="field"><span>축복 상태</span><input id="priceBless" class="input" maxlength="16" placeholder="normal / blessed / cursed" /></label>
-            <label class="field"><span>축복 원본 코드</span><input id="priceBlessCode" class="input" maxlength="32" placeholder="선택 입력" /></label>
-            <label class="field"><span>가격 상태</span><select id="priceStatus" class="input"><option value="unpriced">미평가</option><option value="priced">가격 등록</option></select></label>
-            <label class="field"><span>가격 (KRW)</span><input id="priceAmount" class="input" type="number" min="0" max="2000000000" step="1" placeholder="확인된 가격만 입력" /></label>
-            <label class="field"><span>통화</span><input id="priceCurrency" class="input" value="KRW" maxlength="3" /></label>
-            <label class="field"><span>가격 출처명</span><input id="priceSource" class="input" maxlength="100" placeholder="거래소 / 시세표 / 직접 확인 등" /></label>
-            <label class="field" style="grid-column:span 2;"><span>출처 URL</span><input id="priceSourceUrl" class="input" type="url" maxlength="500" placeholder="https://..." /></label>
-            <label class="field" style="grid-column:span 2;"><span>메모</span><input id="priceNotes" class="input" maxlength="500" placeholder="서버, 확인 조건, 거래 기준 등" /></label>
-          </div>
-          <div class="inline-actions" style="margin-top:12px;">
-            <button id="saveItemPriceBtn" class="btn btn-primary btn-sm" type="button">가격 기준 저장</button>
-            <button id="clearItemPriceFormBtn" class="btn btn-secondary btn-sm" type="button">입력 초기화</button>
-            <span id="itemPriceStatus" class="section-sub" style="margin:0;" aria-live="polite"></span>
-          </div>
-          <div class="table-wrap" style="margin-top:14px;">
-            <table>
-              <thead><tr><th>아이템</th><th>변형 키</th><th>가격 상태</th><th class="num-col">가격</th><th>출처</th><th>최종 수정</th><th>관리</th></tr></thead>
-              <tbody id="adminItemPricesBody"><tr><td colspan="7" class="empty-state">가격 기준표를 불러오는 중...</td></tr></tbody>
-            </table>
-          </div>
-          <div id="itemPriceHistoryBox" class="section-sub" style="margin-top:10px;white-space:normal;"></div>
         </div>
 
         <div class="panel">
@@ -1527,6 +1487,7 @@
     let cachedMyDaily = [];
     let cachedMySessions = [];
     let cachedMainSamples = [];
+    let cachedMainAnalytics = null;
     let cachedRankings = [];
     let cachedRecordsRankings = { points: [], level: [], today_exp: [] };
     let cachedClassAverages = [];
@@ -3065,6 +3026,28 @@
       return slots;
     }
 
+    function summarize24hActivity(samples = [], sessions = [], mainRecord = null, nowMs = Date.now()) {
+      const slots = build24hActivitySlots(samples, sessions, mainRecord, nowMs);
+      let huntHours = 0;
+      let townHours = 0;
+      let offlineHours = 0;
+      for (const s of slots) {
+        if (s.st === 'hunt') huntHours += 1;
+        else if (s.st === 'town') townHours += 1;
+        else offlineHours += 1;
+      }
+      return { slots, huntHours, townHours, offlineHours };
+    }
+
+    function compareByLevelThenAdena(a, b) {
+      const lvDiff = Number(b?.level ?? -1) - Number(a?.level ?? -1);
+      if (lvDiff !== 0) return lvDiff;
+      const adenaA = Number(a?.adena ?? a?.total_adena ?? -1);
+      const adenaB = Number(b?.adena ?? b?.total_adena ?? -1);
+      if (adenaB !== adenaA) return adenaB - adenaA;
+      return String(a?.character_name || '').localeCompare(String(b?.character_name || ''), 'ko');
+    }
+
     function calcUnifiedEta(dailyRows = [], record = null, etaDays = 3, nowMs = Date.now()) {
       const acct = record?.account_label || '계정1';
       const srv = record?.server_name || '';
@@ -3114,6 +3097,7 @@
       isTownLocation,
       evaluateCharacterActivityState,
       build24hActivitySlots,
+      summarize24hActivity,
       calcUnifiedEta,
       formatBuffTagHtml,
     };
@@ -3572,7 +3556,8 @@
             }).join('');
             return `<div style="margin:10px 0"><div style="font-size:11px;color:var(--muted);margin-bottom:5px">${label}</div><div style="overflow-x:auto"><div style="display:flex;align-items:flex-end;gap:3px;min-width:${Math.max(100, rows.length * 9)}px;height:84px;border-bottom:1px solid var(--border)">${bars}</div></div><div style="display:flex;justify-content:space-between;font-size:9px;color:var(--muted);margin-top:3px"><span>${escHtml(rows[0]?.summary_date || '')}</span><span>${escHtml(rows[rows.length - 1]?.summary_date || '')}</span></div></div>`;
           };
-          const slots = build24hActivitySlots(samples, sessions, r);
+          const activity = summarize24hActivity(samples, sessions, data.record || r);
+          const slots = activity.slots;
 
           bodyBox.innerHTML = `
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">
@@ -3618,11 +3603,22 @@
             </div>` : ''}
             <div style="font-size:11px;color:var(--muted);margin-bottom:12px">서버 감시 요약 보관 기간: 365일 · 원본 화면/이미지와 고빈도 표본은 서버에 저장하지 않습니다.</div>
             <div style="background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:12px;margin-bottom:12px">
-              <div style="font-size:13px;font-weight:700;margin-bottom:8px">⏱ 최근 24시간 활동 (사냥터 vs 마을 vs 오프라인)</div>
+              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px">
+                <div>
+                  <div style="font-size:13px;font-weight:700">⏱ 최근 24시간 활동 (사냥터 vs 마을 vs 오프라인)</div>
+                  <div style="font-size:11px;color:var(--muted)">사냥터 <b style="color:var(--green-text)">${activity.huntHours}h</b> · 마을/대기 <b style="color:var(--accent-text)">${activity.townHours}h</b> · 오프라인/미수집 <b>${activity.offlineHours}h</b></div>
+                </div>
+                <div style="display:flex;gap:10px;font-size:10px;color:var(--muted)">
+                  <span><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:#22c55e;margin-right:4px"></span>사냥터</span>
+                  <span><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:#f59e0b;margin-right:4px"></span>마을/대기</span>
+                  <span><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:var(--surface-alt);border:1px solid var(--border);margin-right:4px"></span>오프라인/미수집</span>
+                </div>
+              </div>
               <div style="display:grid;grid-template-columns:repeat(24,minmax(6px,1fr));gap:3px">
                 ${slots.map((s) => {
                   const col = s.st === 'hunt' ? '#22c55e' : s.st === 'town' ? '#f59e0b' : 'var(--surface-alt)';
-                  return `<div title="${escHtml(s.label)}시 · ${escHtml(s.locName)}" style="text-align:center">
+                  const kindTxt = s.st === 'hunt' ? '사냥터' : s.st === 'town' ? '마을/대기' : '오프라인/미수집';
+                  return `<div title="${escHtml(s.label)}시 · ${kindTxt} (${escHtml(s.locName)})" style="text-align:center;cursor:help">
                     <div style="height:22px;border-radius:3px;background:${col};border:1px solid var(--border)"></div>
                     <div style="font-size:9px;color:var(--muted);margin-top:2px">${escHtml(s.label)}</div>
                   </div>`;
@@ -4195,7 +4191,8 @@
       }
     }
 
-    function buildRecordRows(tbody, records, showOwnerForMaster, onAfterChange) {
+    function buildRecordRows(tbody, records, showOwnerForMaster, onAfterChange, options = {}) {
+      const myRecordsMode = Boolean(options?.myRecordsMode);
       tbody.innerHTML = '';
       const cols = showOwnerForMaster ? '11' : '10';
       if (!records.length) {
@@ -4263,15 +4260,38 @@
         const memoText = r.summary_memo || '';
 
         const actionBtns = [];
-        if (!isMain) {
+        const acctLabel = r.account_label || '계정1';
+        if (isMain) {
+          actionBtns.push(
+            el('button', {
+              type: 'button',
+              className: 'btn btn-primary btn-sm',
+              text: '대표해제',
+              title: `${acctLabel} 대표 해제`,
+              onClick: async () => {
+                try {
+                  await apiFetch(`/api/records/${r.id}/main`, { method: 'DELETE' });
+                  await onAfterChange();
+                } catch (err) {
+                  showBanner('globalAlert', err.message, 'error');
+                }
+              },
+            })
+          );
+        } else {
           actionBtns.push(
             el('button', {
               type: 'button',
               className: 'btn btn-secondary btn-sm',
-              text: '대표 지정',
+              text: '대표지정',
+              title: `${acctLabel} 대표로 지정`,
               onClick: async () => {
-                await apiFetch(`/api/records/${r.id}/main`, { method: 'POST' });
-                await onAfterChange();
+                try {
+                  await apiFetch(`/api/records/${r.id}/main`, { method: 'POST' });
+                  await onAfterChange();
+                } catch (err) {
+                  showBanner('globalAlert', err.message, 'error');
+                }
               },
             })
           );
@@ -4295,24 +4315,26 @@
             })
           );
         }
-        actionBtns.push(
-          el('button', {
-            type: 'button',
-            className: 'btn btn-secondary btn-sm',
-            text: '수정',
-            onClick: () => openRecordEditor(r, onAfterChange),
-          }),
-          el('button', {
-            type: 'button',
-            className: 'btn btn-danger btn-sm',
-            text: '삭제',
-            onClick: () =>
-              showConfirmModal('기록 삭제', '이 캐릭터 요약 기록을 삭제할까요?', async () => {
-                await apiFetch(`/api/records/${r.id}`, { method: 'DELETE' });
-                await onAfterChange();
-              }, '삭제'),
-          })
-        );
+        if (!myRecordsMode) {
+          actionBtns.push(
+            el('button', {
+              type: 'button',
+              className: 'btn btn-secondary btn-sm',
+              text: '수정',
+              onClick: () => openRecordEditor(r, onAfterChange),
+            }),
+            el('button', {
+              type: 'button',
+              className: 'btn btn-danger btn-sm',
+              text: '삭제',
+              onClick: () =>
+                showConfirmModal('기록 삭제', '이 캐릭터 요약 기록을 삭제할까요?', async () => {
+                  await apiFetch(`/api/records/${r.id}`, { method: 'DELETE' });
+                  await onAfterChange();
+                }, '삭제'),
+            })
+          );
+        }
 
         const cells = [];
         if (showOwnerForMaster) {
@@ -4746,7 +4768,8 @@
       });
 
       let html = '';
-      for (const [accLabel, rows] of groups.entries()) {
+      for (const [accLabel, rawRows] of groups.entries()) {
+        const rows = rawRows.slice().sort(compareByLevelThenAdena);
         html += `<div style="margin-bottom:16px">
           <h4 style="margin:0 0 8px;font-size:14px;color:var(--accent-text)">계정: ${escHtml(accLabel)} (${rows.length}캐릭터 · Lv.10+ 또는 아데나 1,000+ · 최대 10캐릭)</h4>
           <div class="subchar-grid">
@@ -5260,6 +5283,7 @@
         $('#recordsLevelEta').innerHTML = '<div class="empty-state">예상 정보 없음</div>';
         $('#recordsActivityTimeline').innerHTML = '';
         $('#recordsActivityHours').innerHTML = '';
+        if ($('#recordsActivitySummary')) $('#recordsActivitySummary').textContent = '';
         return;
       }
 
@@ -5342,14 +5366,23 @@
           .join('');
       }
 
-      // 24h activity bars unified with samples + sessions + live main state
+      // 24h activity bars unified with phase2 location-based timeline (/api/character-analytics samples + sessions + record)
       const timeline = $('#recordsActivityTimeline');
       const hours = $('#recordsActivityHours');
+      const summaryEl = $('#recordsActivitySummary');
       timeline.innerHTML = ''; hours.innerHTML = '';
       const now = Date.now();
-      const recentSessions = (cachedMySessions || []).filter((x) => x.character_name === main.character_name && (x.account_label || '계정1') === (main.account_label || '계정1') && (x.server_name || '') === (main.server_name || ''));
-      const slots = build24hActivitySlots(cachedMainSamples || [], recentSessions, main, now);
-      slots.forEach((slot) => {
+      const mainKey = `${main.account_label || '계정1'}|${main.server_name || ''}|${main.character_name || ''}`;
+      const matchedAnalytics = cachedMainAnalytics && cachedMainAnalytics.key === mainKey ? cachedMainAnalytics : null;
+      const fallbackSessions = (cachedMySessions || []).filter((x) => x.character_name === main.character_name && (x.account_label || '계정1') === (main.account_label || '계정1') && (!main.server_name || !x.server_name || x.server_name === main.server_name));
+      const activitySamples = matchedAnalytics ? matchedAnalytics.samples : (cachedMainSamples || []);
+      const activitySessions = matchedAnalytics ? matchedAnalytics.sessions : fallbackSessions;
+      const activityRecord = matchedAnalytics?.record || main;
+      const activity = summarize24hActivity(activitySamples, activitySessions, activityRecord, now);
+      if (summaryEl) {
+        summaryEl.innerHTML = `사냥터 <b style="color:var(--green-text)">${activity.huntHours}h</b> · 마을/대기 <b style="color:var(--accent-text)">${activity.townHours}h</b> · 오프라인/미수집 <b>${activity.offlineHours}h</b>`;
+      }
+      activity.slots.forEach((slot) => {
         const cell = document.createElement('div');
         cell.className = `records-hour ${slot.st === 'hunt' ? 'hunt' : slot.st === 'town' ? 'town' : 'off'}`;
         const kindTxt = slot.st === 'hunt' ? '사냥터' : slot.st === 'town' ? '마을/대기' : '오프라인/미수집';
@@ -5386,10 +5419,26 @@
         && (!m.server_name || !x.server_name || m.server_name === x.server_name)
       );
       const others = [
-        ...records.filter((r) => !isSameAsMain(r)).map((r) => ({ character_name: r.character_name, server_name: r.server_name, guild_name: r.guild_name, character_class: r.character_class, level: r.level, account_label: r.account_label, is_online: r.is_online, updated_at: r.updated_at })),
+        ...records.filter((r) => !isSameAsMain(r)).map((r) => ({ character_name: r.character_name, server_name: r.server_name, guild_name: r.guild_name, character_class: r.character_class, level: r.level, adena: r.total_adena, total_adena: r.total_adena, account_label: r.account_label, is_online: r.is_online, updated_at: r.updated_at })),
         ...subs.filter((sc) => !isSameAsMain(sc)).map((sc) => ({ ...sc })),
       ];
-      const uniqueOthers = [...new Map(others.map((x) => [`${x.account_label || '계정1'}|${x.server_name || ''}|${x.character_name}`, x])).values()];
+      const otherMap = new Map();
+      for (const x of others) {
+        const key = `${x.account_label || '계정1'}|${x.server_name || ''}|${x.character_name}`;
+        const prev = otherMap.get(key);
+        if (!prev) {
+          otherMap.set(key, x);
+        } else {
+          otherMap.set(key, {
+            ...prev,
+            ...x,
+            level: x.level ?? prev.level,
+            adena: x.adena ?? x.total_adena ?? prev.adena ?? prev.total_adena,
+            total_adena: x.total_adena ?? prev.total_adena ?? x.adena ?? prev.adena,
+          });
+        }
+      }
+      const uniqueOthers = [...otherMap.values()].sort(compareByLevelThenAdena);
       $('#recordsOtherCharacters').innerHTML = uniqueOthers.length ? uniqueOthers.slice(0, 14).map((x) => {
         const subSt = evaluateCharacterActivityState(x);
         const dot = subSt.kind !== 'unknown' ? `<span class="online-dot ${subSt.dotClass}" title="${esc(subSt.onlineLabel)}"></span>` : '';
@@ -5516,24 +5565,33 @@
         cachedMySubChars = subData.sub_characters || [];
         cachedRecordsRankings = { points: pointsRank.entries || [], level: levelRank.entries || [], today_exp: todayExpRank.entries || [] };
         cachedMainSamples = [];
+        cachedMainAnalytics = null;
 
         updateMyKpis();
         renderRecordsOverview();
         renderUnifiedItemSearch();
-        buildRecordRows($('#myRecordsBody'), cachedMyRecords, false, loadMyDashboard);
+        buildRecordRows($('#myRecordsBody'), cachedMyRecords, false, loadMyDashboard, { myRecordsMode: true });
         renderSubCharsSection($('#mySubcharsContainer'), cachedMySubChars);
         renderDailyTrend(cachedMyDaily);
         buildDailyRows($('#myDailyBody'), cachedMyDaily, false, loadMyDashboard);
         buildSessionRows($('#mySessionsBody'), cachedMySessions, false, loadMyDashboard);
 
         const mainChar = cachedMyRecords.find((r) => (r.account_label || '계정1') === '계정1' && Number(r.is_main) === 1)
+          || cachedMyRecords.find((r) => (r.account_label || '계정1') === '계정1')
           || cachedMyRecords.find((r) => Number(r.is_main) === 1)
           || cachedMyRecords[0];
         if (mainChar && mainChar.character_name) {
+          const reqKey = `${mainChar.account_label || '계정1'}|${mainChar.server_name || ''}|${mainChar.character_name || ''}`;
           const aq = `&account_label=${encodeURIComponent(mainChar.account_label || '계정1')}&server_name=${encodeURIComponent(mainChar.server_name || '')}`;
-          apiFetch(`/api/character-analytics?character=${encodeURIComponent(mainChar.character_name)}&days=2${aq}`)
+          apiFetch(`/api/character-analytics?character=${encodeURIComponent(mainChar.character_name)}&days=7${aq}`)
             .then((analytics) => {
               cachedMainSamples = analytics.samples || [];
+              cachedMainAnalytics = {
+                key: reqKey,
+                samples: analytics.samples || [],
+                sessions: analytics.sessions || [],
+                record: analytics.record || mainChar,
+              };
               renderRecordsOverview();
             })
             .catch(() => {});
@@ -5729,153 +5787,6 @@
       openModal(`${userObj.nickname || '단원'} 연동 · 기록 상세`, wrap, true);
     }
 
-    let cachedObservedItems = [];
-    let cachedItemPrices = [];
-
-    function setItemPriceForm(item = null, price = null) {
-      const v = { ...(item || {}), ...(price || {}) };
-      $('#priceItemKey').value = v.item_key || '';
-      $('#priceItemName').value = v.item_name || '';
-      $('#priceBaseName').value = v.base_name || '';
-      $('#priceItemId').value = v.item_id || '';
-      $('#priceEnchant').value = v.enchant ?? '';
-      $('#priceBless').value = v.bless || '';
-      $('#priceBlessCode').value = v.bless_code ?? '';
-      $('#priceStatus').value = price?.price_status || 'unpriced';
-      $('#priceAmount').value = price?.price_amount ?? '';
-      $('#priceCurrency').value = price?.currency || 'KRW';
-      $('#priceSource').value = price?.price_source || '';
-      $('#priceSourceUrl').value = price?.source_url || '';
-      $('#priceNotes').value = price?.notes || '';
-      $('#itemPriceHistoryBox').textContent = '';
-    }
-
-    function renderObservedItemOptions() {
-      const select = $('#priceObservedSelect');
-      select.innerHTML = '';
-      select.appendChild(el('option', { value: '', text: '수집된 아이템 선택...' }));
-      for (const item of cachedObservedItems) {
-        const label = `${item.item_name || item.base_name || '이름 미상'} · ${item.item_key.slice(0, 15)}… · ${item.observed_count}개 관측`;
-        select.appendChild(el('option', { value: item.item_key, text: label }));
-      }
-      if (!cachedObservedItems.length) {
-        select.appendChild(el('option', { value: '', text: '식별 키가 포함된 아이템이 아직 없습니다.' }));
-      }
-    }
-
-    function renderItemPriceRows() {
-      const tbody = $('#adminItemPricesBody');
-      tbody.innerHTML = '';
-      if (!cachedItemPrices.length) {
-        tbody.appendChild(el('tr', {}, el('td', { colspan: '7', className: 'empty-state', text: '등록된 가격 기준이 없습니다. 수집된 아이템을 선택해 등록할 수 있습니다.' })));
-        return;
-      }
-      for (const p of cachedItemPrices) {
-        const status = p.price_status === 'priced' && p.price_amount !== null
-          ? `${fmtNum(p.price_amount)} ${p.currency || 'KRW'}` : '미평가';
-        const tr = el('tr');
-        tr.appendChild(el('td', { text: p.item_name || p.base_name || '-' }));
-        tr.appendChild(el('td', { className: 'mono', text: `${String(p.item_key || '').slice(0, 18)}…` }));
-        tr.appendChild(el('td', { text: p.price_status === 'priced' ? '가격 등록' : '미평가' }));
-        tr.appendChild(el('td', { className: 'num-col', text: status }));
-        tr.appendChild(el('td', { text: p.price_source || '-' }));
-        tr.appendChild(el('td', { text: p.updated_at ? fmtDate(p.updated_at) : '-' }));
-        const actions = el('td');
-        actions.appendChild(el('button', { type: 'button', className: 'btn btn-secondary btn-sm', text: '수정', onClick: () => {
-          const observed = cachedObservedItems.find((x) => x.item_key === p.item_key) || p;
-          setItemPriceForm(observed, p);
-          $('#priceObservedSelect').value = p.item_key;
-          $('#priceItemKey').focus();
-        }}));
-        actions.appendChild(el('button', { type: 'button', className: 'btn btn-secondary btn-sm', text: '이력', style: 'margin-left:5px;', onClick: () => loadItemPriceHistory(p.item_key) }));
-        tr.appendChild(actions);
-        tbody.appendChild(tr);
-      }
-    }
-
-    async function loadItemPriceHistory(itemKey) {
-      try {
-        const res = await apiFetch(`/api/item-prices/${encodeURIComponent(itemKey)}/history`);
-        const rows = res.history || [];
-        const box = $('#itemPriceHistoryBox');
-        box.innerHTML = '';
-        box.appendChild(el('strong', { text: '가격 변경 이력' }));
-        if (!rows.length) box.appendChild(el('span', { text: ' · 이력이 없습니다.' }));
-        for (const row of rows) {
-          const line = `${row.changed_at || '-'} · ${row.price_status === 'priced' && row.price_amount !== null ? `${fmtNum(row.price_amount)} ${row.currency || 'KRW'}` : '미평가'} · ${row.price_source || '출처 없음'}`;
-          box.appendChild(el('div', { text: line }));
-        }
-      } catch (err) {
-        $('#itemPriceHistoryBox').textContent = `이력 조회 실패: ${err.message}`;
-      }
-    }
-
-    async function loadItemPriceAdmin() {
-      const status = $('#itemPriceStatus');
-      try {
-        const [observed, prices] = await Promise.all([
-          apiFetch('/api/item-prices/observed?limit=800'),
-          apiFetch('/api/item-prices?limit=500'),
-        ]);
-        cachedObservedItems = observed.items || [];
-        cachedItemPrices = prices.prices || [];
-        renderObservedItemOptions();
-        renderItemPriceRows();
-        if (status) status.textContent = `수집된 변형 ${cachedObservedItems.length}종 · 가격 기준 ${cachedItemPrices.length}종`;
-      } catch (err) {
-        if (status) status.textContent = `불러오기 실패: ${err.message}`;
-        $('#adminItemPricesBody').innerHTML = '';
-        $('#adminItemPricesBody').appendChild(el('tr', {}, el('td', { colspan: '7', className: 'empty-state', text: err.message })));
-      }
-    }
-
-    $('#priceObservedSelect').addEventListener('change', (event) => {
-      const item = cachedObservedItems.find((x) => x.item_key === event.target.value);
-      if (item) setItemPriceForm(item, item.price || null);
-    });
-    $('#priceStatus').addEventListener('change', () => {
-      const priced = $('#priceStatus').value === 'priced';
-      $('#priceAmount').disabled = !priced;
-      $('#priceSource').disabled = !priced;
-    });
-    $('#clearItemPriceFormBtn').addEventListener('click', () => {
-      setItemPriceForm();
-      $('#priceObservedSelect').value = '';
-      $('#priceAmount').disabled = false;
-      $('#priceSource').disabled = false;
-      $('#itemPriceStatus').textContent = '입력 내용을 초기화했습니다.';
-    });
-    $('#refreshItemPricesBtn').addEventListener('click', loadItemPriceAdmin);
-    $('#saveItemPriceBtn').addEventListener('click', async () => {
-      const button = $('#saveItemPriceBtn');
-      button.disabled = true;
-      try {
-        const payload = {
-          item_key: $('#priceItemKey').value.trim(),
-          item_name: $('#priceItemName').value.trim(),
-          base_name: $('#priceBaseName').value.trim(),
-          item_id: $('#priceItemId').value.trim(),
-          identity_version: cachedObservedItems.find((x) => x.item_key === $('#priceItemKey').value.trim())?.identity_version || 1,
-          enchant: $('#priceEnchant').value === '' ? null : Number($('#priceEnchant').value),
-          bless: $('#priceBless').value.trim(),
-          bless_code: $('#priceBlessCode').value.trim() === '' ? null : $('#priceBlessCode').value.trim(),
-          price_status: $('#priceStatus').value,
-          price_amount: $('#priceAmount').value === '' ? null : Number($('#priceAmount').value),
-          currency: $('#priceCurrency').value.trim() || 'KRW',
-          price_source: $('#priceSource').value.trim(),
-          source_url: $('#priceSourceUrl').value.trim(),
-          notes: $('#priceNotes').value.trim(),
-        };
-        const result = await apiFetch('/api/item-prices', { method: 'POST', body: JSON.stringify(payload) });
-        $('#itemPriceStatus').textContent = result.changed ? '가격 기준과 변경 이력을 저장했습니다.' : '변경된 내용이 없어 기존 기준을 유지했습니다.';
-        await loadItemPriceAdmin();
-      } catch (err) {
-        $('#itemPriceStatus').textContent = `저장 실패: ${err.message}`;
-      } finally {
-        button.disabled = false;
-      }
-    });
-
     async function loadAdminPanel() {
       try {
         const [usersData, recData, dailyData, sessData] = await Promise.all([
@@ -5893,7 +5804,6 @@
 
         renderAdminUsers();
         renderFilteredAdminTables();
-        await loadItemPriceAdmin();
       } catch (err) {
         showBanner('globalAlert', err.message, 'error');
       }

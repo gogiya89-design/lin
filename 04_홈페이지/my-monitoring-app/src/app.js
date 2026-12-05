@@ -3513,7 +3513,23 @@ export function createApiRouter() {
       .prepare("UPDATE character_records SET is_main = 1, account_label = CASE WHEN account_label = '' THEN '계정1' ELSE account_label END WHERE id = ?")
       .bind(id)
       .run();
-    return c.json({ ok: true });
+    return c.json({ ok: true, is_main: 1 });
+  });
+
+  api.delete('/records/:id/main', requireAuth, async (c) => {
+    const db = c.get('db');
+    const user = c.get('user');
+    const id = Number(c.req.param('id'));
+    if (!Number.isInteger(id) || id <= 0) return c.json({ error: '잘못된 번호입니다.' }, 400);
+
+    const existing = await db.prepare('SELECT * FROM character_records WHERE id = ?').bind(id).first();
+    if (!existing) return c.json({ error: '기록을 찾을 수 없습니다.' }, 404);
+    if (user.role !== 'master' && existing.user_id !== user.id) {
+      return c.json({ error: '변경 권한이 없습니다.' }, 403);
+    }
+
+    await db.prepare('UPDATE character_records SET is_main = 0 WHERE id = ?').bind(id).run();
+    return c.json({ ok: true, is_main: 0 });
   });
 
   api.patch('/records/:id', requireAuth, async (c) => {
@@ -4492,7 +4508,7 @@ export function createApiRouter() {
          FROM sub_characters s
          JOIN users u ON u.id = s.user_id
          WHERE (COALESCE(s.level, 0) >= 10 OR COALESCE(s.adena, 0) >= 1000)
-         ORDER BY s.user_id ASC, s.account_label ASC, s.is_active DESC, COALESCE(s.is_online, 0) DESC, COALESCE(s.level, 0) DESC, s.character_name ASC`
+         ORDER BY s.user_id ASC, s.account_label ASC, COALESCE(s.level, 0) DESC, COALESCE(s.adena, 0) DESC, s.character_name ASC`
       );
     } else {
       stmt = db.prepare(
@@ -4500,7 +4516,7 @@ export function createApiRouter() {
          FROM sub_characters s
          JOIN users u ON u.id = s.user_id
          WHERE s.user_id = ? AND (COALESCE(s.level, 0) >= 10 OR COALESCE(s.adena, 0) >= 1000)
-         ORDER BY s.account_label ASC, s.is_active DESC, COALESCE(s.is_online, 0) DESC, COALESCE(s.level, 0) DESC, s.character_name ASC`
+         ORDER BY s.account_label ASC, COALESCE(s.level, 0) DESC, COALESCE(s.adena, 0) DESC, s.character_name ASC`
       ).bind(targetUserId);
     }
 
