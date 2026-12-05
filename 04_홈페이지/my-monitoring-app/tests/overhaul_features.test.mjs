@@ -90,11 +90,11 @@ test('홈페이지 UI에는 무게 게이지가 없고 신기능(신선도/수�
   assert.match(indexHtml, /상세 분석에서 전체 보기/);
   assert.match(phase2Js, /Lv\.10\+ 또는 아데나 1,000\+ · 최대 10캐릭/);
 
-  assert.match(phase2Js, /data-tab="assets"/);
+  assert.match(phase2Js, /data-tab="candles"/);
   assert.match(phase2Js, /selectCharacter:/);
   assert.match(phase2Js, /predTargetDelta/);
   assert.match(phase2Js, /compareSelectBox/);
-  assert.match(phase2Js, /\/api\/character-analytics\?character=\$\{encodeURIComponent\(_selectedChar\)\}&days=\$\{_candleDays\}\$\{buildIdentityQuery\(\)\}/);
+  assert.match(phase2Js, /\/api\/character-analytics\?character=\$\{encodeURIComponent\(_selectedChar\)\}&days=\$\{(?:fetchDays|_candleDays)\}\$\{buildIdentityQuery\(\)\}/);
   assert.match(phase2Js, /\/api\/prediction\?character=\$\{encodeURIComponent\(_selectedChar\)\}\$\{buildIdentityQuery\(\)\}/);
 });
 

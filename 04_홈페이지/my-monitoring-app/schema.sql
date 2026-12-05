@@ -459,3 +459,31 @@ CREATE TABLE IF NOT EXISTS character_asset_snapshots (
 );
 CREATE INDEX IF NOT EXISTS idx_asset_snapshots_character
   ON character_asset_snapshots(user_id, account_label, server_name, character_name, captured_at DESC);
+
+
+-- 지갑전사 랭킹: 사용자 전체(1·2계정+부캐) 10분 단위 아데나 급증(100만+) 스냅샷 및 영구 점수 이벤트
+CREATE TABLE IF NOT EXISTS wallet_adena_snapshots (
+  user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  total_adena INTEGER NOT NULL DEFAULT 0,
+  baseline_adena INTEGER NOT NULL DEFAULT 0,
+  baseline_at TEXT NOT NULL,
+  char_count INTEGER NOT NULL DEFAULT 0,
+  sub_count INTEGER NOT NULL DEFAULT 0,
+  captured_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS wallet_score_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  prev_total_adena INTEGER NOT NULL,
+  curr_total_adena INTEGER NOT NULL,
+  delta_adena INTEGER NOT NULL,
+  score_added INTEGER NOT NULL,
+  interval_minutes REAL NOT NULL,
+  prev_captured_at TEXT NOT NULL,
+  captured_at TEXT NOT NULL,
+  event_key TEXT NOT NULL UNIQUE
+);
+CREATE INDEX IF NOT EXISTS idx_wallet_score_events_user
+  ON wallet_score_events(user_id, captured_at DESC);
+

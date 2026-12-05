@@ -2062,8 +2062,8 @@ export function createApiRouter() {
     const alignPoint = toIntOrNull(payload.align_point);
     const lawful = toIntOrNull(payload.lawful) ?? alignPoint;
     const weight = toIntOrNull(payload.weight);
-    const equipEnhanceSum = Math.max(0, toIntOrNull(payload.equip_enhance_sum) ?? 0);
     const equipSnapshot = sanitizeJsonSnapshot(payload.equip_snapshot, 10000);
+    const equipEnhanceSum = computeWornEnhanceSum(equipSnapshot, payload.equip_enhance_sum);
     // Inventory and warehouse are complete PLAYNC snapshots: never cut by
     // item count or JSON byte length. Equipment keeps its existing compact cap.
     const inventorySnapshot = sanitizeJsonSnapshot(payload.inventory_snapshot, Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY);
@@ -3081,6 +3081,216 @@ export function createApiRouter() {
     return result;
   }
 
+  function computeWornEnhanceSum(equipSnapshotRaw, fallbackSum = 0) {
+    const fallback = Math.max(0, toIntOrNull(fallbackSum) ?? 0);
+    if (!equipSnapshotRaw) return fallback;
+    let parsed = equipSnapshotRaw;
+    if (typeof equipSnapshotRaw === 'string') {
+      const trimmed = equipSnapshotRaw.trim();
+      if (!trimmed) return fallback;
+      try {
+        parsed = JSON.parse(trimmed);
+      } catch {
+        return fallback;
+      }
+    }
+    if (!Array.isArray(parsed) || parsed.length === 0) return fallback;
+    let sum = 0;
+    for (const item of parsed) {
+      if (!item) continue;
+      if (typeof item === 'string') {
+        const m = item.match(/(?:^|\s)\+(\d+)/);
+        if (m) sum += Math.max(0, parseInt(m[1], 10) || 0);
+        continue;
+      }
+      if (typeof item !== 'object') continue;
+      if (
+        item.swap === true ||
+        Number(item.swap) === 1 ||
+        item.is_swap === true ||
+        Number(item.is_swap) === 1 ||
+        item._fromInv === true ||
+        item.source === 'inventory' ||
+        String(item.slot || item.body_part || '').includes('스왑')
+      ) {
+        continue;
+      }
+      if (item.enchant !== undefined && item.enchant !== null && item.enchant !== '') {
+        const ench = Number(item.enchant);
+        if (Number.isFinite(ench) && ench > 0) {
+          sum += Math.floor(ench);
+          continue;
+        }
+      }
+      const name = String(item.name || item.item_name || '').trim();
+      if (!name) continue;
+      const m = name.match(/(?:^|\s)\+(\d+)/);
+      if (m) sum += Math.max(0, parseInt(m[1], 10) || 0);
+    }
+    return sum;
+  }
+
+  let _walletTablesReady = false;
+  async function ensureWalletScoreTables(db) {
+    if (_walletTablesReady) return;
+    await db
+      .prepare(
+        `CREATE TABLE IF NOT EXISTS wallet_adena_snapshots (
+          user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+          total_adena INTEGER NOT NULL DEFAULT 0,
+          baseline_adena INTEGER NOT NULL DEFAULT 0,
+          baseline_at TEXT NOT NULL,
+          char_count INTEGER NOT NULL DEFAULT 0,
+          sub_count INTEGER NOT NULL DEFAULT 0,
+          captured_at TEXT NOT NULL
+        )`
+      )
+      .run();
+    await db
+      .prepare(
+        `CREATE TABLE IF NOT EXISTS wallet_score_events (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          prev_total_adena INTEGER NOT NULL,
+          curr_total_adena INTEGER NOT NULL,
+          delta_adena INTEGER NOT NULL,
+          score_added INTEGER NOT NULL,
+          interval_minutes REAL NOT NULL,
+          prev_captured_at TEXT NOT NULL,
+          captured_at TEXT NOT NULL,
+          event_key TEXT NOT NULL UNIQUE
+        )`
+      )
+      .run();
+    await db
+      .prepare('CREATE INDEX IF NOT EXISTS idx_wallet_score_events_user ON wallet_score_events(user_id, captured_at DESC)')
+      .run();
+    _walletTablesReady = true;
+  }
+
+  const WALLET_SURGE_MIN_ADENA = 1_000_000;
+  const WALLET_SURGE_UNIT_ADENA = 10_000; // 100만 아데나 = 100점
+  const WALLET_MAX_INTERVAL_MS = 15 * 60_000; // 10분 수집 기준 15분 이내 쌍만 인정
+
+  async function evaluateAndRecordWalletScore(db, userId, capturedAtIso) {
+    try {
+      await ensureWalletScoreTables(db);
+      const { results: recRows } = await db
+        .prepare(
+          `SELECT account_label, character_name, inven_adena, warehouse_adena, total_adena
+           FROM character_records
+           WHERE user_id = ?`
+        )
+        .bind(userId)
+        .all();
+      const { results: subRows } = await db
+        .prepare(
+          `SELECT account_label, character_name, adena
+           FROM sub_characters
+           WHERE user_id = ?`
+        )
+        .bind(userId)
+        .all();
+
+      const seen = new Set();
+      let currTotal = 0;
+      let recCount = 0;
+      for (const r of recRows || []) {
+        const key = `${r.account_label || '계정1'}|${String(r.character_name || '').trim()}`;
+        seen.add(key);
+        recCount += 1;
+        const hasSplit = r.inven_adena != null || r.warehouse_adena != null;
+        const val = hasSplit
+          ? Math.max(0, Number(r.inven_adena || 0)) + Math.max(0, Number(r.warehouse_adena || 0))
+          : Math.max(0, Number(r.total_adena || 0));
+        if (Number.isFinite(val)) currTotal += Math.round(val);
+      }
+      let subOnlyCount = 0;
+      for (const s of subRows || []) {
+        const key = `${s.account_label || '계정1'}|${String(s.character_name || '').trim()}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        subOnlyCount += 1;
+        const val = Math.max(0, Number(s.adena || 0));
+        if (Number.isFinite(val)) currTotal += Math.round(val);
+      }
+
+      if (recCount === 0 && subOnlyCount === 0) return { scored: 0, totalAdena: 0 };
+
+      const currIso = capturedAtIso && Number.isFinite(Date.parse(capturedAtIso))
+        ? new Date(Date.parse(capturedAtIso)).toISOString()
+        : new Date().toISOString();
+      const currMs = Date.parse(currIso);
+
+      const prev = await db
+        .prepare('SELECT total_adena, baseline_adena, baseline_at, captured_at FROM wallet_adena_snapshots WHERE user_id = ?')
+        .bind(userId)
+        .first();
+
+      let scoreAdded = 0;
+      let nextBaseline = currTotal;
+      let nextBaselineAt = currIso;
+
+      if (prev) {
+        const prevMs = Date.parse(prev.captured_at || '');
+        const baseMs = Date.parse(prev.baseline_at || prev.captured_at || '');
+        const prevTotal = Number(prev.total_adena || 0);
+        const prevBase = Number(prev.baseline_adena ?? prevTotal);
+
+        if (Number.isFinite(prevMs) && currMs <= prevMs) {
+          return { scored: 0, totalAdena: prevTotal };
+        }
+
+        const intervalMs = Number.isFinite(prevMs) ? currMs - prevMs : Number.POSITIVE_INFINITY;
+        const baseWithinWindow = Number.isFinite(baseMs) && (currMs - baseMs) <= WALLET_MAX_INTERVAL_MS;
+        // 1·2계정/부캐 교차 수집(5분 간격) 중 내부 이동 시 일시 하락 후 복귀를 오탐하지 않도록 15분 고점 기준선 유지
+        const effectivePrev = baseWithinWindow ? Math.max(prevTotal, prevBase) : prevTotal;
+        const delta = currTotal - effectivePrev;
+
+        if (intervalMs > 0 && intervalMs <= WALLET_MAX_INTERVAL_MS && delta >= WALLET_SURGE_MIN_ADENA) {
+          scoreAdded = Math.floor(delta / WALLET_SURGE_UNIT_ADENA);
+          if (scoreAdded > 0) {
+            const intervalMinutes = Number((intervalMs / 60_000).toFixed(2));
+            const eventKey = `${userId}|${prev.captured_at}|${currIso}|${delta}`;
+            await db
+              .prepare(
+                `INSERT OR IGNORE INTO wallet_score_events(
+                  user_id, prev_total_adena, curr_total_adena, delta_adena, score_added,
+                  interval_minutes, prev_captured_at, captured_at, event_key
+                ) VALUES(?,?,?,?,?,?,?,?,?)`
+              )
+              .bind(userId, effectivePrev, currTotal, delta, scoreAdded, intervalMinutes, prev.captured_at, currIso, eventKey)
+              .run();
+          }
+          nextBaseline = currTotal;
+          nextBaselineAt = currIso;
+        } else if (baseWithinWindow && currTotal < prevBase) {
+          nextBaseline = prevBase;
+          nextBaselineAt = prev.baseline_at || prev.captured_at;
+        }
+      }
+
+      await db
+        .prepare(
+          `INSERT INTO wallet_adena_snapshots(user_id, total_adena, baseline_adena, baseline_at, char_count, sub_count, captured_at)
+           VALUES(?,?,?,?,?,?,?)
+           ON CONFLICT(user_id) DO UPDATE SET
+             total_adena = excluded.total_adena,
+             baseline_adena = excluded.baseline_adena,
+             baseline_at = excluded.baseline_at,
+             char_count = excluded.char_count,
+             sub_count = excluded.sub_count,
+             captured_at = excluded.captured_at`
+        )
+        .bind(userId, currTotal, nextBaseline, nextBaselineAt, recCount, subOnlyCount, currIso)
+        .run();
+
+      return { scored: scoreAdded, totalAdena: currTotal };
+    } catch {
+      return { scored: 0, totalAdena: 0 };
+    }
+  }
+
   // Single or batch multi-account PC collector ingest
   api.post('/ingest', async (c) => {
     const db = c.get('db');
@@ -3185,6 +3395,17 @@ export function createApiRouter() {
 
     if (Array.isArray(body.progress_samples)) {
       samplesCount = await upsertProgressSamples(db, user.id, body.progress_samples);
+    }
+
+    if (charCount > 0 || subCharCount > 0 || samplesCount > 0) {
+      const latestSampleTime = Array.isArray(body.progress_samples) && body.progress_samples.length
+        ? body.progress_samples
+            .map((s) => String(s?.captured_at || '').trim())
+            .filter(Boolean)
+            .sort()
+            .pop()
+        : null;
+      await evaluateAndRecordWalletScore(db, user.id, body.captured_at || latestSampleTime || new Date().toISOString());
     }
 
     // Phase 3: enchant_events 배치 저장
@@ -3858,6 +4079,20 @@ export function createApiRouter() {
       )
       .all();
 
+    await ensureWalletScoreTables(db).catch(() => {});
+    const walletRows = await db
+      .prepare(
+        `SELECT user_id,
+                COALESCE(SUM(score_added), 0) AS wallet_score,
+                COUNT(*) AS wallet_event_count,
+                COALESCE(SUM(delta_adena), 0) AS wallet_surge_adena
+         FROM wallet_score_events
+         GROUP BY user_id`
+      )
+      .all()
+      .catch(() => ({ results: [] }));
+    const walletMap = new Map((walletRows.results || []).map((w) => [Number(w.user_id), w]));
+
     const priceRows = await db.prepare('SELECT item_key, price_status, price_amount, currency FROM item_price_catalog').all().catch(() => ({ results: [] }));
     const priceMap = new Map((priceRows.results || []).map((p) => [p.item_key, p]));
 
@@ -3881,7 +4116,8 @@ export function createApiRouter() {
         if (ch.mr != null) b.mrs.push(Number(ch.mr));
         if (ch.max_hp != null) b.hps.push(Number(ch.max_hp));
         if (ch.max_mp != null) b.mps.push(Number(ch.max_mp));
-        if (ch.equip_enhance_sum != null) b.enhances.push(Number(ch.equip_enhance_sum));
+        const chWornEnhance = computeWornEnhanceSum(ch.equip_snapshot || '', ch.equip_enhance_sum);
+        if (ch.equip_enhance_sum != null || ch.equip_snapshot) b.enhances.push(chWornEnhance);
         classBuckets.set(cls, b);
       }
     }
@@ -3923,6 +4159,11 @@ export function createApiRouter() {
       const ch = mainCharByUser.get(u.id) || null;
       const pts = Number(u.points ?? 0);
       const completedInvites = Number(u.completed_invites ?? 0);
+      const wornEnhanceSum = ch ? computeWornEnhanceSum(ch.equip_snapshot || '', ch.equip_enhance_sum ?? 0) : 0;
+      const wInfo = walletMap.get(Number(u.id));
+      const walletScore = Number(wInfo?.wallet_score || 0);
+      const walletEventCount = Number(wInfo?.wallet_event_count || 0);
+      const walletSurgeAdena = Number(wInfo?.wallet_surge_adena || 0);
       return {
         user_id: u.id,
         nickname: u.nickname,
@@ -3944,13 +4185,16 @@ export function createApiRouter() {
         level: ch?.level ?? null,
         exp_percent: ch?.exp_percent ?? null,
         total_adena: ch?.total_adena ?? null,
-        equip_enhance_sum: ch?.equip_enhance_sum ?? 0,
+        equip_enhance_sum: wornEnhanceSum,
         equip_snapshot: stripIconsFromJsonString(ch?.equip_snapshot || ''),
         ...calculateCharacterAssetValuation(ch || {}, priceMap),
         equip_item_count: countEquipmentItems(ch?.equip_snapshot || ''),
-        wallet_score: countEquipmentItems(ch?.equip_snapshot || '') * 2,
-        wallet_score_basis: 'equipment_item_count_x2',
-        golden_goblin_score: 0,
+        wallet_score: walletScore,
+        wallet_event_count: walletEventCount,
+        wallet_surge_adena: walletSurgeAdena,
+        wallet_score_basis: 'adena_surge_1m_per_100pts',
+        golden_goblin_score: wornEnhanceSum * 2,
+        golden_goblin_basis: 'worn_enhance_sum_x2_no_swap',
         character_class: ch?.character_class || '',
         character_created_at: ch?.character_created_at || '',
         is_online: ch?.is_online ?? null,
@@ -4002,13 +4246,16 @@ export function createApiRouter() {
           return ((b.today_exp_percent ?? -1) - (a.today_exp_percent ?? -1)) || ((b.level ?? -1) - (a.level ?? -1));
         }
         if (isGoldenGoblinSort) {
-          return ((b.golden_goblin_score ?? 0) - (a.golden_goblin_score ?? 0)) || (b.points - a.points);
+          return (
+            ((b.golden_goblin_score ?? 0) - (a.golden_goblin_score ?? 0)) ||
+            ((b.equip_enhance_sum ?? 0) - (a.equip_enhance_sum ?? 0)) ||
+            ((b.level ?? -1) - (a.level ?? -1))
+          );
         }
         if (sortBy === 'wallet') {
           return (
-            ((b.asset_value_krw ?? 0) - (a.asset_value_krw ?? 0)) ||
-            ((b.asset_evaluated_quantity ?? 0) - (a.asset_evaluated_quantity ?? 0)) ||
-            ((b.equip_enhance_sum ?? 0) - (a.equip_enhance_sum ?? 0)) ||
+            ((b.wallet_score ?? 0) - (a.wallet_score ?? 0)) ||
+            ((b.wallet_surge_adena ?? 0) - (a.wallet_surge_adena ?? 0)) ||
             ((b.level ?? -1) - (a.level ?? -1))
           );
         }
@@ -4938,40 +5185,50 @@ export function createApiRouter() {
       });
     }
 
+    const charWhere = isMaster ? '' : 'AND r.is_hidden = 0';
     const { results } = await db
       .prepare(
-        `SELECT g.*, u.nickname, u.username, u.role, u.points
-         FROM golden_goblin_scores g
-         JOIN users u ON u.id = g.user_id
+        `SELECT u.id AS user_id, u.nickname, u.username, u.role, u.points, u.fun_level,
+                r.character_name, r.account_label, r.server_name, r.level, r.exp_percent,
+                r.equip_enhance_sum, r.equip_snapshot, r.updated_at, r.is_main
+         FROM users u
+         LEFT JOIN character_records r ON r.user_id = u.id ${charWhere}
          WHERE u.status = 'active'
-         ORDER BY g.score DESC, g.updated_at DESC
-         LIMIT 100`
+         ORDER BY u.id ASC, COALESCE(r.is_main, 0) DESC, COALESCE(r.level, 0) DESC, r.updated_at DESC`
       )
       .all();
 
-    return c.json({
-      rankingPublic,
-      maskedRecruiting: false,
-      entries: (results || []).map((r) => ({
+    const seenUsers = new Set();
+    const entries = [];
+    for (const r of results || []) {
+      if (seenUsers.has(r.user_id)) continue;
+      seenUsers.add(r.user_id);
+      const wornEnhanceSum = r.character_name ? computeWornEnhanceSum(r.equip_snapshot || '', r.equip_enhance_sum ?? 0) : 0;
+      const score = wornEnhanceSum * 2;
+      entries.push({
         user_id: r.user_id,
         nickname: r.nickname,
         username: isMaster ? r.username : null,
         role: r.role,
+        fun_level: Number(r.fun_level || 1),
         points: Number(r.points || 0),
         character_name: r.character_name || '',
-        score: Number(r.score || 0),
-        details: r.details_json
-          ? (() => {
-              try {
-                return JSON.parse(r.details_json);
-              } catch {
-                return {};
-              }
-            })()
-          : {},
-        updated_at: r.updated_at,
-      })),
-      note: '아이템 시세 기반 황금고블린 랭킹입니다. 시세 데이터가 등록되면 순위가 표시됩니다.',
+        account_label: r.account_label || '',
+        server_name: r.server_name || '',
+        level: r.level ?? null,
+        equip_enhance_sum: wornEnhanceSum,
+        score,
+        details: { enhance_sum: wornEnhanceSum, multiplier: 2, exclude_swap: true },
+        updated_at: r.updated_at || null,
+      });
+    }
+    entries.sort((a, b) => (b.score - a.score) || ((b.level ?? -1) - (a.level ?? -1)) || (b.points - a.points));
+
+    return c.json({
+      rankingPublic,
+      maskedRecruiting: false,
+      entries: entries.slice(0, 100),
+      note: '스왑 장비(+4 이상 인벤 보유)를 제외한 착용 장비 강화합 × 2 기준 황금고블린 랭킹입니다.',
     });
   });
 

@@ -57,6 +57,9 @@
   let _myChars = [];
   let _candleMinutes = 60;
   let _candleDays = 7;
+  let _dailySpan = 30;
+  let _selectedDay = '';
+  let _highlightedSessionId = null;
   let _ledgerPeriod = 'today';
   let _ledgerMode = 'all';
   let _compareSelectedIds = null;
@@ -287,11 +290,26 @@
     return out;
   }
 
-  function render24hActivityTimeline(samples, sessions, mainRecord = null) {
-    const now = Date.now();
+  function render24hActivityTimeline(samples, sessions, mainRecord = null, opts = {}) {
+    const selectedDay = String(opts.selectedDay || '').trim();
+    const highlightRange = opts.highlightRange || null;
+    let now = Date.now();
+    let titleText = '⏱ 최근 24시간 위치 기반 활동 타임라인';
+    if (selectedDay && /^\d{4}-\d{2}-\d{2}$/.test(selectedDay)) {
+      const endOfDay = new Date(`${selectedDay}T23:59:59.999`).getTime();
+      if (Number.isFinite(endOfDay)) {
+        const isToday = new Date().toLocaleDateString('sv-SE') === selectedDay;
+        now = isToday ? Date.now() : (endOfDay + 1);
+        titleText = isToday
+          ? `⏱ ${selectedDay} (오늘) 24시간 위치 기반 활동 타임라인`
+          : `⏱ ${selectedDay} 위치 기반 활동 타임라인 (00~24시)`;
+      }
+    }
     let slots;
     if (window.LinStatus?.build24hActivitySlots) {
       slots = window.LinStatus.build24hActivitySlots(samples, sessions, mainRecord, now).map((s) => ({
+        hourStart: s.hourStart,
+        hourEnd: s.hourEnd,
         hourLabel: s.label,
         state: s.st,
         locName: s.locName,
@@ -336,7 +354,7 @@
             locName = matchingSess.hunt_location || '사냥터';
           }
         }
-        slots.push({ hourLabel, state, locName });
+        slots.push({ hourStart: bStart, hourEnd: bEnd, hourLabel, state, locName });
       }
     }
 
@@ -353,11 +371,11 @@
     const labelOf = (st) => st === 'hunt' ? '사냥터' : st === 'town' ? '마을/대기' : '오프라인/미수집';
 
     return `
-      <div style="background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:14px;margin-bottom:16px">
+      <div id="phase2TimelineBox" style="background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:14px;margin-bottom:16px">
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
           <div>
-            <div style="font-size:14px;font-weight:700">⏱ 최근 24시간 위치 기반 활동 타임라인</div>
-            <div style="font-size:12px;color:var(--muted)">사냥터 <b style="color:var(--green-text)">${(huntMins/60).toFixed(0)}h</b> · 마을/대기 <b style="color:var(--accent-text)">${(townMins/60).toFixed(0)}h</b> · 오프라인/미수집 <b>${(offlineMins/60).toFixed(0)}h</b></div>
+            <div style="font-size:14px;font-weight:700">${esc(titleText)}</div>
+            <div style="font-size:12px;color:var(--muted)">사냥터 <b style="color:var(--green-text)">${(huntMins/60).toFixed(0)}h</b> · 마을/대기 <b style="color:var(--accent-text)">${(townMins/60).toFixed(0)}h</b> · 오프라인/미수집 <b>${(offlineMins/60).toFixed(0)}h</b>${highlightRange ? ' · <span style="color:#fbbf24;font-weight:600">선택 사냥 구간 강조 중</span>' : ''}</div>
           </div>
           <div style="display:flex;gap:12px;font-size:11px;color:var(--muted)">
             <span><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:#22c55e;margin-right:4px"></span>사냥터</span>
@@ -366,12 +384,19 @@
           </div>
         </div>
         <div style="display:grid;grid-template-columns:repeat(24,minmax(8px,1fr));gap:3px;align-items:end">
-          ${slots.map((s) => `
-            <div title="${esc(s.hourLabel)}시 · ${labelOf(s.state)} (${esc(s.locName)})" style="text-align:center;cursor:help">
-              <div style="height:26px;border-radius:4px;background:${colorOf(s.state)};border:1px solid var(--border)"></div>
-              <div style="font-size:9px;color:var(--muted);margin-top:3px">${esc(s.hourLabel)}</div>
+          ${slots.map((s) => {
+            const isHi = highlightRange && Number.isFinite(s.hourStart) && Number.isFinite(s.hourEnd)
+              && s.hourStart < highlightRange.end && s.hourEnd > highlightRange.start;
+            const barStyle = isHi
+              ? `height:28px;border-radius:4px;background:${colorOf(s.state)};border:2px solid #fbbf24;box-shadow:0 0 8px rgba(251,191,36,0.55)`
+              : `height:26px;border-radius:4px;background:${colorOf(s.state)};border:1px solid var(--border);${highlightRange ? 'opacity:0.45' : ''}`;
+            return `
+            <div data-slot-start="${s.hourStart ?? ''}" data-slot-end="${s.hourEnd ?? ''}" title="${esc(s.hourLabel)}시 · ${labelOf(s.state)} (${esc(s.locName)})" style="text-align:center;cursor:help">
+              <div style="${barStyle}"></div>
+              <div style="font-size:9px;color:${isHi ? '#fbbf24' : 'var(--muted)'};font-weight:${isHi ? '700' : '400'};margin-top:3px">${esc(s.hourLabel)}</div>
             </div>
-          `).join('')}
+          `;
+          }).join('')}
         </div>
       </div>
     `;
@@ -419,16 +444,12 @@
       root.innerHTML = `
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px">
           <div class="phase2-tabs" style="display:flex;gap:6px;flex-wrap:wrap">
-            <button data-tab="candles" class="seg-tab active" type="button">🕯 캔들 · 활동 타임라인</button>
-            <button data-tab="heatmap" class="seg-tab" type="button">🔥 히트맵</button>
+            <button data-tab="candles" class="seg-tab active" type="button">📈 성장 · 사냥 기록</button>
             <button data-tab="prediction" class="seg-tab" type="button">⏳ 성장 예측</button>
             <button data-tab="hunt-compare" class="seg-tab" type="button">🗺 사냥터 비교</button>
             <button data-tab="equip-timeline" class="seg-tab" type="button">⚔ 장비 · 강화 타임라인</button>
             <button data-tab="compare" class="seg-tab" type="button">🤝 캐릭터 비교</button>
             <button data-tab="subchars" class="seg-tab" type="button">👥 계정 내 부캐</button>
-            <button data-tab="daily" class="seg-tab" type="button">📅 일별 성장 요약 (30일)</button>
-            <button data-tab="sessions" class="seg-tab" type="button">⚔ 사냥 구간 · 위험도 (30일)</button>
-            <button data-tab="assets" class="seg-tab" type="button">💰 자산 · 월간 보고서</button>
           </div>
           <div style="display:flex;gap:8px;align-items:center">
             <select id="phase2CharSelect" class="select" style="min-height:36px;padding:6px 10px;font-size:13px;min-width:190px"></select>
@@ -454,13 +475,15 @@
           _selectedAccount = selected.account_label || '계정1';
           _selectedServer = selected.server_name || '';
           _selectedIdentity = `${_selectedAccount}||${_selectedServer}||${_selectedChar}`;
+          _selectedDay = '';
+          _highlightedSessionId = null;
           renderTab(_activeTab);
         };
       }
       const refBtn = document.getElementById('phase2RefreshBtn');
       if (refBtn) {
         refBtn.onclick = async () => {
-          if (['subchars', 'daily', 'sessions', 'assets'].includes(_activeTab)) {
+          if (_activeTab === 'subchars') {
             await window.loadMyDashboard?.();
           }
           await refreshCharSelector();
@@ -532,26 +555,33 @@
   function renderTab(name) {
     restoreHostedPanels();
     switch (name) {
-      case 'candles': return renderCandlesAndActivity();
-      case 'heatmap': return renderHeatmap();
+      case 'candles':
+      case 'daily':
+      case 'sessions':
+        return renderCandlesAndActivity();
       case 'prediction': return renderPrediction();
       case 'hunt-compare': return renderHuntCompare();
       case 'equip-timeline': return renderEquipTimeline();
       case 'compare': return renderCompare();
       case 'subchars': return renderHostedSectionTab('recPanelSubchars', '👥 계정 내 부캐 (Lv.10+ 또는 아데나 1,000+ · 최대 10캐릭)', '계정별 대표 외 부캐릭터 현황을 확인합니다.');
-      case 'daily': return renderHostedSectionTab('recPanelDaily', '📅 일별 성장 요약 (30일)', '최근 7일 추이와 일자별 경험치·아데나·사냥 시간 요약을 확인합니다.');
-      case 'sessions': return renderHostedSectionTab('recPanelSessions', '⚔ 사냥 구간 · 위험도 (30일)', '사냥터별 구간 기록과 경보·위험도를 확인합니다.');
-      case 'assets': return renderAssetsTab();
+      default:
+        return renderCandlesAndActivity();
     }
   }
 
-  function renderRecentHuntSegments(sessions) {
-    const rows = (sessions || []).filter((h) => h.started_at).slice(0, 4);
+  function renderRecentHuntSegments(sessions, opts = {}) {
+    const selectedDay = String(opts.selectedDay || '').trim();
+    const highlightedId = opts.highlightedId != null ? String(opts.highlightedId) : '';
+    const maxCount = selectedDay ? 24 : (opts.maxCount || 4);
+    const title = selectedDay
+      ? `⚔ ${selectedDay} 사냥 구간 · 위험도 (${(sessions || []).length}건)`
+      : `⚔ 최근 사냥 구간 요약 (최대 ${maxCount}개)`;
+    const rows = (sessions || []).filter((h) => h.started_at).slice(0, maxCount);
     if (!rows.length) {
       return `
         <div style="background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:12px;margin-top:14px">
-          <div style="font-size:13px;font-weight:700;margin-bottom:4px">⚔ 최근 사냥 구간 요약 (최대 4개)</div>
-          <div style="color:var(--muted);font-size:12px">아직 기록된 사냥 구간이 없습니다.</div>
+          <div style="font-size:13px;font-weight:700;margin-bottom:4px">${esc(title)}</div>
+          <div style="color:var(--muted);font-size:12px">${selectedDay ? '선택한 날짜에 기록된 사냥 구간이 없습니다.' : '아직 기록된 사냥 구간이 없습니다.'}</div>
         </div>
       `;
     }
@@ -562,7 +592,15 @@
         ? { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }
         : { hour: '2-digit', minute: '2-digit' });
     };
+    const riskMeta = (h) => {
+      const r = String(h.risk_level || '').toLowerCase();
+      if (r === 'danger' || r === 'high' || Number(h.alarm_count || 0) >= 5) return { text: '위험', bg: 'rgba(239,68,68,0.16)', col: 'var(--red-text)' };
+      if (r === 'warning' || r === 'medium' || Number(h.alarm_count || 0) > 0) return { text: '주의', bg: 'rgba(245,158,11,0.16)', col: 'var(--accent-text)' };
+      return { text: '안전', bg: 'rgba(34,197,94,0.14)', col: 'var(--green-text)' };
+    };
     const cards = rows.map((h) => {
+      const sid = String(h.id ?? `${h.started_at}|${h.hunt_location || ''}`);
+      const isSelected = highlightedId && highlightedId === sid;
       const st = fmtClock(h.started_at, true);
       const en = h.ended_at ? fmtClock(h.ended_at, false) : '진행 중';
       const mins = Number(h.duration_minutes || 0);
@@ -575,9 +613,11 @@
       const editedBadge = Number(h.location_edited) === 1
         ? ` <span style="font-size:10px;padding:1px 6px;border-radius:10px;background:rgba(245,158,11,0.16);color:var(--accent-text);border:1px solid rgba(245,158,11,0.35)" title="${esc(h.original_location ? '기존: ' + h.original_location : '마을 기록에서 수정됨')}">(수정)</span>`
         : '';
+      const risk = riskMeta(h);
+      const minHp = h.min_hp_pct != null ? `최저 HP ${Number(h.min_hp_pct).toFixed(1)}%` : '';
       const editableList = Array.isArray(h.editable_locations) ? h.editable_locations : [];
       const editBox = h.can_edit_location && editableList.length ? `
-        <div style="display:flex;gap:6px;align-items:center;margin-top:8px">
+        <div style="display:flex;gap:6px;align-items:center;margin-top:8px" data-no-card-toggle="1">
           <select class="select" data-p2-loc-sel="${h.id}" style="min-height:30px;padding:4px 8px;font-size:11px;flex:1">
             ${editableList.map((loc) => `<option value="${esc(loc)}"${loc === h.hunt_location ? ' selected' : ''}>${esc(loc)}</option>`).join('')}
           </select>
@@ -585,9 +625,12 @@
         </div>
       ` : '';
       return `
-        <div style="background:var(--surface-alt);border:1px solid var(--border);border-radius:9px;padding:10px;font-size:12px">
-          <div style="font-weight:700">${esc(st)} ~ ${esc(en)}</div>
-          <div style="color:var(--muted);margin-top:3px">${esc(h.hunt_location || '사냥터 미지정')}${editedBadge} · ${esc(dur)}</div>
+        <div data-p2-session-card="${esc(sid)}" title="클릭하면 위 24시간 타임라인에서 해당 시간대를 강조합니다" style="background:var(--surface-alt);border:${isSelected ? '2px solid #fbbf24' : '1px solid var(--border)'};border-radius:9px;padding:10px;font-size:12px;cursor:pointer;${isSelected ? 'box-shadow:0 0 10px rgba(251,191,36,0.25)' : ''}">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+            <div style="font-weight:700">${esc(st)} ~ ${esc(en)}</div>
+            <span style="font-size:10px;padding:1px 6px;border-radius:10px;background:${risk.bg};color:${risk.col};font-weight:600">${risk.text}</span>
+          </div>
+          <div style="color:var(--muted);margin-top:3px">${esc(h.hunt_location || '사냥터 미지정')}${editedBadge} · ${esc(dur)}${minHp ? ` · ${minHp}` : ''}</div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px">
             <div style="background:var(--bg);padding:6px;border-radius:6px"><span style="color:var(--muted);font-size:11px">획득 경험치</span><br><b style="color:var(--green-text)">${h.exp_gain_percent != null ? `${Number(h.exp_gain_percent) >= 0 ? '+' : ''}${Number(h.exp_gain_percent).toFixed(4)}%` : '-'}</b></div>
             <div style="background:var(--bg);padding:6px;border-radius:6px"><span style="color:var(--muted);font-size:11px">시간당 EXP</span><br><b style="color:var(--green-text)">${h.exp_per_hour != null ? `${fmt(Math.round(Number(h.exp_per_hour)))} EXP/h` : '-'}</b></div>
@@ -601,8 +644,99 @@
     }).join('');
     return `
       <div style="background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:12px;margin-top:14px">
-        <div style="font-size:13px;font-weight:700;margin-bottom:8px">⚔ 최근 사냥 구간 요약 (최대 4개)</div>
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:8px">
+          <div style="font-size:13px;font-weight:700">${esc(title)}</div>
+          <span style="font-size:11px;color:var(--muted)">카드를 클릭하면 위 타임라인에서 해당 시간대가 강조됩니다</span>
+        </div>
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px">${cards}</div>
+      </div>
+    `;
+  }
+
+  function renderDailySummaryStrip(dailyRows, spanDays, selectedDay) {
+    const sorted = (dailyRows || [])
+      .slice()
+      .sort((a, b) => String(a.summary_date || '').localeCompare(String(b.summary_date || '')));
+    const sliced = sorted.slice(-spanDays);
+    const maxExp = Math.max(0.01, ...sliced.map((d) => Math.max(0, Number(d.exp_gain_percent || 0))));
+    const fmtDur = (mins) => {
+      const m = Math.max(0, Math.round(Number(mins || 0)));
+      if (!m) return '-';
+      const h = Math.floor(m / 60);
+      const r = m % 60;
+      return h ? `${h}h${r ? ` ${r}m` : ''}` : `${r}m`;
+    };
+    const barsHtml = sliced.length ? sliced.map((d) => {
+      const dateStr = String(d.summary_date || '');
+      const exp = Number(d.exp_gain_percent || 0);
+      const pctH = exp > 0 ? Math.max(8, Math.min(100, (exp / maxExp) * 100)) : 4;
+      const alarms = Number(d.alarm_count || 0);
+      const isSel = selectedDay === dateStr;
+      const barCol = isSel ? '#fbbf24' : (exp > 0 ? '#22c55e' : 'var(--surface-alt)');
+      const tip = `${dateStr} · 경험치 ${exp >= 0 ? '+' : ''}${exp.toFixed(3)}% · 사냥 ${fmtDur(d.hunt_minutes)} · 경보 ${alarms}회`;
+      return `
+        <button type="button" data-p2-day="${esc(dateStr)}" title="${esc(tip)}" style="flex:1;min-width:22px;background:${isSel ? 'rgba(251,191,36,0.12)' : 'transparent'};border:${isSel ? '1px solid #fbbf24' : '1px solid transparent'};border-radius:6px;padding:4px 2px;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:3px;color:inherit">
+          <span style="font-size:9px;color:${alarms > 0 ? 'var(--red-text)' : 'transparent'};line-height:1">${alarms > 0 ? `▲${alarms}` : '·'}</span>
+          <div style="width:100%;max-width:24px;height:64px;display:flex;align-items:flex-end;justify-content:center">
+            <div style="width:100%;height:${pctH}%;background:${barCol};border-radius:3px 3px 0 0;border:1px solid var(--border)"></div>
+          </div>
+          <span class="mono" style="font-size:9px;color:${isSel ? '#fbbf24' : 'var(--muted)'};font-weight:${isSel ? '700' : '400'}">${esc(dateStr.slice(5))}</span>
+        </button>
+      `;
+    }).join('') : '<div style="color:var(--muted);font-size:12px;padding:12px 0">아직 일별 성장 요약 기록이 없습니다.</div>';
+
+    const tableRows = sorted.slice().reverse().slice(0, 30).map((d) => {
+      const dateStr = String(d.summary_date || '');
+      const isSel = selectedDay === dateStr;
+      const exp = d.exp_gain_percent != null ? `${Number(d.exp_gain_percent) >= 0 ? '+' : ''}${Number(d.exp_gain_percent).toFixed(4)}%` : '-';
+      const adena = d.adena_gain != null ? fmtSigned(d.adena_gain) : '-';
+      const alarms = Number(d.alarm_count || 0);
+      return `
+        <tr data-p2-day="${esc(dateStr)}" style="cursor:pointer;${isSel ? 'background:rgba(251,191,36,0.12)' : ''}">
+          <td class="mono" style="padding:6px 8px;border-bottom:1px solid var(--border);font-weight:${isSel ? '700' : '400'};color:${isSel ? '#fbbf24' : 'inherit'}">${esc(dateStr)}</td>
+          <td class="mono" style="padding:6px 8px;border-bottom:1px solid var(--border);text-align:right;color:var(--green-text)">${esc(exp)}</td>
+          <td class="mono" style="padding:6px 8px;border-bottom:1px solid var(--border);text-align:right">${esc(adena)}</td>
+          <td class="mono" style="padding:6px 8px;border-bottom:1px solid var(--border);text-align:right">${esc(fmtDur(d.hunt_minutes))}</td>
+          <td class="mono" style="padding:6px 8px;border-bottom:1px solid var(--border);text-align:right;color:${alarms > 0 ? 'var(--red-text)' : 'var(--muted)'}">${alarms}회</td>
+        </tr>
+      `;
+    }).join('');
+
+    return `
+      <div style="background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:12px 14px;margin-bottom:14px">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px">
+          <div>
+            <div style="font-size:14px;font-weight:700">📅 일별 성장 요약 · 날짜를 클릭해 타임라인·사냥 구간 보기</div>
+            <div style="font-size:11px;color:var(--muted)">${selectedDay ? `선택된 날짜: <b style="color:#fbbf24">${esc(selectedDay)}</b> (다시 클릭하면 전체 보기로 돌아갑니다)` : `최근 ${spanDays}일 경험치% · 사냥 시간 · 경보 (막대를 누르면 그날 기록으로 연동됩니다)`}</div>
+          </div>
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+            ${selectedDay ? '<button type="button" data-p2-day-clear="1" class="btn btn-sm btn-secondary">전체 기간</button>' : ''}
+            <button type="button" data-p2-span="7" class="btn btn-sm ${spanDays === 7 ? 'btn-primary' : 'btn-secondary'}">7일</button>
+            <button type="button" data-p2-span="30" class="btn btn-sm ${spanDays === 30 ? 'btn-primary' : 'btn-secondary'}">30일</button>
+          </div>
+        </div>
+        <div style="overflow-x:auto;padding-bottom:2px">
+          <div style="display:flex;align-items:flex-end;gap:3px;min-width:${Math.max(240, sliced.length * 26)}px;border-bottom:1px solid var(--border)">${barsHtml}</div>
+        </div>
+        ${sorted.length ? `
+          <details style="margin-top:8px">
+            <summary style="cursor:pointer;font-size:12px;color:var(--muted)">일별 요약 표 펼쳐보기 (${Math.min(30, sorted.length)}일)</summary>
+            <div style="overflow-x:auto;margin-top:6px">
+              <table style="width:100%;font-size:12px;border-collapse:collapse;min-width:460px">
+                <thead>
+                  <tr style="color:var(--muted)">
+                    <th style="text-align:left;padding:6px 8px;border-bottom:1px solid var(--border)">날짜</th>
+                    <th style="text-align:right;padding:6px 8px;border-bottom:1px solid var(--border)">경험치 %</th>
+                    <th style="text-align:right;padding:6px 8px;border-bottom:1px solid var(--border)">아데나 증감</th>
+                    <th style="text-align:right;padding:6px 8px;border-bottom:1px solid var(--border)">사냥 시간</th>
+                    <th style="text-align:right;padding:6px 8px;border-bottom:1px solid var(--border)">경보</th>
+                  </tr>
+                </thead>
+                <tbody>${tableRows}</tbody>
+              </table>
+            </div>
+          </details>
+        ` : ''}
       </div>
     `;
   }
@@ -797,14 +931,62 @@
       el.innerHTML = '<p style="color:var(--muted)">먼저 캐릭터를 연동하거나 등록해 주세요.</p>';
       return;
     }
-    el.innerHTML = '<p style="color:var(--muted)">캔들 · 활동 데이터를 불러오는 중...</p>';
+    el.innerHTML = '<p style="color:var(--muted)">성장 · 사냥 기록 데이터를 불러오는 중...</p>';
     try {
-      const data = await fetchJson(`/api/character-analytics?character=${encodeURIComponent(_selectedChar)}&days=${_candleDays}${buildIdentityQuery()}`);
+      const fetchDays = Math.max(_candleDays, _dailySpan, 30);
+      const [data, dailyResp] = await Promise.all([
+        fetchJson(`/api/character-analytics?character=${encodeURIComponent(_selectedChar)}&days=${fetchDays}${buildIdentityQuery()}`),
+        fetchJson('/api/daily?scope=mine').catch(() => ({ summaries: [] })),
+      ]);
       const rec = data.record || {};
-      const samples = data.samples || [];
-      const sessions = data.sessions || [];
-      const xpCandles = makeCandles(samples, 'exp_percent', _candleMinutes);
-      const adenaCandles = makeCandles(samples, 'total_adena', _candleMinutes);
+      const allSamples = data.samples || [];
+      const allSessions = data.sessions || [];
+      const curAcct = rec.account_label || _selectedAccount || '계정1';
+      const curSrv = rec.server_name || _selectedServer || '';
+      const charDaily = (dailyResp.summaries || []).filter((d) =>
+        d.character_name === (rec.character_name || _selectedChar)
+        && (d.account_label || '계정1') === curAcct
+        && (!curSrv || !d.server_name || d.server_name === curSrv)
+      );
+
+      const toLocalDateKey = (iso) => {
+        const dt = new Date(iso);
+        if (Number.isNaN(dt.getTime())) return '';
+        return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+      };
+
+      let samples = allSamples;
+      let sessions = allSessions;
+      if (_selectedDay) {
+        const dayStartMs = new Date(`${_selectedDay}T00:00:00`).getTime();
+        const dayEndMs = new Date(`${_selectedDay}T23:59:59.999`).getTime();
+        samples = allSamples.filter((s) => toLocalDateKey(s.captured_at) === _selectedDay);
+        sessions = allSessions.filter((s) => {
+          const s0 = new Date(s.started_at).getTime();
+          const s1 = s.ended_at ? new Date(s.ended_at).getTime() : Date.now();
+          return Number.isFinite(s0) && s0 <= dayEndMs && s1 >= dayStartMs;
+        });
+      } else {
+        const cutoffMs = Date.now() - _candleDays * 86400_000;
+        samples = allSamples.filter((s) => {
+          const t = new Date(s.captured_at).getTime();
+          return Number.isFinite(t) && t >= cutoffMs;
+        });
+      }
+
+      const hiSession = _highlightedSessionId != null
+        ? sessions.find((h) => String(h.id ?? `${h.started_at}|${h.hunt_location || ''}`) === String(_highlightedSessionId))
+        : null;
+      const highlightRange = hiSession
+        ? {
+            start: new Date(hiSession.started_at).getTime(),
+            end: hiSession.ended_at ? new Date(hiSession.ended_at).getTime() : Date.now(),
+          }
+        : null;
+
+      const effectiveCandleMin = _selectedDay && _candleMinutes === 1440 ? 60 : _candleMinutes;
+      const xpCandles = makeCandles(samples, 'exp_percent', effectiveCandleMin);
+      const adenaCandles = makeCandles(samples, 'total_adena', effectiveCandleMin);
       const changes = parseJsonArr(rec.item_changes_json);
       const gained = changes.filter((x) => Number(x.delta) > 0);
       const spent = changes.filter((x) => Number(x.delta) < 0);
@@ -867,22 +1049,32 @@
         </div>
       `;
 
-      html += render24hActivityTimeline(samples, sessions, rec);
+      html += renderDailySummaryStrip(charDaily, _dailySpan, _selectedDay);
+      html += render24hActivityTimeline(allSamples, allSessions, rec, {
+        selectedDay: _selectedDay,
+        highlightRange,
+      });
 
       html += `
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px;margin-bottom:16px">
           <div style="background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:12px">
-            <div style="font-size:14px;font-weight:700">📈 경험치 추이 · ${esc(intervalLabel)} 캔들</div>
+            <div style="font-size:14px;font-weight:700">📈 경험치 추이 · ${_selectedDay ? `${esc(_selectedDay)} · ` : ''}${esc(effectiveCandleMin === 1440 ? '1일' : effectiveCandleMin === 60 ? '1시간' : `${effectiveCandleMin}분`)} 캔들</div>
             <div style="font-size:11px;color:var(--muted);margin:3px 0 8px">현재 Lv.${rec.level ?? '-'} · ${rec.exp_percent != null ? Number(rec.exp_percent).toFixed(4) + '%' : '-'} · 표본 ${samples.length}건</div>
-            <div style="overflow-x:auto">${drawCandlesSvg(xpCandles, 'xp', _candleMinutes)}</div>
+            <div style="overflow-x:auto">${drawCandlesSvg(xpCandles, 'xp', effectiveCandleMin)}</div>
           </div>
           <div style="background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:12px">
-            <div style="font-size:14px;font-weight:700">🪙 아데나 총액 추이 · ${esc(intervalLabel)} 캔들</div>
+            <div style="font-size:14px;font-weight:700">🪙 아데나 총액 추이 · ${_selectedDay ? `${esc(_selectedDay)} · ` : ''}${esc(effectiveCandleMin === 1440 ? '1일' : effectiveCandleMin === 60 ? '1시간' : `${effectiveCandleMin}분`)} 캔들</div>
             <div style="font-size:11px;color:var(--muted);margin:3px 0 8px">총 ${fmt(rec.total_adena)} (인벤 ${fmt(rec.inven_adena)} / 창고 ${fmt(rec.warehouse_adena)})</div>
-            <div style="overflow-x:auto">${drawCandlesSvg(adenaCandles, 'adena', _candleMinutes)}</div>
+            <div style="overflow-x:auto">${drawCandlesSvg(adenaCandles, 'adena', effectiveCandleMin)}</div>
           </div>
         </div>
       `;
+
+      html += renderRecentHuntSegments(sessions, {
+        selectedDay: _selectedDay,
+        highlightedId: _highlightedSessionId,
+        maxCount: 8,
+      });
 
       html += `
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px">
@@ -917,15 +1109,45 @@
         </div>
       `;
 
-      html += renderRecentHuntSegments(sessions);
       html += `<div id="phase2LedgerBox">${buildLedgerHtml(samples)}</div>`;
 
       el.innerHTML = html;
       el.querySelectorAll('[data-p2-days]').forEach((b) => {
-        b.onclick = () => { _candleDays = Number(b.dataset.p2Days); renderCandlesAndActivity(); };
+        b.onclick = () => {
+          _candleDays = Number(b.dataset.p2Days);
+          _selectedDay = '';
+          _highlightedSessionId = null;
+          renderCandlesAndActivity();
+        };
       });
       el.querySelectorAll('[data-p2-min]').forEach((b) => {
         b.onclick = () => { _candleMinutes = Number(b.dataset.p2Min); renderCandlesAndActivity(); };
+      });
+      el.querySelectorAll('[data-p2-span]').forEach((b) => {
+        b.onclick = () => { _dailySpan = Number(b.dataset.p2Span); renderCandlesAndActivity(); };
+      });
+      el.querySelectorAll('[data-p2-day]').forEach((b) => {
+        b.onclick = () => {
+          const picked = b.dataset.p2Day || '';
+          _selectedDay = _selectedDay === picked ? '' : picked;
+          _highlightedSessionId = null;
+          renderCandlesAndActivity();
+        };
+      });
+      el.querySelectorAll('[data-p2-day-clear]').forEach((b) => {
+        b.onclick = () => {
+          _selectedDay = '';
+          _highlightedSessionId = null;
+          renderCandlesAndActivity();
+        };
+      });
+      el.querySelectorAll('[data-p2-session-card]').forEach((card) => {
+        card.onclick = (evt) => {
+          if (evt.target.closest('[data-no-card-toggle]') || ['SELECT', 'OPTION', 'BUTTON'].includes(evt.target.tagName)) return;
+          const sid = card.dataset.p2SessionCard;
+          _highlightedSessionId = String(_highlightedSessionId || '') === String(sid) ? null : sid;
+          renderCandlesAndActivity();
+        };
       });
       el.querySelectorAll('[data-p2-loc-save]').forEach((b) => {
         b.onclick = async () => {

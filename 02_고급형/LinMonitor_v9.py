@@ -2594,6 +2594,17 @@ class LineageMonitorApp:
                     threading.Thread(target=refresh_worker, daemon=True, name=f"lin-char-context-{account_label}").start()
         return cached.get("context") if cached else None
 
+    @staticmethod
+    def _resolve_feature_account(feature_key, source_account_label=None):
+        """기능 키별 계정 귀속. hp1은 계정1, hp2는 계정2로 고정하고 나머지는 창 지정 우선 후 기본값 사용."""
+        if feature_key == "hp1":
+            return "계정1"
+        if feature_key == "hp2":
+            return "계정2"
+        if source_account_label in ("계정1", "계정2"):
+            return source_account_label
+        return "계정2" if feature_key == "mp" else "계정1"
+
     def _record_character_sample(self, account_label, hp1_pct, hp2_pct, mp_pct, pet_pcts, monster_count, red_count):
         context = self._resolve_account_character(account_label)
         if not context:
@@ -3972,33 +3983,47 @@ class LineageMonitorApp:
                 if red_count > fs.get("max_count", 0):
                     fs["max_count"] = red_count
                 fs["sample_count"] = fs.get("sample_count", 0) + 1
-            # 감시 창에 계정을 지정한 경우에만 해당 계정 기록으로 집계한다.
-            account_stats = account_stats_for_result
-            if account_stats is not None:
-                for key, val in (("hp1", hp1_pct), ("hp2", hp2_pct), ("mp", mp_pct)):
-                    if val is not None:
-                        fs = account_stats[key]
+            # 기능별 계정 귀속 (hp1→계정1, hp2→계정2, 나머지는 창 지정 우선·미지정 시 기본 귀속)
+            for key, val in (("hp1", hp1_pct), ("hp2", hp2_pct), ("mp", mp_pct)):
+                if val is not None:
+                    target_acc = self._resolve_feature_account(key, account_label)
+                    target_stats = self.account_feature_stats.get(target_acc)
+                    if target_stats is not None:
+                        fs = target_stats[key]
                         if fs["min_pct"] is None or val < fs["min_pct"]:
                             fs["min_pct"] = val
                         fs["sample_count"] = fs.get("sample_count", 0) + 1
-                if pet_pcts:
-                    fs = account_stats["pet"]
+            if pet_pcts:
+                target_acc = self._resolve_feature_account("pet", account_label)
+                target_stats = self.account_feature_stats.get(target_acc)
+                if target_stats is not None:
+                    fs = target_stats["pet"]
                     pet_min = min(pet_pcts)
                     if fs["min_pct"] is None or pet_min < fs["min_pct"]:
                         fs["min_pct"] = pet_min
                     fs["sample_count"] = fs.get("sample_count", 0) + 1
-                for key, count in (("monster", monster_count), ("redblood", red_count)):
-                    if count is not None:
-                        fs = account_stats[key]
+            for key, count in (("monster", monster_count), ("redblood", red_count)):
+                if count is not None:
+                    target_acc = self._resolve_feature_account(key, account_label)
+                    target_stats = self.account_feature_stats.get(target_acc)
+                    if target_stats is not None:
+                        fs = target_stats[key]
                         fs["max_count"] = max(int(fs.get("max_count", 0)), int(count))
                         fs["sample_count"] = fs.get("sample_count", 0) + 1
-        if account_label in ("계정1", "계정2"):
-            self._record_character_sample(account_label, hp1_pct, hp2_pct, mp_pct, pet_pcts, monster_count, red_count)
+        for target_acc in ("계정1", "계정2"):
+            acc_hp1 = hp1_pct if self._resolve_feature_account("hp1", account_label) == target_acc else None
+            acc_hp2 = hp2_pct if self._resolve_feature_account("hp2", account_label) == target_acc else None
+            acc_mp = mp_pct if self._resolve_feature_account("mp", account_label) == target_acc else None
+            acc_pet = pet_pcts if self._resolve_feature_account("pet", account_label) == target_acc else None
+            acc_mon = monster_count if self._resolve_feature_account("monster", account_label) == target_acc else None
+            acc_red = red_count if self._resolve_feature_account("redblood", account_label) == target_acc else None
+            if any(x is not None for x in (acc_hp1, acc_hp2, acc_mp, acc_mon, acc_red)) or acc_pet:
+                self._record_character_sample(target_acc, acc_hp1, acc_hp2, acc_mp, acc_pet, acc_mon, acc_red)
         self._persist_monitor_stats()
         if alarm_ready and (time.time() - self.last_alarm_time > 1.5):
             self.play_tone(1800, 0.35)
             self.last_alarm_time = time.time()
-            # ★ Phase 4 STEP 2: 알람 카운트
+            # ★ Phase 4 STEP 2: 알람 카운트 (기능별 계정 귀속 포함)
             with self._stats_lock:
                 for key, sampled_now in sampled.items():
                     if not sampled_now or not candidates.get(key):
@@ -4007,10 +4032,14 @@ class LineageMonitorApp:
                     if self.consecutive_hits.get(key, 0) >= req:
                         if key in self.feature_stats:
                             self.feature_stats[key]["alarm_count"] += 1
-                        if account_stats_for_result is not None and key in account_stats_for_result:
-                            account_stats_for_result[key]["alarm_count"] += 1
-            if account_label in ("계정1", "계정2"):
-                self._record_character_alarm(account_label, sampled, candidates)
+                        target_acc = self._resolve_feature_account(key, account_label)
+                        target_stats = self.account_feature_stats.get(target_acc)
+                        if target_stats is not None and key in target_stats:
+                            target_stats[key]["alarm_count"] += 1
+            for target_acc in ("계정1", "계정2"):
+                acc_sampled = {k: v for k, v in sampled.items() if self._resolve_feature_account(k, account_label) == target_acc}
+                if acc_sampled:
+                    self._record_character_alarm(target_acc, acc_sampled, candidates)
             self._persist_monitor_stats(force=True)
 
 

@@ -2191,8 +2191,32 @@ def advanced_monitor_dashboard_summary():
     try:
         if not path.exists():
             return {"available": False, "scope": "none", "account_label": ACCOUNT_LABEL, "summary_date": day, "stats": empty}
+        def _has_nonzero_stats(st):
+            if not isinstance(st, dict):
+                return False
+            for v in st.values():
+                if not isinstance(v, dict):
+                    continue
+                if v.get("min_pct") is not None:
+                    return True
+                if int(v.get("sample_count") or 0) > 0 or int(v.get("alarm_count") or 0) > 0 or int(v.get("max_count") or 0) > 0:
+                    return True
+            return False
+
+        def _slice_global_stats(global_st, acct_label):
+            sliced = {k: dict(v) for k, v in empty.items()}
+            if not isinstance(global_st, dict):
+                return sliced
+            allowed = ("hp2", "mp") if acct_label == "계정2" else ("hp1", "pet", "monster", "redblood")
+            for k in allowed:
+                incoming = global_st.get(k)
+                if isinstance(incoming, dict) and k in sliced:
+                    sliced[k].update({fk: incoming[fk] for fk in sliced[k] if fk in incoming})
+            return sliced
+
         with sqlite3.connect(str(path), timeout=1) as conn:
             conn.row_factory = sqlite3.Row
+            char_row = None
             if character:
                 try:
                     from character_identity import character_uid
@@ -2201,24 +2225,46 @@ def advanced_monitor_dashboard_summary():
                     uid = ""
                 if uid:
                     try:
-                        row = conn.execute("SELECT stats_json, updated_at FROM monitor_character_daily_stats WHERE summary_date=? AND character_uid=?", (day, uid)).fetchone()
+                        char_row = conn.execute("SELECT stats_json, updated_at FROM monitor_character_daily_stats WHERE summary_date=? AND character_uid=?", (day, uid)).fetchone()
                     except sqlite3.Error:
-                        row = None
-                    if row:
-                        return {"available": True, "scope": "character", "account_label": ACCOUNT_LABEL,
-                                "character_name": character.get("character_name", ""), "server_name": character.get("server_name", ""),
-                                "summary_date": day, "updated_at": row["updated_at"], "stats": json.loads(row["stats_json"] or "{}") or empty}
+                        char_row = None
+                    if char_row:
+                        char_stats = json.loads(char_row["stats_json"] or "{}") or empty
+                        if _has_nonzero_stats(char_stats):
+                            return {"available": True, "scope": "character", "account_label": ACCOUNT_LABEL,
+                                    "character_name": character.get("character_name", ""), "server_name": character.get("server_name", ""),
+                                    "summary_date": day, "updated_at": char_row["updated_at"], "stats": char_stats}
             try:
-                row = conn.execute("SELECT stats_json, updated_at FROM monitor_account_daily_stats WHERE summary_date=? AND account_label=?",
-                                   (day, ACCOUNT_LABEL)).fetchone()
+                acc_row = conn.execute("SELECT stats_json, updated_at FROM monitor_account_daily_stats WHERE summary_date=? AND account_label=?",
+                                       (day, ACCOUNT_LABEL)).fetchone()
             except sqlite3.Error:
-                row = None
-        if not row:
-            return {"available": False, "scope": "none", "account_label": ACCOUNT_LABEL, "summary_date": day, "stats": empty}
-        stats = json.loads(row["stats_json"]) if row["stats_json"] else empty
-        return {"available": True, "scope": "legacy_account", "account_label": ACCOUNT_LABEL,
-                "character_name": character.get("character_name", "") if character else "",
-                "summary_date": day, "updated_at": row["updated_at"], "stats": stats}
+                acc_row = None
+            if acc_row:
+                acc_stats = json.loads(acc_row["stats_json"] or "{}") or empty
+                if _has_nonzero_stats(acc_stats):
+                    return {"available": True, "scope": "legacy_account", "account_label": ACCOUNT_LABEL,
+                            "character_name": character.get("character_name", "") if character else "",
+                            "summary_date": day, "updated_at": acc_row["updated_at"], "stats": acc_stats}
+            try:
+                global_row = conn.execute("SELECT stats_json, updated_at FROM monitor_daily_stats WHERE summary_date=?", (day,)).fetchone()
+            except sqlite3.Error:
+                global_row = None
+            if global_row:
+                global_stats = json.loads(global_row["stats_json"] or "{}") or empty
+                sliced = _slice_global_stats(global_stats, ACCOUNT_LABEL)
+                if _has_nonzero_stats(sliced):
+                    return {"available": True, "scope": "global_sliced", "account_label": ACCOUNT_LABEL,
+                            "character_name": character.get("character_name", "") if character else "",
+                            "summary_date": day, "updated_at": global_row["updated_at"], "stats": sliced}
+            if char_row:
+                return {"available": True, "scope": "character", "account_label": ACCOUNT_LABEL,
+                        "character_name": character.get("character_name", ""), "server_name": character.get("server_name", ""),
+                        "summary_date": day, "updated_at": char_row["updated_at"], "stats": json.loads(char_row["stats_json"] or "{}") or empty}
+            if acc_row:
+                return {"available": True, "scope": "legacy_account", "account_label": ACCOUNT_LABEL,
+                        "character_name": character.get("character_name", "") if character else "",
+                        "summary_date": day, "updated_at": acc_row["updated_at"], "stats": json.loads(acc_row["stats_json"] or "{}") or empty}
+        return {"available": False, "scope": "none", "account_label": ACCOUNT_LABEL, "summary_date": day, "stats": empty}
     except Exception as exc:
         return {"available": False, "scope": "error", "account_label": ACCOUNT_LABEL, "summary_date": day, "stats": empty, "error": type(exc).__name__}
 

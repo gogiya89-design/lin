@@ -22,8 +22,11 @@ test('통합 아이템 검색과 부캐·일별·사냥구간·자산 탭은 상
   assert.ok(search > analysis && search < phase2El);
   const recordsSlice = html.slice(records, analysis);
   assert.doesNotMatch(recordsSlice, /id="unifiedSearchCard"|data-rec-tab=/);
-  for (const tab of ['subchars', 'daily', 'sessions', 'assets']) {
+  for (const tab of ['subchars', 'candles']) {
     assert.match(phase2, new RegExp(`data-tab="${tab}"`));
+  }
+  for (const removed of ['assets', 'heatmap', 'daily', 'sessions']) {
+    assert.doesNotMatch(phase2, new RegExp(`data-tab="${removed}"`));
   }
 });
 

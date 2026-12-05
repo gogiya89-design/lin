@@ -937,8 +937,8 @@
               <button class="seg-tab" type="button" data-rank-sort="today_adena">오늘 아데나</button>
               <button class="seg-tab" type="button" data-rank-sort="points">해골투구 · 포인트</button>
               <button class="seg-tab" type="button" data-rank-sort="invites">초대 랭킹</button>
-              <button class="seg-tab" type="button" data-rank-sort="wallet" title="관리자가 등록한 KRW 시세 기준 장비·인벤토리·창고 평가액. 미등록 시세는 미평가로 표시">지갑전사</button>
-              <button class="seg-tab" type="button" data-rank-sort="golden_goblin" title="아이템 시세 기반 랭킹 (준비 중)">💰 황금고블린</button>
+              <button class="seg-tab" type="button" data-rank-sort="wallet" title="10분 내 전체 캐릭터(1·2계정+부캐) 합산 아데나 100만 이상 급증 시 100만당 100점 누적 (이동·감소 제외)">지갑전사</button>
+              <button class="seg-tab" type="button" data-rank-sort="golden_goblin" title="스왑 장비(+4 이상 인벤 보유) 제외 착용 장비 강화합 × 2">💰 황금고블린</button>
             </div>
             <button id="refreshRankingsBtn" class="btn btn-secondary btn-sm" type="button">새로고침</button>
           </div>
@@ -3783,10 +3783,6 @@
     }
 
     async function loadRankings() {
-      if (rankSort === 'golden_goblin') {
-        renderClassAverageStrip([], true);
-        return loadGoldenGoblin();
-      }
       const tbody = $('#rankingsBody');
       tbody.innerHTML = '';
       tbody.appendChild(el('tr', {}, el('td', { colspan: '8', className: 'empty-state', text: '랭킹을 불러오는 중...' })));
@@ -3835,8 +3831,10 @@
         const metricColLabel = rankSort === 'points'
           ? '포인트 · 출석'
           : rankSort === 'wallet'
-            ? '평가 자산가치 · 평가/미평가 수량'
-            : '오늘 성장';
+            ? '지갑전사 점수'
+            : rankSort === 'golden_goblin'
+              ? '황금고블린 점수 (강화합×2)'
+              : '오늘 성장';
         thead.appendChild(
           el('tr', {}, [
             el('th', { className: 'num-col', style: 'width: 56px;', text: '순위' }),
@@ -3946,8 +3944,10 @@
           rankSort === 'points'
             ? `${fmtNum(e.points ?? 0)}P (출석 ${e.active_days_count ?? 0}일)`
             : rankSort === 'wallet'
-              ? `${fmtNum(e.asset_value_krw ?? 0)}원 · 평가 ${e.asset_evaluated_quantity ?? 0}/${e.asset_total_quantity ?? 0}개 · 미평가 ${e.asset_unpriced_quantity ?? 0}개`
-              : growthLabel;
+              ? `${fmtNum(e.wallet_score ?? 0)}점${(e.wallet_event_count ?? 0) > 0 ? ` (${e.wallet_event_count}회)` : ''}`
+              : rankSort === 'golden_goblin'
+                ? `${fmtNum(e.golden_goblin_score ?? 0)}점 (강화합 +${fmtNum(e.equip_enhance_sum ?? 0)})`
+                : growthLabel;
 
         tbody.appendChild(
           el('tr', {}, [
