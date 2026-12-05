@@ -783,19 +783,19 @@ def parse_character_extended(text):
         if kw in joined:
             result['character_class'] = kw
             break
-    # AC / MR
-    m = re.search(r'AC\s*[:：]?\s*(-?\d+)', joined)
+    # AC / MR (대소문자 무관 + 한글 라벨 보조)
+    m = re.search(r'(?:AC|방어력)\s*[:：]?\s*(-?\d+)', joined, re.I)
     if m: result['ac'] = int(m.group(1))
-    m = re.search(r'MR\s*[:：]?\s*(-?\d+)', joined)
+    m = re.search(r'(?:MR|마법\s*방어(?:력)?)\s*[:：]?\s*(-?\d+)\s*%?', joined, re.I)
     if m: result['mr'] = int(m.group(1))
     # HP / MP (최대치)
-    m = re.search(r'(?:최대\s*)?HP\s*[:：]?\s*([\d,]+)\s*/\s*[\d,]+', joined)
+    m = re.search(r'(?:최대\s*)?HP\s*[:：]?\s*([\d,]+)\s*/\s*[\d,]+', joined, re.I)
     if m: result['max_hp'] = int(m.group(1).replace(',', ''))
-    m = re.search(r'(?:최대\s*)?MP\s*[:：]?\s*([\d,]+)\s*/\s*[\d,]+', joined)
+    m = re.search(r'(?:최대\s*)?MP\s*[:：]?\s*([\d,]+)\s*/\s*[\d,]+', joined, re.I)
     if m: result['max_mp'] = int(m.group(1).replace(',', ''))
-    # 스탯 (STR/DEX/INT/CON/WIS/CHA)
-    for stat in ('STR', 'DEX', 'INT', 'CON', 'WIS', 'CHA'):
-        m = re.search(rf'{stat}\s*[:：]?\s*(\d+)', joined, re.I)
+    # 스탯 (STR/DEX/INT/CON/WIS/CHA + 한글 라벨 보조)
+    for stat, ko in (('STR', '힘'), ('DEX', '민첩'), ('INT', '지능'), ('CON', '체력'), ('WIS', '지혜'), ('CHA', '매력')):
+        m = re.search(rf'(?:\b{stat}\b|{ko})\s*[:：]?\s*(\d+)', joined, re.I)
         if m: result[f'stat_{stat.lower()}'] = int(m.group(1))
     # PK / 성향
     m = re.search(r'PK\s*[:：]?\s*(\d+)', joined, re.I)
@@ -1015,6 +1015,18 @@ def save_extended_character_info(info):
                 ),
             )
         else:
+            prev_row = c.execute(
+                "SELECT stat_str, stat_dex, stat_int, stat_con, stat_wis, stat_cha, ac, mr, weight "
+                "FROM character_extended WHERE character_name=? AND COALESCE(server_name,'')=? "
+                "ORDER BY rowid DESC LIMIT 1",
+                (char_name, info.get('server_name', '') or ''),
+            ).fetchone() if char_name else None
+            if prev_row:
+                vals_list = list(vals)
+                for v_idx, p_idx in ((4, 0), (5, 1), (6, 2), (7, 3), (8, 4), (9, 5), (10, 6), (11, 7), (16, 8)):
+                    if vals_list[v_idx] is None and prev_row[p_idx] is not None:
+                        vals_list[v_idx] = prev_row[p_idx]
+                vals = tuple(vals_list)
             c.execute("""INSERT INTO character_extended(
                 date_key, character_name, character_class, character_created_at,
                 stat_str, stat_dex, stat_int, stat_con, stat_wis, stat_cha,
@@ -2342,10 +2354,28 @@ def fast_analytics_payload():
     try:
         with db_connect(timeout=3) as c:
             c.row_factory = sqlite3.Row
-            # id 컬럼이 없는 옛 DB도 읽을 수 있게 rowid 사용 (id가 INTEGER PRIMARY KEY면 rowid와 동일)
-            row = c.execute("SELECT * FROM character_extended ORDER BY rowid DESC LIMIT 1").fetchone()
+            cur_cname = (latest_row["character_name"] if latest_row and "character_name" in latest_row.keys() else "") or ""
+            row = None
+            if cur_cname:
+                row = c.execute(
+                    "SELECT * FROM character_extended WHERE character_name=? ORDER BY rowid DESC LIMIT 1",
+                    (cur_cname,),
+                ).fetchone()
+            if not row:
+                row = c.execute("SELECT * FROM character_extended ORDER BY rowid DESC LIMIT 1").fetchone()
             if row:
                 extended = dict(row)
+                stat_cols = ("stat_str", "stat_dex", "stat_int", "stat_con", "stat_wis", "stat_cha", "ac", "mr")
+                if any(extended.get(k) is None for k in stat_cols):
+                    hist_rows = c.execute(
+                        "SELECT stat_str, stat_dex, stat_int, stat_con, stat_wis, stat_cha, ac, mr "
+                        "FROM character_extended WHERE character_name=? ORDER BY rowid DESC LIMIT 10",
+                        (extended.get("character_name") or cur_cname,),
+                    ).fetchall()
+                    for hr in hist_rows:
+                        for k in stat_cols:
+                            if extended.get(k) is None and hr[k] is not None:
+                                extended[k] = hr[k]
             eq_sql = (
                 "SELECT character_name, item_name, scroll_name, before_level, after_level, result, detected_at "
                 "FROM enchant_events "

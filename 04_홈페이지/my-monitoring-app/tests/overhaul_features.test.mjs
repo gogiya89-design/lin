@@ -93,7 +93,8 @@ test('홈페이지 UI에는 무게 게이지가 없고 신기능(신선도/수�
   assert.match(phase2Js, /data-tab="candles"/);
   assert.match(phase2Js, /selectCharacter:/);
   assert.match(phase2Js, /predTargetDelta/);
-  assert.match(phase2Js, /compareSelectBox/);
+  assert.match(phase2Js, /data-tab="battle"/);
+  assert.match(phase2Js, /battleArenaPlaceholder/);
   assert.match(phase2Js, /\/api\/character-analytics\?character=\$\{encodeURIComponent\(_selectedChar\)\}&days=\$\{(?:fetchDays|_candleDays)\}\$\{buildIdentityQuery\(\)\}/);
   assert.match(phase2Js, /\/api\/prediction\?character=\$\{encodeURIComponent\(_selectedChar\)\}\$\{buildIdentityQuery\(\)\}/);
 });

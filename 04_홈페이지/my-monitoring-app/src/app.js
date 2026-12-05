@@ -452,6 +452,9 @@ async function ensureSchemaMigrated(db) {
       ['inven_adena', 'INTEGER'],
       ['warehouse_adena', 'INTEGER'],
       ['today_exp_percent', 'REAL'],
+      ['today_exp_gain', 'INTEGER'],
+      ['today_exp_base', 'INTEGER'],
+      ['today_exp_date', "TEXT NOT NULL DEFAULT ''"],
       ['percent_per_hour', 'REAL'],
       ['today_adena_gain', 'INTEGER'],
       ['monitor_state', "TEXT NOT NULL DEFAULT 'normal'"],
@@ -2045,14 +2048,14 @@ export function createApiRouter() {
     const summaryMemo = String(payload.summary_memo || '').trim().slice(0, 300);
     const characterClass = String(payload.character_class || '').trim().slice(0, 40);
     const characterCreatedAt = String(payload.character_created_at || '').trim().slice(0, 40);
-    const statStr = toIntOrNull(payload.stat_str);
-    const statDex = toIntOrNull(payload.stat_dex);
-    const statInt = toIntOrNull(payload.stat_int);
-    const statCon = toIntOrNull(payload.stat_con);
-    const statWis = toIntOrNull(payload.stat_wis);
-    const statCha = toIntOrNull(payload.stat_cha);
-    const ac = toIntOrNull(payload.ac);
-    const mr = toIntOrNull(payload.mr);
+    const statStr = toIntOrNull(payload.stat_str ?? payload.str);
+    const statDex = toIntOrNull(payload.stat_dex ?? payload.dex);
+    const statInt = toIntOrNull(payload.stat_int ?? payload.intl ?? payload.int);
+    const statCon = toIntOrNull(payload.stat_con ?? payload.con);
+    const statWis = toIntOrNull(payload.stat_wis ?? payload.wis);
+    const statCha = toIntOrNull(payload.stat_cha ?? payload.cha);
+    const ac = toIntOrNull(payload.ac ?? payload.armor_class);
+    const mr = toIntOrNull(payload.mr ?? payload.magic_resist ?? payload.magic_resistance);
     const nowHp = toIntOrNull(payload.now_hp);
     const maxHp = toIntOrNull(payload.max_hp);
     const nowMp = toIntOrNull(payload.now_mp);
@@ -2232,6 +2235,36 @@ export function createApiRouter() {
     if (percentPerHour !== null) {
       await db.prepare('UPDATE character_records SET percent_per_hour = ? WHERE user_id = ? AND account_label = ? AND server_name = ? AND character_name = ?')
         .bind(percentPerHour, userId, accountLabel, serverName, characterName).run();
+    }
+
+    // 하루 절대 경험치 증가량(today_exp_gain) 자동 추적 (PC 직접 전송 우선, 없으면 KST 오늘 exp_total 기준선 대비 계산)
+    const payloadTodayExpGain = toIntOrNull(payload.today_exp_gain);
+    const todayKey = kstDateStr(0);
+    if (payloadTodayExpGain !== null || expTotal !== null) {
+      try {
+        const curRow = await db
+          .prepare('SELECT today_exp_base, today_exp_date, today_exp_gain FROM character_records WHERE user_id = ? AND account_label = ? AND server_name = ? AND character_name = ?')
+          .bind(userId, accountLabel, serverName, characterName)
+          .first();
+        let nextBase = curRow?.today_exp_base ?? null;
+        let nextGain = payloadTodayExpGain !== null ? Math.max(0, payloadTodayExpGain) : null;
+        if (expTotal !== null) {
+          if (!curRow || curRow.today_exp_date !== todayKey || nextBase === null) {
+            nextBase = nextGain !== null ? Math.max(0, expTotal - nextGain) : expTotal;
+          } else if (expTotal < Number(nextBase)) {
+            nextBase = expTotal;
+          }
+          if (nextGain === null) {
+            nextGain = Math.max(0, expTotal - Number(nextBase));
+          }
+        }
+        await db
+          .prepare('UPDATE character_records SET today_exp_gain = ?, today_exp_base = ?, today_exp_date = ? WHERE user_id = ? AND account_label = ? AND server_name = ? AND character_name = ?')
+          .bind(nextGain, nextBase, todayKey, userId, accountLabel, serverName, characterName)
+          .run();
+      } catch {
+        // 컬럼 미생성 구형 DB 환경 방어
+      }
     }
 
     // Store only meaningful inventory/equipment changes; unchanged 10-minute polls do not grow D1.
@@ -4067,17 +4100,23 @@ export function createApiRouter() {
     const charWhere = isMaster ? '' : 'WHERE is_hidden = 0';
     const { results: charRows } = await db
       .prepare(
-        `SELECT user_id, character_id, character_name, account_label, is_main, server_name, level, exp_percent,
-                total_adena, hunt_location, current_location, exp_per_hour, today_exp_percent, today_adena_gain,
+        `SELECT id, user_id, character_id, character_name, account_label, is_main, server_name, level, exp_total, exp_percent,
+                inven_adena, warehouse_adena, total_adena, hunt_location, current_location, exp_per_hour, today_exp_percent,
+                today_exp_gain, today_exp_date, today_adena_gain,
                 monitor_state, highlight_items, updated_at, is_hidden,
-                equip_enhance_sum, equip_snapshot, inventory_snapshot, warehouse_snapshot, character_class, character_created_at, guild_name, gender_name,
+                equip_enhance_sum, equip_snapshot, inventory_snapshot, warehouse_snapshot, character_class, character_created_at, guild_name, party_name, gender_name,
                 is_online, login_time, logout_time, now_hp, max_hp, now_mp, max_mp, ac, mr, pk_count, lawful,
                 align, align_point, weight, stat_str, stat_dex, stat_int, stat_con, stat_wis, stat_cha
          FROM character_records
          ${charWhere}
-         ORDER BY is_main DESC, COALESCE(level, 0) DESC, COALESCE(exp_total, 0) DESC, updated_at DESC`
+         ORDER BY is_main DESC, COALESCE(exp_total, 0) DESC, COALESCE(level, 0) DESC, updated_at DESC`
       )
       .all();
+
+    const { results: subRows } = await db
+      .prepare('SELECT user_id, account_label, character_name, adena FROM sub_characters')
+      .all()
+      .catch(() => ({ results: [] }));
 
     await ensureWalletScoreTables(db).catch(() => {});
     const walletRows = await db
@@ -4097,12 +4136,23 @@ export function createApiRouter() {
     const priceMap = new Map((priceRows.results || []).map((p) => [p.item_key, p]));
 
     const mainCharByUser = new Map();
+    const accountMainsByUser = new Map(); // user_id -> Map<account_label, ch>
+    const allCharsByUser = new Map();
     const charCountByUser = new Map();
     const classBuckets = new Map();
     for (const ch of charRows || []) {
-      charCountByUser.set(ch.user_id, (charCountByUser.get(ch.user_id) || 0) + 1);
-      if (!mainCharByUser.has(ch.user_id)) {
-        mainCharByUser.set(ch.user_id, ch);
+      const uid = ch.user_id;
+      const accLabel = String(ch.account_label || '계정1').trim() || '계정1';
+      charCountByUser.set(uid, (charCountByUser.get(uid) || 0) + 1);
+      if (!allCharsByUser.has(uid)) allCharsByUser.set(uid, []);
+      allCharsByUser.get(uid).push(ch);
+      if (!mainCharByUser.has(uid)) {
+        mainCharByUser.set(uid, ch);
+      }
+      if (!accountMainsByUser.has(uid)) accountMainsByUser.set(uid, new Map());
+      const accMap = accountMainsByUser.get(uid);
+      if (!accMap.has(accLabel)) {
+        accMap.set(accLabel, ch);
       }
       if (!ch.is_hidden && ch.character_class) {
         const cls = ch.character_class;
@@ -4121,6 +4171,50 @@ export function createApiRouter() {
         classBuckets.set(cls, b);
       }
     }
+
+    const subsByUser = new Map();
+    for (const s of subRows || []) {
+      if (!subsByUser.has(s.user_id)) subsByUser.set(s.user_id, []);
+      subsByUser.get(s.user_id).push(s);
+    }
+
+    const buildAdenaDistribution = (uid) => {
+      const recs = allCharsByUser.get(uid) || [];
+      const accMap = accountMainsByUser.get(uid) || new Map();
+      const subs = subsByUser.get(uid) || [];
+      const main1 = accMap.get('계정1') || null;
+      const main2 = accMap.get('계정2') || null;
+      const valOf = (r) => {
+        if (!r) return 0;
+        const hasSplit = r.inven_adena != null || r.warehouse_adena != null;
+        return hasSplit
+          ? Math.max(0, Number(r.inven_adena || 0)) + Math.max(0, Number(r.warehouse_adena || 0))
+          : Math.max(0, Number(r.total_adena || 0));
+      };
+      const mainIds = new Set([main1?.id, main2?.id].filter(Boolean));
+      const c1Val = valOf(main1);
+      const c2Val = valOf(main2);
+      const otherRecsVal = recs.filter((r) => !mainIds.has(r.id)).reduce((acc, r) => acc + valOf(r), 0);
+      const subOnlyVal = subs
+        .filter((sc) => !recs.some((r) => String(r.character_name || '') === String(sc.character_name || '') && (r.account_label || '계정1') === (sc.account_label || '계정1')))
+        .reduce((acc, sc) => acc + Math.max(0, Number(sc.adena || 0)), 0);
+      const subAllVal = otherRecsVal + subOnlyVal;
+      return {
+        acc1_has: Boolean(main1),
+        acc1_name: main1?.character_name || '',
+        acc1_inven: main1?.inven_adena ?? null,
+        acc1_warehouse: main1?.warehouse_adena ?? null,
+        acc1_total: c1Val,
+        acc2_has: Boolean(main2),
+        acc2_name: main2?.character_name || '',
+        acc2_inven: main2?.inven_adena ?? null,
+        acc2_warehouse: main2?.warehouse_adena ?? null,
+        acc2_total: c2Val,
+        sub_has: subAllVal > 0 || subs.length > 0,
+        sub_total: subAllVal,
+        grand_total: c1Val + c2Val + subAllVal,
+      };
+    };
 
     const avgArr = (arr, decimals = 1) => arr.length
       ? Number((arr.reduce((s, v) => s + v, 0) / arr.length).toFixed(decimals))
@@ -4155,8 +4249,8 @@ export function createApiRouter() {
       }, 0);
     };
 
-    let entries = (userRows || []).map((u) => {
-      const ch = mainCharByUser.get(u.id) || null;
+    const todayKey = kstDateStr(0);
+    const buildEntry = (u, ch, adenaDist) => {
       const pts = Number(u.points ?? 0);
       const completedInvites = Number(u.completed_invites ?? 0);
       const wornEnhanceSum = ch ? computeWornEnhanceSum(ch.equip_snapshot || '', ch.equip_enhance_sum ?? 0) : 0;
@@ -4164,7 +4258,14 @@ export function createApiRouter() {
       const walletScore = Number(wInfo?.wallet_score || 0);
       const walletEventCount = Number(wInfo?.wallet_event_count || 0);
       const walletSurgeAdena = Number(wInfo?.wallet_surge_adena || 0);
+      const isFreshExpGain = ch && ch.today_exp_gain != null && (!ch.today_exp_date || ch.today_exp_date === todayKey);
+      const todayExpGain = isFreshExpGain ? Math.max(0, Number(ch.today_exp_gain || 0)) : null;
+      const todayAdenaGain = ch?.today_adena_gain ?? null;
+      const surgeExpPts = todayExpGain != null ? Math.floor(todayExpGain / 10) : 0;
+      const surgeAdenaPts = todayAdenaGain != null ? Math.max(0, Math.floor(Number(todayAdenaGain))) : 0;
+      const todaySurgeScore = surgeExpPts + surgeAdenaPts;
       return {
+        id: ch?.id ?? null,
         user_id: u.id,
         nickname: u.nickname,
         username: isMaster ? u.username : null,
@@ -4181,10 +4282,15 @@ export function createApiRouter() {
         account_label: ch?.account_label || null,
         server_name: ch?.server_name || null,
         guild_name: ch?.guild_name || '',
+        party_name: ch?.party_name || '',
         gender_name: ch?.gender_name || '',
         level: ch?.level ?? null,
+        exp_total: ch?.exp_total ?? null,
         exp_percent: ch?.exp_percent ?? null,
+        inven_adena: ch?.inven_adena ?? null,
+        warehouse_adena: ch?.warehouse_adena ?? null,
         total_adena: ch?.total_adena ?? null,
+        adena_distribution: adenaDist,
         equip_enhance_sum: wornEnhanceSum,
         equip_snapshot: stripIconsFromJsonString(ch?.equip_snapshot || ''),
         ...calculateCharacterAssetValuation(ch || {}, priceMap),
@@ -4195,6 +4301,10 @@ export function createApiRouter() {
         wallet_score_basis: 'adena_surge_1m_per_100pts',
         golden_goblin_score: wornEnhanceSum * 2,
         golden_goblin_basis: 'worn_enhance_sum_x2_no_swap',
+        today_exp_gain: todayExpGain,
+        today_surge_exp_score: surgeExpPts,
+        today_surge_adena_score: surgeAdenaPts,
+        today_surge_score: todaySurgeScore,
         character_class: ch?.character_class || '',
         character_created_at: ch?.character_created_at || '',
         is_online: ch?.is_online ?? null,
@@ -4221,13 +4331,47 @@ export function createApiRouter() {
         current_location: ch?.current_location || '',
         exp_per_hour: ch?.exp_per_hour ?? null,
         today_exp_percent: ch?.today_exp_percent ?? null,
-        today_adena_gain: ch?.today_adena_gain ?? null,
+        today_adena_gain: todayAdenaGain,
         monitor_state: ch?.monitor_state || null,
         highlight_items: ch?.highlight_items || null,
         is_hidden: ch?.is_hidden ? 1 : 0,
         updated_at: ch?.updated_at || null,
       };
-    });
+    };
+
+    // 해골투구 포인트·초대·지갑전사는 홈페이지 아이디(user_id) 1개 기준,
+    // 캐릭터 랭킹(레벨/오늘 급상승/황금고블린)은 계정1·계정2 대표 캐릭터를 각각 1행씩 반영
+    const isPerUserSort = sortBy === 'points' || sortBy === 'fun_level' || sortBy === 'invites' || sortBy === 'wallet';
+    let entries = [];
+    for (const u of userRows || []) {
+      const adenaDist = buildAdenaDistribution(u.id);
+      if (isPerUserSort) {
+        entries.push(buildEntry(u, mainCharByUser.get(u.id) || null, adenaDist));
+      } else {
+        const accMap = accountMainsByUser.get(u.id);
+        if (!accMap || accMap.size === 0) {
+          entries.push(buildEntry(u, null, adenaDist));
+        } else {
+          const orderedAccs = [...accMap.entries()].sort((a, b) => a[0].localeCompare(b[0], 'ko'));
+          for (const [, ch] of orderedAccs) {
+            entries.push(buildEntry(u, ch, adenaDist));
+          }
+        }
+      }
+    }
+
+    const compareByLevelOrExp = (a, b) => {
+      const hasExpA = a.exp_total != null && Number.isFinite(Number(a.exp_total));
+      const hasExpB = b.exp_total != null && Number.isFinite(Number(b.exp_total));
+      if (hasExpA && hasExpB && Number(b.exp_total) !== Number(a.exp_total)) {
+        return Number(b.exp_total) - Number(a.exp_total);
+      }
+      return (
+        ((b.level ?? -1) - (a.level ?? -1)) ||
+        ((b.exp_percent ?? -1) - (a.exp_percent ?? -1)) ||
+        (b.points - a.points)
+      );
+    };
 
     if (sortBy === 'invites') {
       entries = entries.filter((e) => e.completed_invites > 0);
@@ -4235,38 +4379,36 @@ export function createApiRouter() {
         (a, b) =>
           (b.completed_invites - a.completed_invites) ||
           (b.points - a.points) ||
-          ((b.level ?? -1) - (a.level ?? -1))
+          compareByLevelOrExp(a, b)
       );
     } else {
       entries.sort((a, b) => {
         if (sortBy === 'points' || sortBy === 'fun_level') {
-          return (b.points - a.points) || ((b.level ?? -1) - (a.level ?? -1));
+          return (b.points - a.points) || compareByLevelOrExp(a, b);
         }
-        if (sortBy === 'today_exp') {
-          return ((b.today_exp_percent ?? -1) - (a.today_exp_percent ?? -1)) || ((b.level ?? -1) - (a.level ?? -1));
+        if (sortBy === 'today_surge' || sortBy === 'today_exp' || sortBy === 'today_adena') {
+          return (
+            ((b.today_surge_score ?? 0) - (a.today_surge_score ?? 0)) ||
+            ((b.today_exp_percent ?? -1) - (a.today_exp_percent ?? -1)) ||
+            ((b.today_adena_gain ?? -1) - (a.today_adena_gain ?? -1)) ||
+            compareByLevelOrExp(a, b)
+          );
         }
         if (isGoldenGoblinSort) {
           return (
             ((b.golden_goblin_score ?? 0) - (a.golden_goblin_score ?? 0)) ||
             ((b.equip_enhance_sum ?? 0) - (a.equip_enhance_sum ?? 0)) ||
-            ((b.level ?? -1) - (a.level ?? -1))
+            compareByLevelOrExp(a, b)
           );
         }
         if (sortBy === 'wallet') {
           return (
             ((b.wallet_score ?? 0) - (a.wallet_score ?? 0)) ||
             ((b.wallet_surge_adena ?? 0) - (a.wallet_surge_adena ?? 0)) ||
-            ((b.level ?? -1) - (a.level ?? -1))
+            compareByLevelOrExp(a, b)
           );
         }
-        if (sortBy === 'today_adena') {
-          return ((b.today_adena_gain ?? -1) - (a.today_adena_gain ?? -1)) || ((b.level ?? -1) - (a.level ?? -1));
-        }
-        return (
-          ((b.level ?? -1) - (a.level ?? -1)) ||
-          ((b.exp_percent ?? -1) - (a.exp_percent ?? -1)) ||
-          (b.points - a.points)
-        );
+        return compareByLevelOrExp(a, b);
       });
     }
 

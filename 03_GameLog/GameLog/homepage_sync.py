@@ -323,6 +323,27 @@ class HomepageSyncService:
         return exp_delta, adena_delta
 
     @staticmethod
+    def _calc_today_exp_abs_delta(samples):
+        if not samples:
+            return None
+        today = datetime.now().date()
+        day_samples = []
+        for x in samples:
+            stamp = x.get("captured_at") or x.get("time")
+            if not stamp or x.get("exp_total") is None:
+                continue
+            try:
+                dt = datetime.fromisoformat(str(stamp).replace("Z", "+00:00")).replace(tzinfo=None)
+                if dt.date() == today:
+                    day_samples.append((dt, int(x["exp_total"])))
+            except Exception:
+                continue
+        if len(day_samples) < 2:
+            return None
+        day_samples.sort(key=lambda p: p[0])
+        return max(0, day_samples[-1][1] - day_samples[0][1])
+
+    @staticmethod
     def _summarize_equipment(items_data, analytics):
         equip_list = (items_data or {}).get("장비") or []
         if equip_list:
@@ -556,6 +577,7 @@ class HomepageSyncService:
 
             samples = data.get("samples") or []
             today_exp, today_adena = self._calc_today_delta(samples)
+            today_exp_abs = self._calc_today_exp_abs_delta(samples)
             enh_sum, equip_snap = self._summarize_equipment(items_data, data)
 
             item_changes = data.get("item_changes") or []
@@ -631,6 +653,7 @@ class HomepageSyncService:
                 if latest_session.get("percent_per_hour") is not None
                 else None,
                 "today_exp_percent": round(today_exp, 4) if today_exp is not None else None,
+                "today_exp_gain": today_exp_abs,
                 "today_adena_gain": today_adena,
                 "monitor_state": monitor_state,
                 "advanced_monitor_present": adv_present,
@@ -642,14 +665,14 @@ class HomepageSyncService:
                 "disconnect_count": adv_disconnects,
                 "character_class": character_class,
                 "character_created_at": (ext.get("character_created_at") or "")[:40],
-                "stat_str": ext.get("stat_str"),
-                "stat_dex": ext.get("stat_dex"),
-                "stat_int": ext.get("stat_int"),
-                "stat_con": ext.get("stat_con"),
-                "stat_wis": ext.get("stat_wis"),
-                "stat_cha": ext.get("stat_cha"),
-                "ac": ext.get("ac"),
-                "mr": ext.get("mr"),
+                "stat_str": self._pick(ext.get("stat_str"), cs.get("stat_str"), latest.get("stat_str")),
+                "stat_dex": self._pick(ext.get("stat_dex"), cs.get("stat_dex"), latest.get("stat_dex")),
+                "stat_int": self._pick(ext.get("stat_int"), cs.get("stat_int"), latest.get("stat_int")),
+                "stat_con": self._pick(ext.get("stat_con"), cs.get("stat_con"), latest.get("stat_con")),
+                "stat_wis": self._pick(ext.get("stat_wis"), cs.get("stat_wis"), latest.get("stat_wis")),
+                "stat_cha": self._pick(ext.get("stat_cha"), cs.get("stat_cha"), latest.get("stat_cha")),
+                "ac": self._pick(ext.get("ac"), cs.get("ac"), latest.get("ac")),
+                "mr": self._pick(ext.get("mr"), cs.get("mr"), latest.get("mr")),
                 "now_hp": self._pick(latest.get("now_hp"), cs.get("now_hp"), ext.get("now_hp")),
                 "max_hp": self._pick(latest.get("max_hp"), cs.get("max_hp"), ext.get("max_hp")),
                 "now_mp": self._pick(latest.get("now_mp"), cs.get("now_mp"), ext.get("now_mp")),

@@ -62,7 +62,9 @@
   let _highlightedSessionId = null;
   let _ledgerPeriod = 'today';
   let _ledgerMode = 'all';
-  let _compareSelectedIds = null;
+  let _battleMyKey = '';
+  let _battleOppKey = '';
+  let _battlePinnedOpp = null;
   let _predTargetDelta = 1;
   let _predHoursPerDay = 24;
 
@@ -448,7 +450,7 @@
             <button data-tab="prediction" class="seg-tab" type="button">⏳ 성장 예측</button>
             <button data-tab="hunt-compare" class="seg-tab" type="button">🗺 사냥터 비교</button>
             <button data-tab="equip-timeline" class="seg-tab" type="button">⚔ 장비 · 강화 타임라인</button>
-            <button data-tab="compare" class="seg-tab" type="button">🤝 캐릭터 비교</button>
+            <button data-tab="battle" class="seg-tab" type="button">⚔ 나 vs 전투</button>
             <button data-tab="subchars" class="seg-tab" type="button">👥 계정 내 부캐</button>
           </div>
           <div style="display:flex;gap:8px;align-items:center">
@@ -562,7 +564,8 @@
       case 'prediction': return renderPrediction();
       case 'hunt-compare': return renderHuntCompare();
       case 'equip-timeline': return renderEquipTimeline();
-      case 'compare': return renderCompare();
+      case 'battle':
+      case 'compare': return renderBattle();
       case 'subchars': return renderHostedSectionTab('recPanelSubchars', '👥 계정 내 부캐 (Lv.10+ 또는 아데나 1,000+ · 최대 10캐릭)', '계정별 대표 외 부캐릭터 현황을 확인합니다.');
       default:
         return renderCandlesAndActivity();
@@ -1577,145 +1580,297 @@
     }
   }
 
-  async function renderCompare() {
-    const el = document.getElementById('phase2-content');
-    el.innerHTML = '<p style="color:var(--muted)">비교 데이터 로딩 중...</p>';
-    try {
-      const myRecords = await fetchJson('/api/records');
-      const myRecs = (myRecords.records || []).slice(0, 5);
-      const myIds = myRecs.map((r) => r.id);
-      let topRecs = [];
-      try {
-        const allRecs = await fetchJson('/api/records?scope=all');
-        topRecs = (allRecs.records || []).filter((r) => !myIds.includes(r.id))
-          .sort((a, b) => (b.level || 0) - (a.level || 0))
-          .slice(0, 5);
-      } catch {}
-      const ids = [...new Set([...myIds, ...topRecs.map((r) => r.id)])].slice(0, 10);
-      if (!ids.length) return el.innerHTML = '<p style="color:var(--muted)">비교할 캐릭터 없음</p>';
-      const data = await fetchJson(`/api/compare?ids=${ids.join(',')}`);
-      const chars = data.characters || [];
-      if (!chars.length) return el.innerHTML = '<p style="color:var(--muted)">데이터 없음</p>';
-      const maxLevel = Math.max(...chars.map((c) => c.level || 0), 1);
-      const maxExp = Math.max(...chars.map((c) => c.exp_percent || 0), 0.001);
+  function ensureBattleStyle() {
+    if (document.getElementById('p2BattleStyle')) return;
+    const st = document.createElement('style');
+    st.id = 'p2BattleStyle';
+    st.textContent = `
+      .p2-vs-grid { display:grid; grid-template-columns:minmax(0,1fr) 54px minmax(0,1fr); gap:12px; align-items:stretch; }
+      .p2-vs-badge-col { display:flex; align-items:center; justify-content:center; }
+      .p2-vs-badge { width:46px; height:46px; border-radius:999px; display:flex; align-items:center; justify-content:center; font-weight:900; font-size:15px; letter-spacing:0.05em; background:var(--surface-alt); border:2px solid var(--accent-text); color:var(--accent-text); }
+      .p2-vs-card { background:var(--bg); border:1px solid var(--border); border-radius:12px; padding:14px; display:flex; flex-direction:column; gap:12px; }
+      .p2-vs-card.is-me { border-color:rgba(74,222,128,0.45); }
+      .p2-vs-card.is-opp { border-color:rgba(248,113,113,0.45); }
+      .p2-vs-metrics { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+      .p2-vs-metric { background:var(--surface); border:1px solid var(--border); border-radius:8px; padding:8px 10px; }
+      .p2-vs-metric.is-win { border-color:var(--accent-text); }
+      .p2-vs-metric-k { font-size:10px; color:var(--muted); }
+      .p2-vs-metric-v { font-family:var(--font-mono); font-size:14px; font-weight:700; margin-top:2px; }
+      .p2-vs-stats6 { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:4px; }
+      .p2-vs-stat6 { background:var(--surface); border:1px solid var(--border); border-radius:6px; padding:5px 2px; text-align:center; }
+      .p2-vs-equip-list { display:grid; grid-template-columns:repeat(auto-fill,minmax(130px,1fr)); gap:6px; }
+      .p2-vs-equip-item { background:var(--surface); border:1px solid var(--border); border-radius:7px; padding:6px 8px; font-size:11px; font-weight:600; overflow-wrap:anywhere; }
+      .p2-vs-equip-item.is-swap { border-style:dashed; opacity:0.88; }
+      .p2-vs-arena { margin-top:16px; min-height:210px; border:2px dashed var(--border-strong, var(--border)); border-radius:14px; background:var(--bg); padding:24px 18px; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; gap:10px; }
+      @media (max-width: 820px) {
+        .p2-vs-grid { grid-template-columns:1fr; }
+        .p2-vs-badge-col { padding:2px 0; }
+        .p2-vs-badge { width:40px; height:40px; font-size:13px; }
+      }
+    `;
+    document.head.appendChild(st);
+  }
 
-      const validIds = new Set(chars.map((c) => Number(c.id)));
-      if (!_compareSelectedIds || !_compareSelectedIds.some((id) => validIds.has(id))) {
-        _compareSelectedIds = chars.slice(0, 4).map((c) => Number(c.id));
-      } else {
-        _compareSelectedIds = _compareSelectedIds.filter((id) => validIds.has(id)).slice(0, 4);
+  function battleKeyOf(c) {
+    if (!c) return '';
+    return `${c.user_id ?? ''}||${c.account_label || '계정1'}||${c.server_name || ''}||${c.character_name || ''}`;
+  }
+
+  function parseEquipList(raw) {
+    if (!raw) return [];
+    let arr = raw;
+    if (typeof raw === 'string') {
+      try { arr = JSON.parse(raw); } catch { return []; }
+    }
+    if (!Array.isArray(arr)) return [];
+    return arr
+      .map((it) => (typeof it === 'string' ? { name: it } : (it || {})))
+      .filter((it) => String(it.name || '').trim());
+  }
+
+  function calcWornEnhance(c) {
+    const items = parseEquipList(c?.equip_snapshot);
+    if (!items.length) return Number(c?.equip_enhance_sum || 0);
+    let sum = 0;
+    for (const it of items) {
+      if (it.swap === true || Number(it.swap) === 1 || it.is_swap === true || it._fromInv === true) continue;
+      if (it.enchant !== undefined && it.enchant !== null && it.enchant !== '') {
+        const n = Number(it.enchant);
+        if (Number.isFinite(n) && n > 0) { sum += Math.floor(n); continue; }
+      }
+      const m = String(it.name || '').match(/(?:^|\s)\+(\d+)/);
+      if (m) sum += Math.max(0, parseInt(m[1], 10) || 0);
+    }
+    return sum;
+  }
+
+  async function renderBattle() {
+    ensureBattleStyle();
+    const el = document.getElementById('phase2-content');
+    el.innerHTML = '<p style="color:var(--muted)">전투 비교 데이터를 불러오는 중...</p>';
+    try {
+      const [myRes, rankRes] = await Promise.all([
+        fetchJson('/api/records'),
+        fetchJson('/api/rankings?sort=level').catch(() => ({ entries: [] })),
+      ]);
+      const myList = (myRes.records || []).filter((r) => r && r.character_name);
+      const rankEntries = (rankRes.entries || []).filter((e) => e && e.character_name);
+
+      // 상대 후보 목록: 단원 랭킹에서 직접 넘어온 캐릭터 + 랭킹 전체 대표 캐릭터 + 내 다른 캐릭터
+      const oppMap = new Map();
+      if (_battlePinnedOpp && _battlePinnedOpp.character_name) {
+        oppMap.set(battleKeyOf(_battlePinnedOpp), _battlePinnedOpp);
+      }
+      for (const e of rankEntries) {
+        const k = battleKeyOf(e);
+        if (!oppMap.has(k)) oppMap.set(k, e);
+      }
+      for (const m of myList) {
+        const k = battleKeyOf(m);
+        if (!oppMap.has(k)) oppMap.set(k, m);
+      }
+      const oppList = [...oppMap.values()];
+
+      if (!myList.length && !oppList.length) {
+        el.innerHTML = '<div class="empty-state">비교할 캐릭터가 없습니다. 먼저 캐릭터를 연동해 주세요.</div>';
+        return;
       }
 
-      const drawCompareView = () => {
-        const pickedChars = chars.filter((c) => _compareSelectedIds.includes(Number(c.id)));
-        const radarTargets = pickedChars.length ? pickedChars : chars.slice(0, 4);
-        const radarSeries = radarTargets.slice(0, 4).map((c) => ({
-          label: `${c.character_name} (${c.account_label || '계정1'} · ${c.character_class || c.nickname})`,
-          stats: c,
-        }));
+      if (!_battleMyKey || !myList.some((c) => battleKeyOf(c) === _battleMyKey)) {
+        const curSel = myList.find((c) => identityOf(c) === _selectedIdentity)
+          || myList.find((c) => Number(c.is_main) === 1)
+          || myList[0];
+        _battleMyKey = curSel ? battleKeyOf(curSel) : '';
+      }
 
-        let html = `
-          <div style="background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:12px 14px;margin-bottom:14px">
-            <div style="font-size:13px;font-weight:700;margin-bottom:8px">비교 대상 선택 (레이더 최대 4명)</div>
-            <div id="compareSelectBox" style="display:flex;flex-wrap:wrap;gap:8px">
-              ${chars.map((c) => {
-                const cid = Number(c.id);
-                const checked = _compareSelectedIds.includes(cid);
-                const isMine = myIds.includes(c.id);
-                return `<label style="display:inline-flex;align-items:center;gap:5px;padding:5px 9px;border-radius:8px;border:1px solid ${checked ? 'var(--accent)' : 'var(--border)'};background:${checked ? 'rgba(217,119,6,0.12)' : 'var(--surface-alt)'};font-size:12px;cursor:pointer">
-                  <input type="checkbox" data-cmp-id="${cid}"${checked ? ' checked' : ''} />
-                  <span>${esc(c.character_name)} <small style="color:var(--muted)">(${esc(c.account_label || '계정1')}${isMine ? '·내' : ''})</small></span>
-                </label>`;
-              }).join('')}
+      if (_battlePinnedOpp && _battlePinnedOpp.character_name) {
+        _battleOppKey = battleKeyOf(_battlePinnedOpp);
+      } else if (!_battleOppKey || !oppList.some((c) => battleKeyOf(c) === _battleOppKey)) {
+        const firstOther = oppList.find((c) => battleKeyOf(c) !== _battleMyKey) || oppList[0];
+        _battleOppKey = firstOther ? battleKeyOf(firstOther) : '';
+      }
+
+      const drawBattle = () => {
+        const me = myList.find((c) => battleKeyOf(c) === _battleMyKey) || null;
+        const opp = oppList.find((c) => battleKeyOf(c) === _battleOppKey) || null;
+
+        const numOrNull = (v) => (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v)) ? Number(v) : null);
+        const fmtInt = (v) => (numOrNull(v) === null ? '-' : Math.round(Number(v)).toLocaleString('ko-KR'));
+        const cmpWin = (a, b, lowerBetter = false) => {
+          const na = numOrNull(a), nb = numOrNull(b);
+          if (na === null || nb === null || na === nb) return false;
+          return lowerBetter ? na < nb : na > nb;
+        };
+
+        const renderFighterCard = (c, other, side) => {
+          const isMe = side === 'me';
+          const badge = isMe
+            ? '<span class="loc-pill" style="color:var(--green-text);border-color:rgba(74,222,128,0.45)">나 (LEFT)</span>'
+            : '<span class="loc-pill" style="color:var(--red-text);border-color:rgba(248,113,113,0.45)">상대 (RIGHT)</span>';
+          const opts = isMe ? myList : oppList;
+          const curKey = isMe ? _battleMyKey : _battleOppKey;
+          const selectId = isMe ? 'battleMySelect' : 'battleOppSelect';
+          const selectHtml = `<select id="${selectId}" class="select" style="min-height:34px;padding:5px 8px;font-size:12px;width:100%">
+            ${opts.length ? opts.map((x) => {
+              const k = battleKeyOf(x);
+              const owner = !isMe && x.nickname ? `[${x.nickname}] ` : '';
+              const label = `${owner}${x.character_name} (${x.account_label || '계정1'}${x.server_name ? ` · ${x.server_name}` : ''}${x.level != null ? ` · Lv.${x.level}` : ''})`;
+              return `<option value="${esc(k)}" ${k === curKey ? 'selected' : ''}>${esc(label)}</option>`;
+            }).join('') : '<option value="">선택 가능한 캐릭터 없음</option>'}
+          </select>`;
+
+          if (!c) {
+            return `<div class="p2-vs-card ${isMe ? 'is-me' : 'is-opp'}">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">${badge}</div>
+              ${selectHtml}
+              <div class="empty-state" style="padding:28px 0">캐릭터를 선택해 주세요.</div>
+            </div>`;
+          }
+
+          const hpNow = c.now_hp ?? c.max_hp;
+          const hpMax = c.max_hp;
+          const hpPct = hpNow != null && hpMax > 0 ? Math.min(100, Math.round((Number(hpNow) / Number(hpMax)) * 100)) : 0;
+          const mpNow = c.now_mp ?? c.max_mp;
+          const mpMax = c.max_mp;
+          const mpPct = mpNow != null && mpMax > 0 ? Math.min(100, Math.round((Number(mpNow) / Number(mpMax)) * 100)) : 0;
+          const alignPoint = numOrNull(c.align_point ?? c.lawful);
+          const alignLabel = [c.align || '', alignPoint !== null ? `${alignPoint > 0 ? '+' : ''}${Math.round(alignPoint).toLocaleString('ko-KR')}` : ''].filter(Boolean).join(' · ') || '-';
+          const enhSum = calcWornEnhance(c);
+          const otherEnhSum = other ? calcWornEnhance(other) : null;
+          const equipItems = parseEquipList(c.equip_snapshot);
+          const wornCnt = equipItems.filter((it) => !it.swap).length;
+          const swapCnt = equipItems.length - wornCnt;
+          const expPctStr = c.exp_percent != null && Number.isFinite(Number(c.exp_percent)) ? `${Number(c.exp_percent).toFixed(4)}%` : '-';
+
+          const stat6 = [
+            ['STR', c.stat_str], ['DEX', c.stat_dex], ['INT', c.stat_int],
+            ['CON', c.stat_con], ['WIS', c.stat_wis], ['CHA', c.stat_cha],
+          ];
+
+          return `<div class="p2-vs-card ${isMe ? 'is-me' : 'is-opp'}">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+              ${badge}
+              ${!isMe && c.nickname ? `<span style="font-size:11px;color:var(--muted)">단원 <b style="color:var(--text)">${esc(c.nickname)}</b></span>` : ''}
+            </div>
+            ${selectHtml}
+
+            <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:8px;padding-bottom:8px;border-bottom:1px solid var(--border)">
+              <div style="min-width:0">
+                <div style="font-size:18px;font-weight:800;overflow-wrap:anywhere">${esc(c.character_name)}</div>
+                <div style="font-size:11px;color:var(--muted);margin-top:2px">
+                  ${[c.guild_name ? `[${c.guild_name}]` : '', c.character_class || '', c.server_name || '', c.account_label || '계정1'].filter(Boolean).map(esc).join(' · ')}
+                </div>
+              </div>
+              <div style="text-align:right;flex:none">
+                <div class="mono" style="font-size:20px;font-weight:800;color:${cmpWin(c.exp_total ?? c.level, other?.exp_total ?? other?.level) ? 'var(--accent-text)' : 'var(--text)'}">Lv.${c.level ?? '-'}</div>
+                <div class="mono" style="font-size:11px;color:var(--green-text)">${esc(expPctStr)}</div>
+              </div>
+            </div>
+
+            <div style="display:grid;gap:8px">
+              <div>
+                <div style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:3px">
+                  <span style="color:var(--muted)">HP</span>
+                  <b class="mono">${fmtInt(hpNow)} / ${fmtInt(hpMax)}</b>
+                </div>
+                <div class="rpg-bar-track"><div class="rpg-bar-fill" style="width:${hpPct}%;background:${hpNow != null && hpMax != null && Number(hpNow) > Number(hpMax) ? '#22c55e' : '#ef4444'}"></div></div>
+              </div>
+              <div>
+                <div style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:3px">
+                  <span style="color:var(--muted)">MP</span>
+                  <b class="mono">${fmtInt(mpNow)} / ${fmtInt(mpMax)}</b>
+                </div>
+                <div class="rpg-bar-track"><div class="rpg-bar-fill" style="width:${mpPct}%;background:#3b82f6"></div></div>
+              </div>
+            </div>
+
+            <div class="p2-vs-metrics">
+              <div class="p2-vs-metric ${cmpWin(c.ac, other?.ac, true) ? 'is-win' : ''}">
+                <div class="p2-vs-metric-k">AC (낮을수록 유리)</div>
+                <div class="p2-vs-metric-v">${fmtInt(c.ac)}</div>
+              </div>
+              <div class="p2-vs-metric ${cmpWin(c.mr, other?.mr) ? 'is-win' : ''}">
+                <div class="p2-vs-metric-k">MR</div>
+                <div class="p2-vs-metric-v">${fmtInt(c.mr)}</div>
+              </div>
+              <div class="p2-vs-metric">
+                <div class="p2-vs-metric-k">성향</div>
+                <div class="p2-vs-metric-v" style="font-size:12px">${esc(alignLabel)}</div>
+              </div>
+              <div class="p2-vs-metric ${cmpWin(enhSum, otherEnhSum) ? 'is-win' : ''}">
+                <div class="p2-vs-metric-k">강화합 (스왑 제외)</div>
+                <div class="p2-vs-metric-v" style="color:var(--accent-text)">+${fmtInt(enhSum)}</div>
+              </div>
+            </div>
+
+            <div>
+              <div style="font-size:11px;color:var(--muted);margin-bottom:5px">6스탯</div>
+              <div class="p2-vs-stats6">
+                ${stat6.map(([k, v]) => `<div class="p2-vs-stat6"><div style="font-size:9px;color:var(--muted)">${k}</div><div class="mono" style="font-size:12px;font-weight:700">${fmtInt(v)}</div></div>`).join('')}
+              </div>
+            </div>
+
+            <div>
+              <div style="font-size:11px;color:var(--muted);margin-bottom:6px">착용 장비 <b>${wornCnt}</b>개${swapCnt ? ` · 스왑 <b style="color:var(--green-text)">${swapCnt}</b>개` : ''}</div>
+              ${equipItems.length ? `<div class="p2-vs-equip-list">
+                ${equipItems.map((it) => {
+                  const bless = String(it.bless || '').trim();
+                  const bTag = bless && bless !== '일반' ? ` <span style="font-size:9px;color:${bless === '축복' ? '#7dd3fc' : 'var(--red-text)'}">[${esc(bless)}]</span>` : '';
+                  const sTag = it.swap ? ' <span style="font-size:9px;color:var(--green-text)">(스왑)</span>' : '';
+                  return `<div class="p2-vs-equip-item${it.swap ? ' is-swap' : ''}">${esc(it.name)}${sTag}${bTag}</div>`;
+                }).join('')}
+              </div>` : '<div style="font-size:12px;color:var(--muted);padding:10px 0">수집된 착용 장비가 없습니다.</div>'}
+            </div>
+          </div>`;
+        };
+
+        const pairTitle = me && opp
+          ? `${esc(me.character_name)} (Lv.${me.level ?? '-'})  VS  ${esc(opp.character_name)} (Lv.${opp.level ?? '-'})`
+          : '좌·우 캐릭터를 선택하면 대진 정보가 표시됩니다.';
+
+        el.innerHTML = `
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px">
+            <div>
+              <h3 style="margin:0;font-size:16px">⚔ 나 vs 전투</h3>
+              <div style="font-size:12px;color:var(--muted);margin-top:2px">내 캐릭터와 단원 랭커의 핵심 스펙·착용 장비를 좌우로 비교합니다. (단원 랭킹 프로필의 <b>나 vs 랭커</b> 버튼으로도 바로 이동 가능)</div>
             </div>
           </div>
-          <div style="background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:14px;margin-bottom:14px">
-            <div style="font-size:14px;font-weight:700;margin-bottom:8px">🕸 6스탯 비교 레이더 (선택 최대 4명)</div>
-            ${renderStatRadarSvg(radarSeries, 240)}
+
+          <div class="p2-vs-grid">
+            ${renderFighterCard(me, opp, 'me')}
+            <div class="p2-vs-badge-col"><div class="p2-vs-badge">VS</div></div>
+            ${renderFighterCard(opp, me, 'opp')}
           </div>
-          <div style="display:grid;gap:12px">
+
+          <div class="p2-vs-arena" id="battleArenaPlaceholder">
+            <div style="font-size:26px;line-height:1">⚔</div>
+            <div style="font-size:15px;font-weight:700">임시 가상전투 영역 (준비 중)</div>
+            <div class="mono" style="font-size:13px;color:var(--accent-text)">${pairTitle}</div>
+            <div style="font-size:12px;color:var(--muted);max-width:460px">레벨·AC·MR·HP·MP·6스탯·착용 장비를 기반으로 한 모의 전투 시뮬레이션이 이 영역에 추가될 예정입니다.</div>
+            <button type="button" class="btn btn-secondary btn-sm" disabled style="margin-top:4px;opacity:0.6;cursor:not-allowed">가상전투 시작 (추후 업데이트 예정)</button>
+          </div>
         `;
 
-        chars.forEach((c) => {
-          const lvPct = ((c.level || 0) / maxLevel) * 100;
-          const expPct = ((c.exp_percent || 0) / maxExp) * 100;
-          const isMine = myIds.includes(c.id);
-          const isPicked = _compareSelectedIds.includes(Number(c.id));
-          const cmpSt = window.LinStatus?.evaluateCharacterActivityState
-            ? window.LinStatus.evaluateCharacterActivityState(c)
-            : null;
-          const onDot = cmpSt
-            ? (cmpSt.kind !== 'unknown' ? `<span class="online-dot ${cmpSt.dotClass}" title="${esc(cmpSt.onlineLabel)}"></span>` : '')
-            : (c.is_online === 1 ? '<span class="online-dot is-on" title="접속 중"></span>' : c.is_online === 0 ? '<span class="online-dot is-off" title="오프라인"></span>' : '');
-          const loc = c.current_location || c.hunt_location || '';
-          const equipArr = parseJsonArr(c.equip_snapshot);
-          const hpOver = c.now_hp != null && c.max_hp != null && Number(c.now_hp) > Number(c.max_hp);
-          const mpOver = c.now_mp != null && c.max_mp != null && Number(c.now_mp) > Number(c.max_mp);
-          const hpLabel = c.now_hp != null || c.max_hp != null
-            ? `${fmt(c.now_hp ?? c.max_hp)} / ${fmt(c.max_hp)}${hpOver ? ` (버프 +${fmt(Number(c.now_hp) - Number(c.max_hp))})` : ''}`
-            : '-';
-          const mpLabel = c.now_mp != null || c.max_mp != null
-            ? `${fmt(c.now_mp ?? c.max_mp)} / ${fmt(c.max_mp)}${mpOver ? ` (버프 +${fmt(Number(c.now_mp) - Number(c.max_mp))})` : ''}`
-            : '-';
-          const locText = cmpSt ? cmpSt.locBadgeText : (loc ? `${isTownLocation(loc) ? '🏠 ' : '⚔ '}${loc}` : '');
-
-          html += `
-            <div style="background:var(--surface-alt);padding:14px;border-radius:10px;border:2px solid ${isPicked ? 'var(--accent)' : 'var(--border)'};opacity:${isPicked ? 1 : 0.72}">
-              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;flex-wrap:wrap">
-                <div>
-                  <div style="font-weight:700">${onDot}${esc(c.character_name)} ${c.guild_name ? `<span style="color:var(--accent-text);font-size:12px">[${esc(c.guild_name)}]</span>` : ''} <span style="color:var(--muted);font-size:12px">(${esc(c.account_label)})${isMine ? ' · 내 캐릭터' : ''}</span></div>
-                  <div style="color:var(--muted);font-size:12px">${esc(c.nickname)}${c.character_class ? ' · ' + esc(c.character_class) : ''}${locText ? ` · ${esc(locText)}` : ''}</div>
-                </div>
-                <div style="text-align:right">
-                  <div style="font-size:20px;font-weight:700">Lv ${c.level || '-'}</div>
-                  <div style="color:var(--green-text);font-size:12px">${c.exp_percent != null ? Number(c.exp_percent).toFixed(4) : '-'}%</div>
-                </div>
-              </div>
-              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;font-size:12px">
-                <div><span style="color:var(--muted)">아데나</span> <b>${fmt(c.total_adena)}</b></div>
-                <div><span style="color:var(--muted)">강화합</span> <b style="color:var(--accent-text)">+${c.equip_enhance_sum || 0}</b></div>
-                <div><span style="color:var(--muted)">AC / MR</span> <b>${c.ac ?? '-'} / ${c.mr ?? '-'}</b></div>
-                <div><span style="color:var(--muted)">HP</span> <b style="color:${hpOver ? 'var(--green-text)' : 'var(--text)'}">${esc(hpLabel)}</b></div>
-                <div><span style="color:var(--muted)">MP</span> <b>${esc(mpLabel)}</b></div>
-                <div><span style="color:var(--muted)">성향 / PK</span> <b>${esc(c.align || '-')} / ${c.pk_count ?? '-'}</b></div>
-              </div>
-              ${equipArr.length ? `<div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:10px">${equipArr.slice(0, 12).map(renderItemChip).join('')}</div>` : ''}
-              <div style="margin-top:10px">
-                <div style="color:var(--muted);font-size:11px">레벨</div>
-                <div style="background:var(--bg);border-radius:4px;height:8px;overflow:hidden"><div style="background:var(--accent);height:100%;width:${lvPct}%"></div></div>
-              </div>
-              <div style="margin-top:6px">
-                <div style="color:var(--muted);font-size:11px">경험치%</div>
-                <div style="background:var(--bg);border-radius:4px;height:8px;overflow:hidden"><div style="background:var(--green-text);height:100%;width:${expPct}%"></div></div>
-              </div>
-            </div>
-          `;
-        });
-        html += '</div>';
-        el.innerHTML = html;
-        el.querySelectorAll('[data-cmp-id]').forEach((cb) => {
-          cb.addEventListener('change', () => {
-            const cid = Number(cb.dataset.cmpId);
-            if (cb.checked) {
-              if (_compareSelectedIds.length >= 4) {
-                cb.checked = false;
-                return;
-              }
-              if (!_compareSelectedIds.includes(cid)) _compareSelectedIds.push(cid);
-            } else {
-              if (_compareSelectedIds.length <= 1) {
-                cb.checked = true;
-                return;
-              }
-              _compareSelectedIds = _compareSelectedIds.filter((id) => id !== cid);
-            }
-            drawCompareView();
-          });
-        });
+        const mySel = document.getElementById('battleMySelect');
+        if (mySel) {
+          mySel.onchange = () => {
+            _battleMyKey = mySel.value;
+            drawBattle();
+          };
+        }
+        const oppSel = document.getElementById('battleOppSelect');
+        if (oppSel) {
+          oppSel.onchange = () => {
+            _battlePinnedOpp = null;
+            _battleOppKey = oppSel.value;
+            drawBattle();
+          };
+        }
       };
-      drawCompareView();
+
+      drawBattle();
     } catch (e) {
-      el.innerHTML = `<p style="color:var(--red-text)">비교 오류: ${esc(e.message)}</p>`;
+      el.innerHTML = `<p style="color:var(--red-text)">전투 비교 오류: ${esc(e.message)}</p>`;
     }
   }
 
@@ -1763,6 +1918,20 @@
         });
       }
       renderTab(_activeTab);
+    },
+    openBattle: async function(opponentRecord = null) {
+      this._inited = true;
+      ensureRoot();
+      await refreshCharSelector();
+      if (opponentRecord && opponentRecord.character_name) {
+        _battlePinnedOpp = { ...opponentRecord };
+        _battleOppKey = battleKeyOf(_battlePinnedOpp);
+      }
+      _activeTab = 'battle';
+      document.querySelectorAll('#phase2 .phase2-tabs button').forEach((b) => {
+        b.classList.toggle('active', b.dataset.tab === 'battle');
+      });
+      renderTab('battle');
     },
     restoreAssetsPanel: restoreHostedPanels,
   };

@@ -233,15 +233,39 @@ def parse_character_profile_payload(obj):
     """Extract normalized character profile/stats from /api/character/profile JSON."""
     if not obj:
         return {}
+    def _pick_key(mapping, *candidates):
+        for cand in candidates:
+            if cand in mapping and mapping[cand] is not None and mapping[cand] != "":
+                val = mapping[cand]
+                if isinstance(val, dict):
+                    for subk in ("total", "value", "current", "now", "sum", "base"):
+                        if subk in val and val[subk] is not None and val[subk] != "":
+                            return val[subk]
+                    continue
+                return val
+        return None
+
+    def _deep_merge(d):
+        merged = _merged_keys(d)
+        for v in d.values():
+            if isinstance(v, dict):
+                for sv in v.values():
+                    if isinstance(sv, dict):
+                        for ck, cv in sv.items():
+                            nk = _norm_key(ck)
+                            if nk not in merged or merged[nk] is None or merged[nk] == "":
+                                merged[nk] = cv
+        return merged
+
     best = None
     best_score = -1
     for d in _walk_dicts(obj):
-        keys = _merged_keys(d)
+        keys = _deep_merge(d)
         score = 0
         if any(k in keys for k in ("exppercent", "nowhp", "maxhp", "align", "alignpoint")):
             score += 5
-        if any(k in keys for k in ("str", "dex", "con", "wis", "cha", "intl")):
-            score += 2
+        if any(k in keys for k in ("str", "statstr", "strength", "dex", "statdex", "con", "wis", "cha", "intl", "ac", "armorclass", "mr", "magicresist", "magicresistance")):
+            score += 3
         if "level" in keys:
             score += 3
         if any(k in keys for k in ("exp", "experience", "expvalue", "totalexp")):
@@ -250,7 +274,7 @@ def parse_character_profile_payload(obj):
             best = keys
             best_score = score
     if best is None and isinstance(obj, dict):
-        best = _merged_keys(obj)
+        best = _deep_merge(obj)
     if not best:
         return {}
 
@@ -265,28 +289,28 @@ def parse_character_profile_payload(obj):
     lawful = align_point if align_point is not None else _to_int(best.get("lawful"))
 
     return {
-        "level": _to_int(best.get("level")),
-        "exp_total": _to_int(best.get("exp")),
-        "exp_percent": _to_float(best.get("exppercent")),
+        "level": _to_int(_pick_key(best, "level", "lv")),
+        "exp_total": _to_int(_pick_key(best, "exp", "totalexp", "expvalue", "experience")),
+        "exp_percent": _to_float(_pick_key(best, "exppercent", "exprate")),
         "character_class": str(best.get("pcidname") or best.get("classname") or "").strip(),
         "character_created_at": created_date,
         "create_time_raw": create_raw,
         "last_login_time": str(best.get("lastlogintime") or "").strip(),
         "party_name": str(best.get("partyname") or "").strip(),
-        "stat_str": _to_int(best.get("str")),
-        "stat_dex": _to_int(best.get("dex")),
-        "stat_int": _to_int(best.get("intl") if "intl" in best else best.get("int")),
-        "stat_con": _to_int(best.get("con")),
-        "stat_wis": _to_int(best.get("wis")),
-        "stat_cha": _to_int(best.get("cha")),
-        "max_hp": _to_int(best.get("maxhp")),
-        "max_mp": _to_int(best.get("maxmp")),
-        "now_hp": _to_int(best.get("nowhp")),
-        "now_mp": _to_int(best.get("nowmp")),
-        "ac": _to_int(best.get("ac")),
-        "mr": _to_int(best.get("mr")),
-        "weight": _to_int(best.get("weight")),
-        "pk_count": _to_int(best.get("pkcount")),
+        "stat_str": _to_int(_pick_key(best, "str", "statstr", "strength", "totalstr", "basestr")),
+        "stat_dex": _to_int(_pick_key(best, "dex", "statdex", "dexterity", "totaldex", "basedex")),
+        "stat_int": _to_int(_pick_key(best, "intl", "int", "statint", "intelligence", "totalint", "baseint")),
+        "stat_con": _to_int(_pick_key(best, "con", "statcon", "constitution", "totalcon", "basecon")),
+        "stat_wis": _to_int(_pick_key(best, "wis", "statwis", "wisdom", "totalwis", "basewis")),
+        "stat_cha": _to_int(_pick_key(best, "cha", "statcha", "charisma", "totalcha", "basecha")),
+        "max_hp": _to_int(_pick_key(best, "maxhp")),
+        "max_mp": _to_int(_pick_key(best, "maxmp")),
+        "now_hp": _to_int(_pick_key(best, "nowhp", "curhp", "hp")),
+        "now_mp": _to_int(_pick_key(best, "nowmp", "curmp", "mp")),
+        "ac": _to_int(_pick_key(best, "ac", "armorclass", "totalac", "defense")),
+        "mr": _to_int(_pick_key(best, "mr", "magicresist", "magicresistance", "totalmr", "mdef")),
+        "weight": _to_int(_pick_key(best, "weight")),
+        "pk_count": _to_int(_pick_key(best, "pkcount")),
         "align": align_str,
         "align_point": align_point,
         "lawful": lawful,
