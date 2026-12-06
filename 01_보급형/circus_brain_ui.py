@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QAbstractSpinBox,
     QApplication,
     QCheckBox,
+    QComboBox,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -62,11 +63,13 @@ def make_qss(c):
         f"border-radius:6px; padding:0 13px; min-height:29px; max-height:29px; font-weight:bold; }}\n"
         f"QPushButton:hover, QPushButton:focus {{ border-color:{c['accent']}; }}\n"
         f"QPushButton#theme {{ padding:0; min-width:40px; max-width:40px; font-size:18px; }}\n"
-        f"QSpinBox, QLineEdit {{ background:{c['field']}; color:{c['text']}; border:1px solid {c['line']}; "
+        f"QSpinBox, QLineEdit, QComboBox {{ background:{c['field']}; color:{c['text']}; border:1px solid {c['line']}; "
         f"border-radius:5px; selection-background-color:{c['accent']}; }}\n"
         f"QSpinBox {{ font-size:15px; }}\n"
         f"QLineEdit {{ padding:0 8px; min-height:27px; }}\n"
-        f"QSpinBox:focus, QLineEdit:focus {{ border-color:{c['accent']}; }}\n"
+        f"QComboBox {{ padding:0 8px; min-height:25px; min-width:68px; }}\n"
+        f"QComboBox QAbstractItemView {{ background:{c['panel']}; color:{c['text']}; border:1px solid {c['line']}; selection-background-color:{c['accent']}; selection-color:#ffffff; }}\n"
+        f"QSpinBox:focus, QLineEdit:focus, QComboBox:focus {{ border-color:{c['accent']}; }}\n"
         f"QPlainTextEdit {{ background:{c['field']}; color:{c['muted']}; border:1px solid {c['line']}; "
         f"border-radius:5px; padding:4px 6px; }}\n"
         f"QStatusBar {{ color:{c['muted']}; }}\n"
@@ -393,9 +396,62 @@ class MainWindow(QMainWindow):
         tok.addWidget(btn_save)
         lay.addLayout(tok)
 
+        slot_opts = [f"계정{i}" for i in range(1, 7)]
+        s1_init = str(prefs.get("homepage_slot1_label") or "계정1").strip()
+        if s1_init not in slot_opts:
+            s1_init = "계정1"
+        s2_init = str(prefs.get("homepage_slot2_label") or "계정2").strip()
+        if s2_init not in slot_opts or s2_init == s1_init:
+            s2_init = next(x for x in slot_opts if x != s1_init)
+        self._prev_slot1_label = s1_init
+        self._prev_slot2_label = s2_init
+
+        slot_row = QHBoxLayout()
+        slot_row.setSpacing(6)
+        sl_lbl = QLabel("전송 계정:")
+        sl_lbl.setObjectName("muted")
+        s1_lbl = QLabel("슬롯1")
+        s1_lbl.setObjectName("muted")
+        self.slot1_label = QComboBox()
+        self.slot1_label.addItems(slot_opts)
+        self.slot1_label.setCurrentText(s1_init)
+        s2_lbl = QLabel("슬롯2")
+        s2_lbl.setObjectName("muted")
+        self.slot2_label = QComboBox()
+        self.slot2_label.addItems(slot_opts)
+        self.slot2_label.setCurrentText(s2_init)
+        slot_row.addWidget(sl_lbl)
+        slot_row.addWidget(s1_lbl)
+        slot_row.addWidget(self.slot1_label)
+        slot_row.addSpacing(6)
+        slot_row.addWidget(s2_lbl)
+        slot_row.addWidget(self.slot2_label)
+        slot_row.addStretch(1)
+        lay.addLayout(slot_row)
+
+        def _on_slot_changed(which):
+            v1 = self.slot1_label.currentText()
+            v2 = self.slot2_label.currentText()
+            if v1 == v2:
+                if which == 1:
+                    self.slot2_label.blockSignals(True)
+                    self.slot2_label.setCurrentText(self._prev_slot1_label if self._prev_slot1_label != v1 else next(x for x in slot_opts if x != v1))
+                    self.slot2_label.blockSignals(False)
+                else:
+                    self.slot1_label.blockSignals(True)
+                    self.slot1_label.setCurrentText(self._prev_slot2_label if self._prev_slot2_label != v2 else next(x for x in slot_opts if x != v2))
+                    self.slot1_label.blockSignals(False)
+            self._prev_slot1_label = self.slot1_label.currentText()
+            self._prev_slot2_label = self.slot2_label.currentText()
+            self._notify_prefs()
+            self.say(f"전송 계정 설정: 슬롯1→{self._prev_slot1_label}, 슬롯2→{self._prev_slot2_label}")
+
+        self.slot1_label.currentTextChanged.connect(lambda _t: _on_slot_changed(1))
+        self.slot2_label.currentTextChanged.connect(lambda _t: _on_slot_changed(2))
+
         bot = QHBoxLayout()
         bot.setSpacing(10)
-        self.chk_auto = QCheckBox("30분마다 자동 sync")
+        self.chk_auto = QCheckBox("자동 sync (원격 주기 적용)")
         self.chk_auto.setChecked(bool(prefs.get("homepage_auto_sync", True)))
         btn_sync = QPushButton("지금 sync")
         set_role(btn_sync, "blue")

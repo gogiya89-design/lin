@@ -23,10 +23,13 @@ class StandardConfig:
             "homepage_url": DEFAULT_HOMEPAGE,
             "homepage_upload_token": "",
             "homepage_auto_sync": True,
+            "homepage_slot1_label": "계정1",
+            "homepage_slot2_label": "계정2",
             "open_dashboard_on_start": False,
             "buff_minutes": 20,
             "buff_alarm": True,
             "dark": True,
+            "shortcut_prompted": False,
         }
         self.load()
 
@@ -51,10 +54,16 @@ class StandardConfig:
                         raw = json.loads(cand.read_text(encoding="utf-8"))
                         tok = str(raw.get("homepage_upload_token") or "").strip()
                         url = str(raw.get("homepage_url") or "").strip()
+                        s1 = str(raw.get("homepage_slot1_label") or "").strip()
+                        s2 = str(raw.get("homepage_slot2_label") or "").strip()
                         if tok:
                             self.data["homepage_upload_token"] = tok
                         if url:
                             self.data["homepage_url"] = url
+                        if s1:
+                            self.data["homepage_slot1_label"] = s1
+                        if s2:
+                            self.data["homepage_slot2_label"] = s2
                         if tok or url:
                             break
                 except Exception:

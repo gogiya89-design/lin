@@ -4,8 +4,15 @@
 (function () {
   'use strict';
 
-  // PC 프로그램은 10분마다 전송한다. 두 번 거르고도 여유가 남는 25분을 넘으면 '접속 중'이라고 단정하지 않는다.
-  const STALE_MIN = 25;
+  // 서버 원격 전송 주기(기본 30분) + 여유 15분을 넘으면 '접속 중'이라고 단정하지 않는다.
+  const DEFAULT_SYNC_INTERVAL_MIN = 30;
+  const STALE_GRACE_MIN = 15;
+  const STALE_MIN = DEFAULT_SYNC_INTERVAL_MIN + STALE_GRACE_MIN;
+  function getStaleMin() {
+    const raw = Number(typeof window !== 'undefined' ? window.__CIRCUS_SYNC_INTERVAL_MIN : NaN);
+    const interval = [10, 20, 30, 60].includes(raw) ? raw : DEFAULT_SYNC_INTERVAL_MIN;
+    return interval + STALE_GRACE_MIN;
+  }
   const ALIGN_MIN = -32768;
   const ALIGN_MAX = 32767;
 
@@ -34,7 +41,7 @@
     const age = ageMinutes(rec.updated_at, now);
     const flag = num(rec.is_online);
     if (flag === null) return { kind: 'unknown', text: '접속 정보 없음', age };
-    if (flag === 1 && age !== null && age <= STALE_MIN) return { kind: 'online', text: '접속 중', age };
+    if (flag === 1 && age !== null && age <= getStaleMin()) return { kind: 'online', text: '접속 중', age };
     if (flag === 1) return { kind: 'stale', text: '마지막 확인 시 접속 중', age };
     return { kind: 'offline', text: '오프라인', age };
   }

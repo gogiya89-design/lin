@@ -6,20 +6,22 @@
 """
 from __future__ import annotations
 
+import os
+import subprocess
 import sys
 import threading
 import traceback
 import webbrowser
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from circus_brain_ui import MainWindow
 from core.accounts import AccountWorkerManager, classify_account_state
 from core.config import StandardConfig
-from core.paths import get_local_data_dir, run_embedded_worker
+from core.paths import get_app_root, get_local_data_dir, is_frozen_binary, run_embedded_worker
 from core.sync import HomepageSyncService, format_account_summary
 
 
@@ -40,6 +42,87 @@ def _write_ui_log(text: str):
             f.write(text.rstrip() + "\n")
     except Exception:
         pass
+
+
+def _is_running_inside_temp_archive(target_path: Path) -> bool:
+    low = str(target_path).lower().replace("/", "\\")
+    return any(tok in low for tok in ("\\appdata\\local\\temp\\temp", "\\temp\\rar$", "\\temp\\7z", "\\temp\\wz"))
+
+
+def _get_windows_desktop_dir() -> Path | None:
+    if os.name != "nt":
+        return None
+    try:
+        import win32com.client  # type: ignore
+        shell = win32com.client.Dispatch("WScript.Shell")
+        desk = str(shell.SpecialFolders("Desktop") or "").strip()
+        if desk:
+            return Path(desk)
+    except Exception:
+        pass
+    try:
+        out = subprocess.check_output(
+            ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command",
+             "[Environment]::GetFolderPath('Desktop')"],
+            stderr=subprocess.DEVNULL,
+            timeout=4.0,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        ).decode("utf-8", errors="ignore").strip()
+        if out:
+            return Path(out)
+    except Exception:
+        pass
+    cand = Path.home() / "Desktop"
+    return cand if cand.exists() else None
+
+
+def _create_windows_desktop_shortcut(shortcut_name: str, target: Path, workdir: Path, desc: str) -> tuple[bool, str]:
+    if os.name != "nt":
+        return False, "Windows에서만 지원됩니다."
+    desktop = _get_windows_desktop_dir()
+    if not desktop:
+        return False, "바탕화면 폴더를 찾을 수 없습니다."
+    lnk_path = desktop / f"{shortcut_name}.lnk"
+    try:
+        import win32com.client  # type: ignore
+        shell = win32com.client.Dispatch("WScript.Shell")
+        sc = shell.CreateShortcut(str(lnk_path))
+        sc.TargetPath = str(target)
+        sc.WorkingDirectory = str(workdir)
+        sc.Description = desc
+        if target.suffix.lower() == ".exe":
+            sc.IconLocation = f"{target},0"
+        sc.save()
+        return lnk_path.exists(), str(lnk_path)
+    except Exception:
+        pass
+    try:
+        env = dict(os.environ)
+        env["LNK_PATH"] = str(lnk_path)
+        env["LNK_TARGET"] = str(target)
+        env["LNK_WORKDIR"] = str(workdir)
+        env["LNK_DESC"] = desc
+        ps_script = (
+            "$ws = New-Object -ComObject WScript.Shell; "
+            "$sc = $ws.CreateShortcut($env:LNK_PATH); "
+            "$sc.TargetPath = $env:LNK_TARGET; "
+            "$sc.WorkingDirectory = $env:LNK_WORKDIR; "
+            "$sc.Description = $env:LNK_DESC; "
+            "if ($env:LNK_TARGET.ToLower().EndsWith('.exe')) { $sc.IconLocation = $env:LNK_TARGET + ',0' }; "
+            "$sc.Save()"
+        )
+        subprocess.run(
+            ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_script],
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=8.0,
+            check=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        return lnk_path.exists(), str(lnk_path)
+    except Exception as exc:
+        return False, str(exc)
 
 
 class UiSignals(QObject):
@@ -73,6 +156,8 @@ class AppController:
         self.accounts.start_polling()
         self.sync_svc.start()
         self._startup_notes()
+        if os.name == "nt":
+            QTimer.singleShot(500, self._maybe_prompt_desktop_shortcut)
 
     def persist(self):
         win = self.win
@@ -81,6 +166,9 @@ class AppController:
         self.cfg.set("dark", bool(win.dark))
         self.cfg.set("homepage_auto_sync", bool(win.chk_auto.isChecked()))
         self.cfg.set("homepage_upload_token", win.token.text().strip())
+        if hasattr(win, "slot1_label") and hasattr(win, "slot2_label"):
+            self.cfg.set("homepage_slot1_label", win.slot1_label.currentText().strip() or "계정1")
+            self.cfg.set("homepage_slot2_label", win.slot2_label.currentText().strip() or "계정2")
         self.cfg.set("open_dashboard_on_start", False)
         self.cfg.save()
 
@@ -109,6 +197,56 @@ class AppController:
             _write_ui_log(text)
         elif self.cfg.get("homepage_upload_token"):
             self.win.set_sync_status("저장된 토큰을 불러왔습니다.")
+
+    def _maybe_prompt_desktop_shortcut(self):
+        if os.name != "nt":
+            return
+        if is_frozen_binary():
+            target = Path(sys.executable).resolve()
+            workdir = target.parent
+        else:
+            workdir = get_app_root()
+            bat = workdir / "run.bat"
+            target = bat if bat.exists() else Path(sys.executable).resolve()
+
+        if _is_running_inside_temp_archive(target):
+            QMessageBox.warning(
+                self.win,
+                "압축 해제 필요",
+                "ZIP 압축 창 안에서 바로 실행된 것으로 보입니다.\n"
+                "반드시 새 폴더에 압축을 완전히 푼 뒤 실행해 주세요.",
+            )
+            return
+
+        if self.cfg.get("shortcut_prompted"):
+            return
+        shortcut_name = "린클 서커스단 보급형"
+        desktop = _get_windows_desktop_dir()
+        if desktop and (desktop / f"{shortcut_name}.lnk").exists():
+            self.cfg.set("shortcut_prompted", True)
+            self.cfg.save()
+            return
+
+        reply = QMessageBox.question(
+            self.win,
+            "바탕화면 바로가기",
+            "바탕화면에 바로가기를 만들까요?\n\n"
+            "(실행 파일만 따로 빼면 오류가 나므로 바로가기를 권장합니다.\n"
+            "이 안내는 처음 한 번만 표시됩니다.)",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes,
+        )
+        self.cfg.set("shortcut_prompted", True)
+        self.cfg.save()
+        if reply == QMessageBox.StandardButton.Yes:
+            ok, info = _create_windows_desktop_shortcut(
+                shortcut_name, target, workdir, "린클 서커스단 보급형 수집기"
+            )
+            if ok:
+                self.win.say("바탕화면 바로가기를 만들었습니다.")
+            else:
+                _write_ui_log(f"shortcut failed: {info}")
+                self.win.say("바로가기 생성에 실패했습니다. (직접 우클릭 → 바로 가기 만들기)")
 
     def _show_sync(self, text, color):
         self.win.set_sync_status(text, color or None)
@@ -202,7 +340,7 @@ class AppController:
     def on_autosync(self, on):
         self.cfg.set("homepage_auto_sync", bool(on))
         self.cfg.save()
-        self.win.say("30분마다 자동 sync 켜짐" if on else "자동 sync 꺼짐")
+        self.win.say("자동 sync (원격 주기 적용) 켜짐" if on else "자동 sync 꺼짐")
 
     def close_guard(self):
         self.persist()
@@ -234,7 +372,7 @@ class AppController:
         except Exception:
             pass
         if stop_workers:
-            self.accounts.shutdown_all(graceful=True)
+            self.accounts.shutdown_all(graceful=True, stop_workers=True)
         else:
             self.accounts.stop_polling()
 

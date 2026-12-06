@@ -28,6 +28,10 @@ const REFERRAL_REWARD_POINTS = 100;
 const BONE_HELMET_THRESHOLDS = [0, 7, 15, 30, 60, 100, 200, 350, 600, 1000];
 const DEFAULT_SYNC_INTERVAL_MIN = 30;
 const ALLOWED_SYNC_INTERVAL_MINS = [10, 20, 30, 60];
+const DEFAULT_MAX_ACCOUNTS_PER_USER = 6;
+const ALLOWED_MAX_ACCOUNTS_PER_USER = [2, 3, 4, 5, 6];
+const ALLOWED_ACCOUNT_LABELS = ['계정1', '계정2', '계정3', '계정4', '계정5', '계정6'];
+const RANKING_MAX_ENTRIES_PER_USER = 2;
 
 const VALID_MONITOR_STATES = new Set([
   'normal', 'warning', 'disconnected', 'login_needed', 'stagnant',
@@ -906,6 +910,39 @@ async function getSyncIntervalMin(db) {
   }
 }
 
+function normalizeMaxAccountsPerUser(raw) {
+  const n = Number.parseInt(String(raw ?? ''), 10);
+  if (ALLOWED_MAX_ACCOUNTS_PER_USER.includes(n)) return n;
+  return DEFAULT_MAX_ACCOUNTS_PER_USER;
+}
+
+async function getMaxAccountsPerUser(db) {
+  try {
+    const raw = await getMetaFlag(db, 'max_accounts_per_user', String(DEFAULT_MAX_ACCOUNTS_PER_USER));
+    return normalizeMaxAccountsPerUser(raw);
+  } catch {
+    return DEFAULT_MAX_ACCOUNTS_PER_USER;
+  }
+}
+
+function isAccountLabelAllowed(label, maxAccounts) {
+  const raw = String(label || '').trim();
+  if (!raw || raw === '공용') return true;
+  const m = raw.match(/^계정(\d+)$/);
+  if (!m) return true;
+  const slot = Number.parseInt(m[1], 10);
+  return Number.isInteger(slot) && slot >= 1 && slot <= maxAccounts;
+}
+
+function compareAccountLabels(a, b) {
+  const ma = String(a || '').match(/^계정(\d+)$/);
+  const mb = String(b || '').match(/^계정(\d+)$/);
+  if (ma && mb) return Number(ma[1]) - Number(mb[1]);
+  if (ma) return -1;
+  if (mb) return 1;
+  return String(a || '').localeCompare(String(b || ''), 'ko');
+}
+
 export async function cleanupExpiredData(db, force = false, env = null) {
   await ensureSchemaMigrated(db);
   const now = nowIso();
@@ -1146,6 +1183,7 @@ export function createApiRouter() {
     const hasMaster = Boolean(masterRow);
     const authInfo = await getSessionUser(c);
     const rankingPublic = (await getMetaFlag(db, 'ranking_public', '0')) === '1';
+    const syncIntervalMin = await getSyncIntervalMin(db);
 
     return c.json({
       hasMaster,
@@ -1154,6 +1192,7 @@ export function createApiRouter() {
       authenticated: Boolean(authInfo),
       user: authInfo ? sanitizeUser(authInfo.user) : null,
       rankingPublic,
+      syncIntervalMin,
       canViewRankings: Boolean(authInfo),
       todayKstDate: kstDateStr(0),
       consentInfoNotice: CONSENT_INFO_NOTICE,
@@ -2681,7 +2720,7 @@ export function createApiRouter() {
       if (!h || typeof h !== 'object') continue;
       const characterName = (String(h.character_name || '기본 캐릭터').trim() || '기본 캐릭터').slice(0, 40);
       const accountRaw = String(h.account_label || '공용').trim();
-      const accountLabel = ['계정1', '계정2', '공용'].includes(accountRaw) ? accountRaw : '공용';
+      const accountLabel = (ALLOWED_ACCOUNT_LABELS.includes(accountRaw) || accountRaw === '공용') ? accountRaw : '공용';
       const serverName = String(h.server_name || '').trim().slice(0, 40);
       const hourBucket = String(h.hour_bucket || '').trim().slice(0, 32);
       if (!hourBucket) continue;
@@ -3441,9 +3480,19 @@ export function createApiRouter() {
     await ensureAdvancedMonitorTable(db);
     let advancedMonitorCount = 0;
 
+    const maxAccountsPerUser = await getMaxAccountsPerUser(db);
+    const skippedAccountLabels = new Set();
+    const allowAcct = (rawLabel, fallback = '계정1') => {
+      const label = String(rawLabel || fallback).trim() || fallback;
+      if (isAccountLabelAllowed(label, maxAccountsPerUser)) return true;
+      skippedAccountLabels.add(label);
+      return false;
+    };
+
     if (Array.isArray(body.characters)) {
-      for (const ch of body.characters.slice(0, 10)) {
+      for (const ch of body.characters.slice(0, 20)) {
         if (ch && typeof ch === 'object') {
+          if (!allowAcct(ch.account_label, '계정1')) continue;
           await upsertCharacterIdentity(db, user.id, ch);
           await upsertCharacterRecord(db, user.id, ch);
           charCount += 1;
@@ -3455,24 +3504,29 @@ export function createApiRouter() {
       body.total_adena !== undefined ||
       body.inven_adena !== undefined
     ) {
-      await upsertCharacterRecord(db, user.id, body);
-      charCount += 1;
+      if (allowAcct(body.account_label, '계정1')) {
+        await upsertCharacterRecord(db, user.id, body);
+        charCount += 1;
+      }
     }
 
     if (Array.isArray(body.sub_characters)) {
-      for (const ch of body.sub_characters.slice(0, 30)) {
-        if (ch && typeof ch === 'object') await upsertCharacterIdentity(db, user.id, ch);
+      const allowedSubs = body.sub_characters.filter((ch) => ch && typeof ch === 'object' && allowAcct(ch.account_label, '계정1'));
+      for (const ch of allowedSubs.slice(0, 60)) {
+        await upsertCharacterIdentity(db, user.id, ch);
       }
-      const subRes = await upsertSubCharacters(db, user.id, body.sub_characters);
-      subCharCount = subRes.saved;
-      subCharFailed = subRes.failed;
-      subCharError = subRes.error;
-      subCharSchemaFixed = subRes.schemaFixed || [];
+      if (allowedSubs.length) {
+        const subRes = await upsertSubCharacters(db, user.id, allowedSubs);
+        subCharCount = subRes.saved;
+        subCharFailed = subRes.failed;
+        subCharError = subRes.error;
+        subCharSchemaFixed = subRes.schemaFixed || [];
+      }
     }
 
     if (Array.isArray(body.daily_summaries)) {
-      for (const d of body.daily_summaries.slice(0, 10)) {
-        if (d && typeof d === 'object') {
+      for (const d of body.daily_summaries.slice(0, 30)) {
+        if (d && typeof d === 'object' && allowAcct(d.account_label, '계정1')) {
           await upsertDailySummary(db, user.id, d);
           dailyCount += 1;
         }
@@ -3480,8 +3534,8 @@ export function createApiRouter() {
     }
 
     if (Array.isArray(body.hunt_sessions)) {
-      for (const s of body.hunt_sessions.slice(0, 20)) {
-        if (s && typeof s === 'object') {
+      for (const s of body.hunt_sessions.slice(0, 40)) {
+        if (s && typeof s === 'object' && allowAcct(s.account_label, '계정1')) {
           await upsertHuntSession(db, user.id, s);
           sessionCount += 1;
         }
@@ -3489,18 +3543,22 @@ export function createApiRouter() {
     }
 
     if (Array.isArray(body.heatmap)) {
-      heatmapCount = await upsertHeatmapRows(db, user.id, body.heatmap);
+      const allowedHeatmap = body.heatmap.filter((h) => h && typeof h === 'object' && allowAcct(h.account_label, '공용'));
+      if (allowedHeatmap.length) heatmapCount = await upsertHeatmapRows(db, user.id, allowedHeatmap);
     }
 
     if (Array.isArray(body.equip_history)) {
-      equipHistoryCount = await upsertEquipHistoryRows(db, user.id, body.equip_history);
+      const allowedHist = body.equip_history.filter((h) => h && typeof h === 'object' && allowAcct(h.account_label, '계정1'));
+      if (allowedHist.length) equipHistoryCount = await upsertEquipHistoryRows(db, user.id, allowedHist);
     }
     if (Array.isArray(body.equipment_events)) {
-      equipmentEventCount = await upsertEquipmentEvents(db, user.id, body.equipment_events);
+      const allowedEvs = body.equipment_events.filter((ev) => ev && typeof ev === 'object' && allowAcct(ev.account_label, '계정1'));
+      if (allowedEvs.length) equipmentEventCount = await upsertEquipmentEvents(db, user.id, allowedEvs);
     }
 
     if (Array.isArray(body.progress_samples)) {
-      samplesCount = await upsertProgressSamples(db, user.id, body.progress_samples, c.get('env'));
+      const allowedSamples = body.progress_samples.filter((s) => s && typeof s === 'object' && allowAcct(s.account_label, '계정1'));
+      if (allowedSamples.length) samplesCount = await upsertProgressSamples(db, user.id, allowedSamples, c.get('env'));
     }
 
     if (charCount > 0 || subCharCount > 0 || samplesCount > 0) {
@@ -3520,6 +3578,7 @@ export function createApiRouter() {
       for (const e of body.enchant_events.slice(0, 20)) {
         const chName = String(e.character_name || '').trim().slice(0, 40);
         const accLabel = String(e.account_label || '').trim().slice(0, 20);
+        if (accLabel && !allowAcct(accLabel, '')) continue;
         const serverName = String(e.server_name || '').trim().slice(0, 40);
         const itemName = String(e.item_name || '').trim().slice(0, 100);
         const scrollName = String(e.scroll_name || '').trim().slice(0, 100);
@@ -3544,9 +3603,10 @@ export function createApiRouter() {
     }
 
     if (Array.isArray(body.advanced_monitor)) {
-      for (const m of body.advanced_monitor.slice(0, 20)) {
+      for (const m of body.advanced_monitor.slice(0, 30)) {
         const characterName = String(m.character_name || '').trim().slice(0, 40);
         const accountLabel = String(m.account_label || '계정1').trim().slice(0, 20);
+        if (!allowAcct(accountLabel, '계정1')) continue;
         const serverName = String(m.server_name || '').trim().slice(0, 40);
         const characterId = String(m.character_id || '').trim().slice(0, 80);
         const characterUid = String(m.character_uid || '').trim().slice(0, 80);
@@ -3592,6 +3652,8 @@ export function createApiRouter() {
         ok: true,
         nickname: user.nickname,
         sync_interval_min: syncIntervalMin,
+        max_accounts_per_user: maxAccountsPerUser,
+        ...(skippedAccountLabels.size ? { skipped_accounts: [...skippedAccountLabels].sort(compareAccountLabels) } : {}),
         saved: {
           characters: charCount,
           sub_characters: subCharCount,
@@ -4298,8 +4360,6 @@ export function createApiRouter() {
       const recs = allCharsByUser.get(uid) || [];
       const accMap = accountMainsByUser.get(uid) || new Map();
       const subs = subsByUser.get(uid) || [];
-      const main1 = accMap.get('계정1') || null;
-      const main2 = accMap.get('계정2') || null;
       const valOf = (r) => {
         if (!r) return 0;
         const hasSplit = r.inven_adena != null || r.warehouse_adena != null;
@@ -4307,7 +4367,22 @@ export function createApiRouter() {
           ? Math.max(0, Number(r.inven_adena || 0)) + Math.max(0, Number(r.warehouse_adena || 0))
           : Math.max(0, Number(r.total_adena || 0));
       };
-      const mainIds = new Set([main1?.id, main2?.id].filter(Boolean));
+      const main1 = accMap.get('계정1') || null;
+      const main2 = accMap.get('계정2') || null;
+      const orderedLabels = [...new Set(['계정1', '계정2', ...accMap.keys()])].sort(compareAccountLabels);
+      const accounts = orderedLabels.map((label) => {
+        const m = accMap.get(label) || null;
+        return {
+          label,
+          has: Boolean(m),
+          name: m?.character_name || '',
+          inven: m?.inven_adena ?? null,
+          warehouse: m?.warehouse_adena ?? null,
+          total: valOf(m),
+        };
+      });
+      const mainIds = new Set([...accMap.values()].map((m) => m?.id).filter(Boolean));
+      const allMainsVal = accounts.reduce((acc, a) => acc + a.total, 0);
       const c1Val = valOf(main1);
       const c2Val = valOf(main2);
       const otherRecsVal = recs.filter((r) => !mainIds.has(r.id)).reduce((acc, r) => acc + valOf(r), 0);
@@ -4326,9 +4401,10 @@ export function createApiRouter() {
         acc2_inven: main2?.inven_adena ?? null,
         acc2_warehouse: main2?.warehouse_adena ?? null,
         acc2_total: c2Val,
+        accounts,
         sub_has: subAllVal > 0 || subs.length > 0,
         sub_total: subAllVal,
-        grand_total: c1Val + c2Val + subAllVal,
+        grand_total: allMainsVal + subAllVal,
       };
     };
 
@@ -4456,7 +4532,7 @@ export function createApiRouter() {
     };
 
     // 해골투구 포인트·초대·지갑전사는 홈페이지 아이디(user_id) 1개 기준,
-    // 캐릭터 랭킹(레벨/오늘 급상승/황금고블린)은 계정1·계정2 대표 캐릭터를 각각 1행씩 반영
+    // 캐릭터 랭킹(레벨/오늘 급상승/황금고블린)은 전체 연동 계정(계정1~6) 대표 중 부문별 유저당 최고점수 상위 2개만 반영
     const isPerUserSort = sortBy === 'points' || sortBy === 'fun_level' || sortBy === 'invites' || sortBy === 'wallet';
     let entries = [];
     for (const u of userRows || []) {
@@ -4471,7 +4547,7 @@ export function createApiRouter() {
           if (!isMaster && hiddenUserIds.has(Number(u.id))) continue;
           entries.push(buildEntry(u, null, adenaDist));
         } else {
-          const orderedAccs = [...accMap.entries()].sort((a, b) => a[0].localeCompare(b[0], 'ko'));
+          const orderedAccs = [...accMap.entries()].sort((a, b) => compareAccountLabels(a[0], b[0]));
           for (const [, ch] of orderedAccs) {
             entries.push(buildEntry(u, ch, adenaDist));
           }
@@ -4531,11 +4607,23 @@ export function createApiRouter() {
       });
     }
 
+    if (!isPerUserSort) {
+      const seenPerUser = new Map();
+      entries = entries.filter((e) => {
+        const uid = Number(e.user_id);
+        const count = seenPerUser.get(uid) || 0;
+        if (count >= RANKING_MAX_ENTRIES_PER_USER) return false;
+        seenPerUser.set(uid, count + 1);
+        return true;
+      });
+    }
+
     return c.json({
       rankingPublic,
       maskedRecruiting: false,
       sortBy,
       isMaster,
+      maxRankingEntriesPerUser: RANKING_MAX_ENTRIES_PER_USER,
       entries,
       class_averages,
     });
@@ -4546,6 +4634,7 @@ export function createApiRouter() {
     const db = c.get('db');
     const rankingPublic = (await getMetaFlag(db, 'ranking_public', '0')) === '1';
     const syncIntervalMin = await getSyncIntervalMin(db);
+    const maxAccountsPerUser = await getMaxAccountsPerUser(db);
     const supabaseEnabled = isSupabaseSamplesEnabled(c.get('env'));
     const { results } = await db
       .prepare(
@@ -4561,7 +4650,7 @@ export function createApiRouter() {
       )
       .all();
 
-    return c.json({ rankingPublic, syncIntervalMin, supabaseEnabled, users: results || [] });
+    return c.json({ rankingPublic, syncIntervalMin, maxAccountsPerUser, supabaseEnabled, users: results || [] });
   });
 
   api.post('/admin/settings', requireAuth, requireMaster, async (c) => {
@@ -4587,9 +4676,21 @@ export function createApiRouter() {
         .run();
     }
 
+    if (body.maxAccountsPerUser !== undefined) {
+      const requestedMax = Number.parseInt(String(body.maxAccountsPerUser), 10);
+      if (!ALLOWED_MAX_ACCOUNTS_PER_USER.includes(requestedMax)) {
+        return c.json({ error: `최대 연동 계정 수는 ${ALLOWED_MAX_ACCOUNTS_PER_USER.join(', ')}개 중 선택해 주세요.` }, 400);
+      }
+      await db
+        .prepare("INSERT INTO meta(key, value) VALUES('max_accounts_per_user', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+        .bind(String(requestedMax))
+        .run();
+    }
+
     const rankingPublic = (await getMetaFlag(db, 'ranking_public', '0')) === '1';
     const syncIntervalMin = await getSyncIntervalMin(db);
-    return c.json({ ok: true, rankingPublic, syncIntervalMin });
+    const maxAccountsPerUser = await getMaxAccountsPerUser(db);
+    return c.json({ ok: true, rankingPublic, syncIntervalMin, maxAccountsPerUser });
   });
 
   api.post('/admin/users/:id/decision', requireAuth, requireMaster, async (c) => {
@@ -5297,6 +5398,53 @@ export function createApiRouter() {
       .bind(targetUserId, characterName, accountLabel, serverName, cutoff.slice(0, 10)).all()
       .catch(() => ({ results: [] }));
 
+    // Build per-timestamp item change timeline from consecutive character_asset_snapshots (excludes storage transfers & adena)
+    const itemChangeTimeline = [];
+    try {
+      const baselineSnap = await db.prepare(
+        `SELECT captured_at, snapshot_json FROM character_asset_snapshots
+         WHERE user_id = ? AND account_label = ? AND server_name = ? AND character_name = ? AND captured_at < ?
+         ORDER BY captured_at DESC LIMIT 1`
+      ).bind(targetUserId, accountLabel, serverName, characterName, cutoff).first();
+      const { results: recentSnaps } = await db.prepare(
+        `SELECT captured_at, snapshot_json FROM character_asset_snapshots
+         WHERE user_id = ? AND account_label = ? AND server_name = ? AND character_name = ? AND captured_at >= ?
+         ORDER BY captured_at ASC LIMIT 80`
+      ).bind(targetUserId, accountLabel, serverName, characterName, cutoff).all();
+      const allSnaps = [
+        ...(baselineSnap ? [baselineSnap] : []),
+        ...(recentSnaps || []),
+      ];
+      let prevParsed = null;
+      for (const snapRow of allSnaps) {
+        let curParsed = null;
+        try { curParsed = JSON.parse(snapRow.snapshot_json || 'null'); } catch { curParsed = null; }
+        if (!curParsed) continue;
+        if (prevParsed) {
+          const diffs = diffAssetSnapshots(prevParsed, curParsed);
+          const agg = new Map();
+          for (const d of diffs || []) {
+            if (!d || d.type === 'transferred' || d.category === 'adena') continue;
+            const nm = String(d.name || '').trim();
+            const delta = Number(d.delta || 0);
+            if (!nm || !Number.isFinite(delta) || delta === 0) continue;
+            agg.set(nm, (agg.get(nm) || 0) + delta);
+          }
+          const items = [...agg.entries()]
+            .filter(([, delta]) => delta !== 0)
+            .map(([name, delta]) => ({ name, delta }))
+            .sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta))
+            .slice(0, 15);
+          if (items.length) {
+            itemChangeTimeline.push({ captured_at: snapRow.captured_at, items });
+          }
+        }
+        prevParsed = curParsed;
+      }
+    } catch {
+      // Missing table or malformed snapshot never blocks analytics response
+    }
+
     return c.json({
       record: {
         ...record,
@@ -5309,6 +5457,7 @@ export function createApiRouter() {
       sessions: annotatedSessions,
       enchant_events: enchantRows || [],
       advanced_monitor: monitorRows.results || [],
+      item_change_timeline: itemChangeTimeline,
       days,
     });
   });

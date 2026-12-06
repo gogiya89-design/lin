@@ -394,7 +394,7 @@
               ? `height:28px;border-radius:4px;background:${colorOf(s.state)};border:2px solid #fbbf24;box-shadow:0 0 8px rgba(251,191,36,0.55)`
               : `height:26px;border-radius:4px;background:${colorOf(s.state)};border:1px solid var(--border);${highlightRange ? 'opacity:0.45' : ''}`;
             return `
-            <div data-slot-start="${s.hourStart ?? ''}" data-slot-end="${s.hourEnd ?? ''}" title="${esc(s.hourLabel)}시 · ${labelOf(s.state)} (${esc(s.locName)})" style="text-align:center;cursor:help">
+            <div data-slot-start="${s.hourStart ?? ''}" data-slot-end="${s.hourEnd ?? ''}" title="${esc(String(s.hourLabel ?? '').replace(/시+$/, ''))}시 · ${labelOf(s.state)} (${esc(s.locName)})" style="text-align:center;cursor:help">
               <div style="${barStyle}"></div>
               <div style="font-size:9px;color:${isHi ? '#fbbf24' : 'var(--muted)'};font-weight:${isHi ? '700' : '400'};margin-top:3px">${esc(s.hourLabel)}</div>
             </div>
@@ -758,10 +758,45 @@
     `;
   }
 
-  function buildLedgerHtml(samples, selectedDay = '') {
+  function mergeItemDeltaLists(lists) {
+    const agg = new Map();
+    for (const list of lists || []) {
+      for (const it of list || []) {
+        if (!it || !it.name) continue;
+        const d = Number(it.delta || 0);
+        if (!Number.isFinite(d) || d === 0) continue;
+        agg.set(it.name, (agg.get(it.name) || 0) + d);
+      }
+    }
+    return [...agg.entries()]
+      .filter(([, delta]) => delta !== 0)
+      .map(([name, delta]) => ({ name, delta }))
+      .sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
+  }
+
+  function renderLedgerItemsHtml(items, isFallback = false) {
+    const list = Array.isArray(items) ? items : [];
+    if (!list.length) return '<span style="color:var(--muted)">-</span>';
+    const fullTitle = list.map((it) => `${it.name} ${it.delta > 0 ? '+' : ''}${fmt(it.delta)}`).join(', ');
+    const shown = list.slice(0, 3).map((it) => {
+      const cls = it.delta > 0 ? 'var(--green-text)' : 'var(--red-text)';
+      const bg = it.delta > 0 ? 'rgba(34,197,94,0.12)' : 'rgba(239,68,68,0.12)';
+      return `<span style="display:inline-block;padding:1px 5px;border-radius:4px;background:${bg};color:${cls};font-size:11px;margin:1px 2px 1px 0;white-space:nowrap">${esc(it.name)} <b>${it.delta > 0 ? '+' : ''}${fmt(it.delta)}</b></span>`;
+    }).join('');
+    const rest = list.length > 3 ? `<span style="font-size:10.5px;color:var(--muted);white-space:nowrap">외 ${list.length - 3}건</span>` : '';
+    const tag = isFallback ? '<span style="font-size:10px;color:var(--muted);margin-left:3px">(최근)</span>' : '';
+    return `<div title="${esc(fullTitle)}" style="display:flex;flex-wrap:wrap;align-items:center;gap:1px;max-width:260px">${shown}${rest}${tag}</div>`;
+  }
+
+  function buildLedgerHtml(samples, selectedDay = '', itemChangeTimeline = [], fallbackChanges = []) {
     const sorted = (samples || [])
       .map((s) => ({ ...s, _ms: new Date(s.captured_at).getTime() }))
       .filter((s) => Number.isFinite(s._ms))
+      .sort((a, b) => a._ms - b._ms);
+
+    const parsedTimeline = (itemChangeTimeline || [])
+      .map((ev) => ({ _ms: new Date(ev.captured_at).getTime(), items: ev.items || [] }))
+      .filter((ev) => Number.isFinite(ev._ms) && ev.items.length > 0)
       .sort((a, b) => a._ms - b._ms);
 
     const rows = [];
@@ -775,6 +810,15 @@
       const adenaDelta = prev && prev.total_adena != null && cur.total_adena != null
         ? Number(cur.total_adena) - Number(prev.total_adena)
         : null;
+      const winStart = prev ? prev._ms : cur._ms - 35 * 60_000;
+      const winEnd = i === sorted.length - 1 ? cur._ms + 35 * 60_000 : cur._ms;
+      const matchedItems = parsedTimeline.length
+        ? mergeItemDeltaLists(
+            parsedTimeline
+              .filter((ev) => ev._ms > winStart && ev._ms <= winEnd)
+              .map((ev) => ev.items)
+          )
+        : [];
       rows.push({
         time_start: cur.captured_at,
         time_end: cur.captured_at,
@@ -784,8 +828,17 @@
         total_adena: cur.total_adena,
         adena_delta: adenaDelta,
         location: cur.location || '',
+        items: matchedItems,
+        _itemsFallback: false,
         _ms: cur._ms,
       });
+    }
+    if (!parsedTimeline.length && Array.isArray(fallbackChanges) && fallbackChanges.length && rows.length) {
+      const latestFallback = mergeItemDeltaLists([fallbackChanges]);
+      if (latestFallback.length) {
+        rows[rows.length - 1].items = latestFallback;
+        rows[rows.length - 1]._itemsFallback = true;
+      }
     }
 
     const now = new Date();
@@ -853,6 +906,8 @@
           time_end: last.time_end,
           exp_delta: hasExp ? expSum : null,
           adena_delta: hasAd ? adSum : null,
+          items: mergeItemDeltaLists(gains.map((g) => g.items)),
+          _itemsFallback: gains.some((g) => g._itemsFallback) && gains.every((g) => !g.items?.length || g._itemsFallback),
           bundled: gains.length > 1,
         });
         gains = [];
@@ -870,7 +925,9 @@
       flushGains();
     } else {
       for (const r of filtered) {
-        const changed = (r.exp_delta != null && Math.abs(r.exp_delta) >= 1e-7) || (r.adena_delta != null && r.adena_delta !== 0);
+        const changed = (r.exp_delta != null && Math.abs(r.exp_delta) >= 1e-7)
+          || (r.adena_delta != null && r.adena_delta !== 0)
+          || (Array.isArray(r.items) && r.items.length > 0);
         if (!changed) idle.push(r);
         else {
           flushIdle();
@@ -905,7 +962,7 @@
         </div>
         ${recentView.length ? `
           <div style="overflow-x:auto">
-            <table style="width:100%;border-collapse:collapse;font-size:12px;min-width:640px">
+            <table style="width:100%;border-collapse:collapse;font-size:12px;min-width:780px">
               <thead>
                 <tr style="background:var(--surface-alt)">
                   <th style="padding:8px;text-align:left;color:var(--muted)">시간</th>
@@ -914,6 +971,7 @@
                   <th style="padding:8px;text-align:right;color:var(--muted)">경험치 증감</th>
                   <th style="padding:8px;text-align:right;color:var(--muted)">아데나 총액</th>
                   <th style="padding:8px;text-align:right;color:var(--muted)">아데나 증감</th>
+                  <th style="padding:8px;text-align:left;color:var(--muted)">아이템 증감</th>
                 </tr>
               </thead>
               <tbody>
@@ -921,7 +979,7 @@
                   if (x.idle) {
                     const a = fmtTime(x.time_start);
                     const b = fmtTime(x.time_end);
-                    return `<tr style="border-bottom:1px solid var(--border)"><td colspan="6" style="padding:8px;color:var(--muted)">${esc(a)}${a===b?'':' ~ '+esc(b)} (${esc(fmtDur(x.time_start, x.time_end))} 동안 변화 없음)</td></tr>`;
+                    return `<tr style="border-bottom:1px solid var(--border)"><td colspan="7" style="padding:8px;color:var(--muted)">${esc(a)}${a===b?'':' ~ '+esc(b)} (${esc(fmtDur(x.time_start, x.time_end))} 동안 변화 없음)</td></tr>`;
                   }
                   const a = fmtTime(x.time_start);
                   const b = fmtTime(x.time_end);
@@ -930,12 +988,13 @@
                   const adCls = x.adena_delta > 0 ? 'var(--green-text)' : x.adena_delta < 0 ? 'var(--red-text)' : 'var(--muted)';
                   return `
                     <tr style="border-bottom:1px solid var(--border)">
-                      <td style="padding:8px">${esc(stamp)}</td>
+                      <td style="padding:8px;white-space:nowrap">${esc(stamp)}</td>
                       <td style="padding:8px;color:var(--muted)">${esc(x.location || '-')}</td>
-                      <td style="padding:8px;text-align:right">${x.level != null ? `Lv ${x.level}` : '-'} · ${x.exp_percent != null ? `${Number(x.exp_percent).toFixed(4)}%` : '-'}</td>
-                      <td style="padding:8px;text-align:right;color:${xpCls};font-weight:600">${x.exp_delta != null ? `${x.exp_delta > 0 ? '+' : ''}${x.exp_delta.toFixed(4)}%p` : '-'}</td>
-                      <td style="padding:8px;text-align:right">${fmt(x.total_adena)}</td>
-                      <td style="padding:8px;text-align:right;color:${adCls};font-weight:600">${x.adena_delta != null ? fmtSigned(x.adena_delta) : '-'}</td>
+                      <td style="padding:8px;text-align:right;white-space:nowrap">${x.level != null ? `Lv ${x.level}` : '-'} · ${x.exp_percent != null ? `${Number(x.exp_percent).toFixed(4)}%` : '-'}</td>
+                      <td style="padding:8px;text-align:right;color:${xpCls};font-weight:600;white-space:nowrap">${x.exp_delta != null ? `${x.exp_delta > 0 ? '+' : ''}${x.exp_delta.toFixed(4)}%p` : '-'}</td>
+                      <td style="padding:8px;text-align:right;white-space:nowrap">${fmt(x.total_adena)}</td>
+                      <td style="padding:8px;text-align:right;color:${adCls};font-weight:600;white-space:nowrap">${x.adena_delta != null ? fmtSigned(x.adena_delta) : '-'}</td>
+                      <td style="padding:8px">${renderLedgerItemsHtml(x.items, x._itemsFallback)}</td>
                     </tr>
                   `;
                 }).join('')}
@@ -1099,7 +1158,7 @@
             ${xpCardHtml}
             ${adenaCardHtml}
           </div>
-          <div id="phase2LedgerBox">${buildLedgerHtml(samples, _selectedDay)}</div>
+          <div id="phase2LedgerBox">${buildLedgerHtml(samples, _selectedDay, data.item_change_timeline || [], changes)}</div>
         </div>
       `;
 
@@ -1217,7 +1276,7 @@
           b.onclick = () => {
             _ledgerPeriod = b.dataset.ledgerPeriod;
             _ledgerOpen = true;
-            box.innerHTML = buildLedgerHtml(samples, _selectedDay);
+            box.innerHTML = buildLedgerHtml(samples, _selectedDay, data.item_change_timeline || [], changes);
             bindLedgerEvents();
           };
         });
@@ -1225,7 +1284,7 @@
           b.onclick = () => {
             _ledgerMode = b.dataset.ledgerMode;
             _ledgerOpen = true;
-            box.innerHTML = buildLedgerHtml(samples, _selectedDay);
+            box.innerHTML = buildLedgerHtml(samples, _selectedDay, data.item_change_timeline || [], changes);
             bindLedgerEvents();
           };
         });

@@ -207,8 +207,8 @@ class SharedGameLogProcessManager:
                         "health": None, "error": f"{cfg['label']} 실행 오류: {exc}",
                         "log_path": str(log_path)}
 
-    def shutdown_worker(self, key: str, process=None, timeout_sec: float = 10.0) -> dict:
-        """Gracefully stop one account only; never terminate an attached foreign process."""
+    def shutdown_worker(self, key: str, process=None, timeout_sec: float = 10.0, force_pid: bool = False) -> dict:
+        """Gracefully stop one account only; never terminate an unverified foreign process."""
         if key not in self.accounts:
             return {"ok": False, "closed": False, "error": f"알 수 없는 계정 키: {key}"}
         cfg = self.accounts[key]
@@ -223,11 +223,16 @@ class SharedGameLogProcessManager:
                             process.terminate()
                             process.wait(timeout=2.0)
                         except Exception:
-                            pass
+                            try:
+                                process.kill()
+                                process.wait(timeout=1.0)
+                            except Exception:
+                                pass
                 return {"ok": True, "closed": True, "error": None}
             if not self.is_valid_health(key, health):
                 return {"ok": False, "closed": False,
                         "error": "포트 응답이 해당 GameLog 계정인지 확인되지 않아 종료하지 않았습니다."}
+            verified_pid = health.get("pid")
             self._request_json(key, "/api/shutdown", method="POST", body={}, timeout=3.0)
             deadline = time.monotonic() + timeout_sec
             while time.monotonic() < deadline:
@@ -236,17 +241,44 @@ class SharedGameLogProcessManager:
                         try:
                             process.wait(timeout=2.0)
                         except Exception:
-                            pass
+                            try:
+                                process.terminate()
+                                process.wait(timeout=1.5)
+                            except Exception:
+                                pass
                     return {"ok": True, "closed": True, "error": None}
                 time.sleep(0.25)
-            # Only terminate a Popen handle created by this UI process.
+            # Terminate a Popen handle created by this UI process (with kill fallback).
             if process is not None and process.poll() is None:
                 try:
                     process.terminate()
-                    process.wait(timeout=2)
+                    process.wait(timeout=2.0)
+                except Exception:
+                    try:
+                        process.kill()
+                        process.wait(timeout=1.0)
+                    except Exception:
+                        pass
+            closed = self.probe(key, timeout=0.7) is None
+            # If user explicitly asked to stop workers and the worker was attached from a previous run,
+            # terminate only the verified GameLog PID after graceful /api/shutdown timed out.
+            if not closed and force_pid and isinstance(verified_pid, int) and verified_pid > 0 and verified_pid != os.getpid():
+                try:
+                    if os.name == "nt":
+                        subprocess.run(
+                            ["taskkill", "/PID", str(verified_pid), "/T", "/F"],
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                            timeout=5.0,
+                            check=False,
+                        )
+                    else:
+                        import signal
+                        os.kill(verified_pid, signal.SIGTERM)
+                    time.sleep(0.4)
                 except Exception:
                     pass
-            closed = self.probe(key, timeout=0.7) is None
+                closed = self.probe(key, timeout=0.7) is None
             return {"ok": closed, "closed": closed,
                     "error": None if closed else f"{cfg['label']} 종료 응답을 확인하지 못했습니다."}
 

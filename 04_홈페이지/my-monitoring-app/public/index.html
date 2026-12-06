@@ -970,8 +970,8 @@
         <div class="section-head">
           <div>
             <h2 class="section-title">서커스단원 현황 · 랭킹</h2>
-            <div class="section-sub" style="display:flex;flex-direction:column;gap:3px;font-size:12px;line-height:1.45;margin-top:4px;">
-              <div>👑 <b>최고레벨</b>: 누적 절대 EXP 순 (레벨·경험치% 표기, 계정 1·2 대표 각각 반영) &nbsp;·&nbsp; 🔥 <b>오늘 급상승</b>: 당일 EXP 1,000당 1점 + 아데나 100당 1점</div>
+            <div id="rankingFormulaLegend" class="section-sub hidden" style="display:flex;flex-direction:column;gap:3px;font-size:12px;line-height:1.45;margin-top:4px;">
+              <div>👑 <b>최고레벨</b>: 누적 절대 EXP 순 (레벨·경험치% 표기, 부문별 유저당 최고점수 상위 2개 대표 반영) &nbsp;·&nbsp; 🔥 <b>오늘 급상승</b>: 당일 EXP 1,000당 1점 + 아데나 100당 1점</div>
               <div>💀 <b>해골투구 · 포인트</b>: 자동 출석 +1P/일 · 초대 완료 +100P (아이디 기준) &nbsp;·&nbsp; 🤝 <b>초대 랭킹</b>: 30일 사냥 완료 초대 수 (+100P/명, 아이디 기준)</div>
               <div>💳 <b>지갑전사</b>: 10분 내 전 계정·부캐 합산 아데나 100만+ 급증 시 100만당 100점 누적 (이동·감소 제외) &nbsp;·&nbsp; 💰 <b>황금고블린</b>: 스왑 장비(+4 이상 인벤 보유) 제외 착용 장비 강화합 × 2</div>
             </div>
@@ -1018,6 +1018,12 @@
             <h2 class="section-title">내 연동 · 다계정 요약 대시보드</h2>
             <p id="recordsSubtitle" class="section-sub">대표 캐릭터 상태와 최근 활동, 계정별 성장 및 통합 아데나를 한곳에서 확인합니다.</p>
           </div>
+          <div class="inline-actions">
+            <div id="recordsAccountSwitcher" class="seg-bar" role="group" aria-label="대표 계정 전환">
+              <button class="seg-tab active" type="button" data-records-acct="계정1">계정1</button>
+              <button class="seg-tab" type="button" data-records-acct="계정2">계정2</button>
+            </div>
+          </div>
         </div>
 
         <div class="records-overview panel">
@@ -1041,7 +1047,7 @@
               <div style="font-size:10px;color:var(--muted);margin-top:8px">홈페이지 단원 랭킹 기준</div>
             </section>
             <section class="records-sub-block">
-              <h3 class="records-sub-title"><span>⚔ 계정1 대표 착용 장비</span><span id="recordsEquipSum" class="mono" style="font-size:11px;color:var(--accent-text)"></span></h3>
+              <h3 class="records-sub-title"><span id="recordsEquipTitle">⚔ 계정1 대표 착용 장비</span><span id="recordsEquipSum" class="mono" style="font-size:11px;color:var(--accent-text)"></span></h3>
               <div id="recordsMainEquipment" class="records-equip-grid"><div class="empty-state">장비 정보 없음</div></div>
             </section>
             <section class="records-sub-block">
@@ -1252,6 +1258,25 @@
             </div>
           </div>
           <p id="adminSyncIntervalHint" class="section-sub" style="margin: 4px 0 0;">현재 30분 묶음 전송 (10분 표본 3개씩 전송)</p>
+        </div>
+
+        <div class="panel" style="margin-bottom: 18px;">
+          <div class="section-head" style="margin-bottom: 6px;">
+            <div>
+              <h3 style="margin: 0 0 4px; font-size: 16px;">회원당 최대 연동 계정 수</h3>
+              <p class="section-sub" style="margin: 0;">동일 토큰으로 여러 PC에서 업로드할 때 허용할 최대 계정 번호(계정1~N)를 설정합니다. 상한을 초과한 계정 데이터는 저장되지 않습니다.</p>
+            </div>
+            <div class="inline-actions">
+              <div id="adminMaxAccountsBar" class="seg-bar" role="group" aria-label="최대 연동 계정 수 선택">
+                <button class="seg-tab" type="button" data-max-accounts="2">2개</button>
+                <button class="seg-tab" type="button" data-max-accounts="3">3개</button>
+                <button class="seg-tab" type="button" data-max-accounts="4">4개</button>
+                <button class="seg-tab" type="button" data-max-accounts="5">5개</button>
+                <button class="seg-tab active" type="button" data-max-accounts="6">6개</button>
+              </div>
+            </div>
+          </div>
+          <p id="adminMaxAccountsHint" class="section-sub" style="margin: 4px 0 0;">현재 회원당 최대 6개 계정 연동 허용 (계정1 ~ 계정6) · 랭킹은 각 부문별 유저당 최고점수 상위 2개만 반영</p>
         </div>
 
         <div class="panel" style="margin-bottom: 18px;">
@@ -1547,6 +1572,8 @@
     let cachedMySessions = [];
     let cachedMainSamples = [];
     let cachedMainAnalytics = null;
+    const cachedMainAnalyticsByKey = new Map();
+    let recordsSelectedAccount = '계정1';
     let cachedRankings = [];
     let cachedRecordsRankings = { level: [], today_surge: [], points: [], invites: [], wallet: [], golden_goblin: [] };
     let cachedClassAverages = [];
@@ -1904,6 +1931,8 @@
         $('#consentLabel1').textContent = cbs[0] || '';
         $('#consentLabel2').textContent = cbs[1] || '';
         rankingPublic = Boolean(status.rankingPublic);
+        const initSyncMin = [10, 20, 30, 60].includes(Number(status.syncIntervalMin)) ? Number(status.syncIntervalMin) : 30;
+        window.__CIRCUS_SYNC_INTERVAL_MIN = initSyncMin;
         canViewRankings = Boolean(status.canViewRankings);
         envMasterManaged = Boolean(status.envMasterManaged);
         todayKstDate = status.todayKstDate || '';
@@ -2056,6 +2085,7 @@
       }
       $('#previewModeBanner').classList.toggle('hidden', !(isActualMaster && previewAsUser));
       $('#navAdminBtn').classList.toggle('hidden', !isMasterEffective());
+      $('#rankingFormulaLegend')?.classList.toggle('hidden', !isMasterEffective());
       $('#navRankingsBtn').classList.remove('hidden');
     }
 
@@ -2928,9 +2958,20 @@
       return /마을|아지트|여관|광장/i.test(String(loc || ''));
     }
 
-    const STALE_STATUS_MINUTES = 25;
+    const DEFAULT_SYNC_INTERVAL_MINUTES = 30;
+    const STALE_GRACE_MINUTES = 15;
+    const STALE_STATUS_MINUTES = DEFAULT_SYNC_INTERVAL_MINUTES + STALE_GRACE_MINUTES;
     const STALE_OFFLINE_EXTRA_MINUTES = 30;
     const OFFLINE_UNCOLLECTED_MINUTES = STALE_STATUS_MINUTES + STALE_OFFLINE_EXTRA_MINUTES;
+
+    function getActiveSyncIntervalMinutes() {
+      const raw = Number(window.__CIRCUS_SYNC_INTERVAL_MIN);
+      return [10, 20, 30, 60].includes(raw) ? raw : DEFAULT_SYNC_INTERVAL_MINUTES;
+    }
+
+    function getStaleStatusMinutes() {
+      return getActiveSyncIntervalMinutes() + STALE_GRACE_MINUTES;
+    }
 
     function formatElapsedAgo(minsAgo) {
       if (minsAgo == null || !Number.isFinite(Number(minsAgo))) return '';
@@ -2963,6 +3004,9 @@
       const hasExpRate = Number(r?.exp_per_hour || 0) > 0 || Number(r?.percent_per_hour || 0) > 0;
       const recentExpUp = hasOpenSession || (hasExpRate && !isTown);
 
+      const staleLimitMin = getStaleStatusMinutes();
+      const offlineLimitMin = staleLimitMin + STALE_OFFLINE_EXTRA_MINUTES;
+
       let kind = 'unknown';
       let isUncollected = false;
       let onlineLabel = '상태 미확인';
@@ -2971,13 +3015,13 @@
       if (isOnlineFlag === 0) {
         kind = 'offline';
         onlineLabel = '오프라인';
-      } else if (isOnlineFlag === 1 && minsAgo != null && minsAgo > OFFLINE_UNCOLLECTED_MINUTES) {
+      } else if (isOnlineFlag === 1 && minsAgo != null && minsAgo > offlineLimitMin) {
         kind = 'offline';
         isUncollected = true;
         onlineLabel = `오프라인 / 미수집 (${formatElapsedAgo(minsAgo)})`;
         dotClass = 'is-off';
         pillClass = 'is-off';
-      } else if (isOnlineFlag === 1 && minsAgo != null && minsAgo > STALE_STATUS_MINUTES) {
+      } else if (isOnlineFlag === 1 && minsAgo != null && minsAgo > staleLimitMin) {
         kind = 'stale';
         onlineLabel = `확인 지연 (${formatElapsedAgo(minsAgo)})`;
         dotClass = 'is-stale';
@@ -2992,7 +3036,7 @@
       let activityKind = 'offline';
       let activityLabel = isUncollected ? '오프라인 / 미수집' : '미접속';
       if (kind === 'online') {
-        if ((minsAgo == null || minsAgo <= 15) && recentExpUp && !isTown) {
+        if ((minsAgo == null || minsAgo <= staleLimitMin) && recentExpUp && !isTown) {
           activityKind = 'hunt';
           activityLabel = '사냥중';
           dotClass = 'is-on';
@@ -3545,11 +3589,22 @@
             <div style="margin-top:4px">집계된 아데나 정보가 없습니다.</div>
           </div>`;
         }
-        const segs = [
-          { label: '계정1 대표', value: Number(dist.acc1_total || 0), color: '#4ade80', has: dist.acc1_has },
-          { label: '계정2 대표', value: Number(dist.acc2_total || 0), color: '#fbbf24', has: dist.acc2_has },
-          { label: '부캐 전체', value: Number(dist.sub_total || 0), color: '#60a5fa', has: dist.sub_has },
-        ];
+        const acctPalette = ['#4ade80', '#fbbf24', '#c084fc', '#fb7185', '#2dd4bf', '#f97316'];
+        const segs = Array.isArray(dist.accounts) && dist.accounts.length
+          ? [
+              ...dist.accounts.map((a, idx) => ({
+                label: `${a.label} 대표`,
+                value: Number(a.total || 0),
+                color: acctPalette[idx % acctPalette.length],
+                has: Boolean(a.has),
+              })),
+              { label: '부캐 전체', value: Number(dist.sub_total || 0), color: '#60a5fa', has: dist.sub_has },
+            ]
+          : [
+              { label: '계정1 대표', value: Number(dist.acc1_total || 0), color: '#4ade80', has: dist.acc1_has },
+              { label: '계정2 대표', value: Number(dist.acc2_total || 0), color: '#fbbf24', has: dist.acc2_has },
+              { label: '부캐 전체', value: Number(dist.sub_total || 0), color: '#60a5fa', has: dist.sub_has },
+            ];
         return `<div style="margin-top:14px;padding:10px 12px;background:var(--bg);border:1px solid var(--border);border-radius:10px">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
             <strong style="font-size:12px">💰 다계정 · 부캐 아데나 통합 분포</strong>
@@ -4007,6 +4062,8 @@
         cachedClassAverages = data.class_averages || [];
 
         const banner = $('#rankingMasterBanner');
+        const legend = $('#rankingFormulaLegend');
+        if (legend) legend.classList.toggle('hidden', !isMasterEffective());
         if (isMasterEffective()) {
           banner.classList.remove('hidden');
           banner.className = 'notice-banner info';
@@ -4832,6 +4889,10 @@
       const slotSelect = el('select', { className: 'select' }, [
         el('option', { value: '계정1', text: '계정1' }),
         el('option', { value: '계정2', text: '계정2' }),
+        el('option', { value: '계정3', text: '계정3' }),
+        el('option', { value: '계정4', text: '계정4' }),
+        el('option', { value: '계정5', text: '계정5' }),
+        el('option', { value: '계정6', text: '계정6' }),
       ]);
       slotSelect.value = existing?.account_label || '계정1';
       const isMainCheck = el('input', { type: 'checkbox' });
@@ -5500,16 +5561,106 @@
 
     let recordsEtaDays = 3;
 
+    function ensureAccountAnalyticsLoaded(charRec) {
+      if (!charRec || !charRec.character_name) return;
+      const acct = charRec.account_label || '계정1';
+      const srv = charRec.server_name || '';
+      const reqKey = `${acct}|${srv}|${charRec.character_name}`;
+      if (cachedMainAnalyticsByKey.has(reqKey)) {
+        const hit = cachedMainAnalyticsByKey.get(reqKey);
+        if (hit && !hit._loading) {
+          cachedMainAnalytics = hit;
+          cachedMainSamples = hit.samples || [];
+        }
+        return;
+      }
+      cachedMainAnalyticsByKey.set(reqKey, { key: reqKey, _loading: true });
+      const aq = `&account_label=${encodeURIComponent(acct)}&server_name=${encodeURIComponent(srv)}`;
+      apiFetch(`/api/character-analytics?character=${encodeURIComponent(charRec.character_name)}&days=7${aq}`)
+        .then((analytics) => {
+          const entry = {
+            key: reqKey,
+            samples: analytics.samples || [],
+            sessions: analytics.sessions || [],
+            record: analytics.record || charRec,
+          };
+          cachedMainAnalyticsByKey.set(reqKey, entry);
+          if ((recordsSelectedAccount || '계정1') === acct) {
+            cachedMainAnalytics = entry;
+            cachedMainSamples = entry.samples;
+            renderRecordsOverview();
+          }
+        })
+        .catch(() => {
+          cachedMainAnalyticsByKey.delete(reqKey);
+        });
+    }
+
+    function renderRecordsAccountSwitcher(records) {
+      const bar = $('#recordsAccountSwitcher');
+      if (!bar) return;
+      const extraAccounts = [...new Set((records || []).map((r) => r.account_label || '계정1').filter((a) => a && a !== '계정1' && a !== '계정2'))].sort();
+      const accountList = ['계정1', '계정2', ...extraAccounts];
+      if (!accountList.includes(recordsSelectedAccount)) {
+        recordsSelectedAccount = '계정1';
+      }
+      const existingBtns = [...bar.querySelectorAll('button[data-records-acct]')];
+      if (existingBtns.length !== accountList.length || existingBtns.some((b, i) => b.dataset.recordsAcct !== accountList[i])) {
+        bar.innerHTML = accountList.map((acct) => {
+          const hasRec = (records || []).some((r) => (r.account_label || '계정1') === acct);
+          return `<button class="seg-tab${acct === recordsSelectedAccount ? ' active' : ''}" type="button" data-records-acct="${escHtml(acct)}"${hasRec ? '' : ' style="opacity:0.55"'}>${escHtml(acct)}</button>`;
+        }).join('');
+      } else {
+        existingBtns.forEach((btn) => {
+          const acct = btn.dataset.recordsAcct;
+          const hasRec = (records || []).some((r) => (r.account_label || '계정1') === acct);
+          btn.classList.toggle('active', acct === recordsSelectedAccount);
+          btn.style.opacity = hasRec ? '' : '0.55';
+        });
+      }
+    }
+
+    $('#recordsAccountSwitcher')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-records-acct]');
+      if (!btn) return;
+      const nextAcct = btn.dataset.recordsAcct || '계정1';
+      if (nextAcct === recordsSelectedAccount) return;
+      recordsSelectedAccount = nextAcct;
+      const records = cachedMyRecords || [];
+      const target = records.find((r) => (r.account_label || '계정1') === nextAcct && Number(r.is_main) === 1)
+        || records.find((r) => (r.account_label || '계정1') === nextAcct);
+      if (target) ensureAccountAnalyticsLoaded(target);
+      renderRecordsOverview();
+    });
+
     function renderRecordsOverview() {
       const records = cachedMyRecords || [];
       const subs = cachedMySubChars || [];
-      const mains = ['계정1', '계정2'].map((account) => records.find((r) => (r.account_label || '계정1') === account && Number(r.is_main) === 1) || records.find((r) => (r.account_label || '계정1') === account)).filter(Boolean);
-      const main = mains.find((r) => (r.account_label || '계정1') === '계정1') || mains[0] || records[0];
+      renderRecordsAccountSwitcher(records);
+      const accountKeys = [...new Set(['계정1', '계정2', ...records.map((r) => r.account_label || '계정1')])];
+      const mains = accountKeys.map((account) => records.find((r) => (r.account_label || '계정1') === account && Number(r.is_main) === 1) || records.find((r) => (r.account_label || '계정1') === account)).filter(Boolean);
+      const selectedMain = mains.find((r) => (r.account_label || '계정1') === recordsSelectedAccount) || null;
+      const main = selectedMain || mains.find((r) => (r.account_label || '계정1') === '계정1') || mains[0] || records[0];
+      const activeAccountLabel = selectedMain ? recordsSelectedAccount : (main?.account_label || recordsSelectedAccount || '계정1');
+      const equipTitleEl = $('#recordsEquipTitle');
+      if (equipTitleEl) equipTitleEl.textContent = `⚔ ${activeAccountLabel} 대표 착용 장비`;
       const idBar = $('#recordsIdentityBar');
       const profile = $('#recordsProfileContent');
       const rankList = $('#recordsRankList');
       const equipSumEl = $('#recordsEquipSum');
       const esc = (v) => escHtml(v == null ? '-' : String(v));
+      if (!selectedMain && records.length > 0 && recordsSelectedAccount !== (main?.account_label || '계정1')) {
+        if (equipTitleEl) equipTitleEl.textContent = `⚔ ${recordsSelectedAccount} 대표 착용 장비`;
+        if (idBar) idBar.innerHTML = `<div class="empty-state">${esc(recordsSelectedAccount)}에 연동된 대표 캐릭터가 없습니다.</div>`;
+        profile.innerHTML = `<div class="empty-state">${esc(recordsSelectedAccount)} 캐릭터 기록이 없습니다.</div>`;
+        if (rankList) rankList.innerHTML = '<div class="empty-state">랭킹 정보 없음</div>';
+        if (equipSumEl) equipSumEl.textContent = '';
+        $('#recordsMainEquipment').innerHTML = `<div class="empty-state">${esc(recordsSelectedAccount)} 착용 장비 정보 없음</div>`;
+        $('#recordsActivityTimeline').innerHTML = '';
+        $('#recordsActivityHours').innerHTML = '';
+        if ($('#recordsActivitySummary')) $('#recordsActivitySummary').textContent = '';
+        return;
+      }
       if (!main) {
         if (idBar) idBar.innerHTML = '<div class="empty-state">연동된 대표 캐릭터 기록이 없습니다.</div>';
         profile.innerHTML = '<div class="empty-state">연동된 대표 캐릭터 기록이 없습니다.</div>';
@@ -5595,18 +5746,28 @@
         </div>
       `;
 
-      const rankForCurrentUser = (entries) => {
+      const rankForCurrentUser = (entries, perChar = false) => {
         const visible = (entries || []).filter((entry) => !entry.is_hidden);
+        if (perChar && main) {
+          const targetAcct = main.account_label || '계정1';
+          const targetName = String(main.character_name || '');
+          const exactIdx = visible.findIndex((entry) =>
+            String(entry.user_id) === String(currentUser?.id)
+            && (entry.account_label || '계정1') === targetAcct
+            && (!targetName || !entry.character_name || String(entry.character_name) === targetName)
+          );
+          if (exactIdx >= 0) return exactIdx + 1;
+        }
         const idx = visible.findIndex((entry) => String(entry.user_id) === String(currentUser?.id));
         return idx >= 0 ? idx + 1 : null;
       };
       const rankFields = [
-        ['👑 최고레벨', rankForCurrentUser(cachedRecordsRankings.level)],
-        ['🔥 오늘 급상승', rankForCurrentUser(cachedRecordsRankings.today_surge)],
+        ['👑 최고레벨', rankForCurrentUser(cachedRecordsRankings.level, true)],
+        ['🔥 오늘 급상승', rankForCurrentUser(cachedRecordsRankings.today_surge, true)],
         ['💀 포인트', rankForCurrentUser(cachedRecordsRankings.points)],
         ['🤝 초대 랭킹', rankForCurrentUser(cachedRecordsRankings.invites)],
         ['💳 지갑전사', rankForCurrentUser(cachedRecordsRankings.wallet)],
-        ['💰 황금고블린', rankForCurrentUser(cachedRecordsRankings.golden_goblin)],
+        ['💰 황금고블린', rankForCurrentUser(cachedRecordsRankings.golden_goblin, true)],
       ];
       if (rankList) {
         rankList.innerHTML = rankFields
@@ -5621,9 +5782,12 @@
       timeline.innerHTML = ''; hours.innerHTML = '';
       const now = Date.now();
       const mainKey = `${main.account_label || '계정1'}|${main.server_name || ''}|${main.character_name || ''}`;
-      const matchedAnalytics = cachedMainAnalytics && cachedMainAnalytics.key === mainKey ? cachedMainAnalytics : null;
+      const cachedEntry = cachedMainAnalyticsByKey.get(mainKey);
+      const matchedAnalytics = (cachedEntry && !cachedEntry._loading)
+        ? cachedEntry
+        : (cachedMainAnalytics && cachedMainAnalytics.key === mainKey ? cachedMainAnalytics : null);
       const fallbackSessions = (cachedMySessions || []).filter((x) => x.character_name === main.character_name && (x.account_label || '계정1') === (main.account_label || '계정1') && (!main.server_name || !x.server_name || x.server_name === main.server_name));
-      const activitySamples = matchedAnalytics ? matchedAnalytics.samples : (cachedMainSamples || []);
+      const activitySamples = matchedAnalytics ? matchedAnalytics.samples : [];
       const activitySessions = matchedAnalytics ? matchedAnalytics.sessions : fallbackSessions;
       const activityRecord = matchedAnalytics?.record || main;
       const activity = summarize24hActivity(activitySamples, activitySessions, activityRecord, now);
@@ -5631,13 +5795,14 @@
         summaryEl.innerHTML = `사냥터 <b style="color:var(--green-text)">${activity.huntHours}h</b> · 마을/대기 <b style="color:var(--accent-text)">${activity.townHours}h</b> · 오프라인/미수집 <b>${activity.offlineHours}h</b>`;
       }
       activity.slots.forEach((slot) => {
+        const hourText = `${String(slot.label ?? '').replace(/시+$/, '')}시`;
         const cell = document.createElement('div');
         cell.className = `records-hour ${slot.st === 'hunt' ? 'hunt' : slot.st === 'town' ? 'town' : 'off'}`;
         const kindTxt = slot.st === 'hunt' ? '사냥터' : slot.st === 'town' ? '마을/대기' : '오프라인/미수집';
-        cell.title = `${slot.label}시 · ${kindTxt} (${slot.locName})`;
+        cell.title = `${hourText} · ${kindTxt} (${slot.locName})`;
         timeline.appendChild(cell);
         const label = document.createElement('div');
-        label.textContent = `${slot.label}시`;
+        label.textContent = hourText;
         hours.appendChild(label);
       });
 
@@ -5695,10 +5860,8 @@
         </div>`;
       }).join('') : '<div class="empty-state">대표 캐릭터 외 등록된 캐릭터가 없습니다.</div>';
 
-      // Summary 1: Single stacked bar adena distribution (Account1 main / Account2 main / All Subchars + Grand Total)
+      // Summary 1: Single stacked bar adena distribution (Account mains / All Subchars + Grand Total)
       const adenaBox = $('#recordsAdenaSummary');
-      const main1 = mains.find((r) => (r.account_label || '계정1') === '계정1') || null;
-      const main2 = mains.find((r) => (r.account_label || '계정1') === '계정2') || null;
       const mainVal = (r) => {
         if (!r) return 0;
         const inv = r.inven_adena != null ? Number(r.inven_adena) : null;
@@ -5706,15 +5869,30 @@
         if (inv != null || wh != null) return (inv || 0) + (wh || 0);
         return Number(r.total_adena || 0);
       };
-      const c1Val = mainVal(main1);
-      const c2Val = mainVal(main2);
+      const adenaPalette = ['#4ade80', '#fbbf24', '#c084fc', '#fb7185', '#2dd4bf', '#f97316'];
+      const adenaAcctLabels = [...new Set(['계정1', '계정2', ...mains.map((r) => r.account_label || '계정1')])].sort((a, b) => {
+        const ma = String(a).match(/^계정(\d+)$/);
+        const mb = String(b).match(/^계정(\d+)$/);
+        if (ma && mb) return Number(ma[1]) - Number(mb[1]);
+        return String(a).localeCompare(String(b), 'ko');
+      });
+      const mainSegs = adenaAcctLabels.map((label, idx) => {
+        const m = mains.find((r) => (r.account_label || '계정1') === label) || null;
+        return {
+          label: `${label} 대표 합`,
+          sub: m ? `인벤 ${fmtNum(m.inven_adena)} + 창고 ${fmtNum(m.warehouse_adena)}` : '미연동',
+          value: mainVal(m),
+          color: adenaPalette[idx % adenaPalette.length],
+          hasData: Boolean(m),
+        };
+      });
+      const allMainsVal = mainSegs.reduce((v, s) => v + s.value, 0);
       const otherRecsVal = records.filter((r) => !mains.includes(r)).reduce((v, r) => v + Number(r.total_adena || 0), 0);
       const subOnlyVal = subs.filter((sc) => !records.some((r) => r.character_name === sc.character_name && (r.account_label || '계정1') === (sc.account_label || '계정1'))).reduce((v, sc) => v + Number(sc.adena || 0), 0);
       const subAllVal = otherRecsVal + subOnlyVal;
-      const grandTotal = c1Val + c2Val + subAllVal;
+      const grandTotal = allMainsVal + subAllVal;
       const segments = [
-        { label: '계정1 대표 합', sub: main1 ? `인벤 ${fmtNum(main1.inven_adena)} + 창고 ${fmtNum(main1.warehouse_adena)}` : '미연동', value: c1Val, color: '#4ade80', hasData: Boolean(main1) },
-        { label: '계정2 대표 합', sub: main2 ? `인벤 ${fmtNum(main2.inven_adena)} + 창고 ${fmtNum(main2.warehouse_adena)}` : '미연동', value: c2Val, color: '#fbbf24', hasData: Boolean(main2) },
+        ...mainSegs,
         { label: '부캐 전체 합', sub: '계정 내 기타 · 부캐 보유', value: subAllVal, color: '#60a5fa', hasData: subAllVal > 0 || subs.length > 0 },
       ];
       adenaBox.innerHTML = grandTotal > 0 ? `
@@ -5821,6 +5999,7 @@
         };
         cachedMainSamples = [];
         cachedMainAnalytics = null;
+        cachedMainAnalyticsByKey.clear();
 
         updateMyKpis();
         renderRecordsOverview();
@@ -5831,25 +6010,14 @@
         buildDailyRows($('#myDailyBody'), cachedMyDaily, false, loadMyDashboard);
         buildSessionRows($('#mySessionsBody'), cachedMySessions, false, loadMyDashboard);
 
-        const mainChar = cachedMyRecords.find((r) => (r.account_label || '계정1') === '계정1' && Number(r.is_main) === 1)
+        const mainChar = cachedMyRecords.find((r) => (r.account_label || '계정1') === recordsSelectedAccount && Number(r.is_main) === 1)
+          || cachedMyRecords.find((r) => (r.account_label || '계정1') === recordsSelectedAccount)
+          || cachedMyRecords.find((r) => (r.account_label || '계정1') === '계정1' && Number(r.is_main) === 1)
           || cachedMyRecords.find((r) => (r.account_label || '계정1') === '계정1')
           || cachedMyRecords.find((r) => Number(r.is_main) === 1)
           || cachedMyRecords[0];
         if (mainChar && mainChar.character_name) {
-          const reqKey = `${mainChar.account_label || '계정1'}|${mainChar.server_name || ''}|${mainChar.character_name || ''}`;
-          const aq = `&account_label=${encodeURIComponent(mainChar.account_label || '계정1')}&server_name=${encodeURIComponent(mainChar.server_name || '')}`;
-          apiFetch(`/api/character-analytics?character=${encodeURIComponent(mainChar.character_name)}&days=7${aq}`)
-            .then((analytics) => {
-              cachedMainSamples = analytics.samples || [];
-              cachedMainAnalytics = {
-                key: reqKey,
-                samples: analytics.samples || [],
-                sessions: analytics.sessions || [],
-                record: analytics.record || mainChar,
-              };
-              renderRecordsOverview();
-            })
-            .catch(() => {});
+          ensureAccountAnalyticsLoaded(mainChar);
         }
       } catch (err) {
         showBanner('globalAlert', err.message, 'error');
@@ -6043,6 +6211,7 @@
         rankingPublic = Boolean(usersData.rankingPublic);
         updateAdminRankingBtn();
         renderAdminSyncInterval(Number(usersData.syncIntervalMin) || 30, Boolean(usersData.supabaseEnabled));
+        renderAdminMaxAccounts(Number(usersData.maxAccountsPerUser) || 6);
         cachedAdminUsers = usersData.users || [];
         cachedAdminRecords = recData.records || [];
         cachedAdminDaily = dailyData.summaries || [];
@@ -6256,6 +6425,7 @@
 
     function renderAdminSyncInterval(minutes, supabaseEnabled = currentSupabaseEnabled) {
       currentSyncIntervalMin = [10, 20, 30, 60].includes(Number(minutes)) ? Number(minutes) : 30;
+      window.__CIRCUS_SYNC_INTERVAL_MIN = currentSyncIntervalMin;
       currentSupabaseEnabled = Boolean(supabaseEnabled);
       const bar = $('#adminSyncIntervalBar');
       if (bar) {
@@ -6288,6 +6458,47 @@
           });
           renderAdminSyncInterval(res.syncIntervalMin ?? nextMin, currentSupabaseEnabled);
           showBanner('globalAlert', `수집기 자동 전송 주기를 ${res.syncIntervalMin ?? nextMin}분으로 변경했습니다. 다음 동기화부터 자동 적용됩니다.`, 'success');
+        } catch (err) {
+          showBanner('globalAlert', err.message, 'error');
+        } finally {
+          buttons.forEach((b) => { b.disabled = false; });
+        }
+      });
+    }
+
+    let currentMaxAccountsPerUser = 6;
+
+    function renderAdminMaxAccounts(maxAccounts) {
+      currentMaxAccountsPerUser = [2, 3, 4, 5, 6].includes(Number(maxAccounts)) ? Number(maxAccounts) : 6;
+      const bar = $('#adminMaxAccountsBar');
+      if (bar) {
+        bar.querySelectorAll('button[data-max-accounts]').forEach((btn) => {
+          const v = Number(btn.getAttribute('data-max-accounts'));
+          btn.classList.toggle('active', v === currentMaxAccountsPerUser);
+        });
+      }
+      const hint = $('#adminMaxAccountsHint');
+      if (hint) {
+        hint.textContent = `현재 회원당 최대 ${currentMaxAccountsPerUser}개 계정 연동 허용 (계정1 ~ 계정${currentMaxAccountsPerUser}) · 랭킹은 각 부문별 유저당 최고점수 상위 2개만 반영`;
+      }
+    }
+
+    const adminMaxAccountsBar = $('#adminMaxAccountsBar');
+    if (adminMaxAccountsBar) {
+      adminMaxAccountsBar.addEventListener('click', async (e) => {
+        const btn = e.target.closest('button[data-max-accounts]');
+        if (!btn) return;
+        const nextMax = Number(btn.getAttribute('data-max-accounts'));
+        if (![2, 3, 4, 5, 6].includes(nextMax) || nextMax === currentMaxAccountsPerUser) return;
+        const buttons = adminMaxAccountsBar.querySelectorAll('button[data-max-accounts]');
+        buttons.forEach((b) => { b.disabled = true; });
+        try {
+          const res = await apiFetch('/api/admin/settings', {
+            method: 'POST',
+            body: JSON.stringify({ maxAccountsPerUser: nextMax }),
+          });
+          renderAdminMaxAccounts(res.maxAccountsPerUser ?? nextMax);
+          showBanner('globalAlert', `회원당 최대 연동 계정 수를 ${res.maxAccountsPerUser ?? nextMax}개(계정1~계정${res.maxAccountsPerUser ?? nextMax})로 변경했습니다.`, 'success');
         } catch (err) {
           showBanner('globalAlert', err.message, 'error');
         } finally {

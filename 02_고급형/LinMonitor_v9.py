@@ -1551,16 +1551,47 @@ class GameLogManager:
             messagebox.showinfo('대시보드',
                 '브라우저를 열지 못했습니다.\n직접 접속: http://127.0.0.1:%d' % self.ACCOUNTS[key]['port'])
 
-    def shutdown_all(self):
-        """Detach this LinMonitor UI without terminating shared GameLog workers.
+    def has_running_workers(self):
+        running = []
+        for key in tuple(self.ACCOUNTS.keys()):
+            with self.lock:
+                p = self.workers.get(key)
+            if (p is not None and p.poll() is None) or key in self.starting:
+                running.append(key)
+                continue
+            try:
+                if self.process_manager.probe(key, timeout=0.5) is not None:
+                    running.append(key)
+            except Exception:
+                pass
+        return running
 
-        Each GameLog account worker is an independent tray service. Its own tray
-        menu or the explicit per-account stop action controls its lifetime.
-        """
+    def shutdown_all(self, stop_workers=False, timeout_sec=8.0):
+        """Stop polling and optionally terminate running GameLog account workers."""
         self.stop_evt.set()
         self.poll_wake_evt.set()
+        if stop_workers:
+            threads = []
+            for key in tuple(self.ACCOUNTS.keys()):
+                with self.lock:
+                    proc = self.workers.pop(key, None)
+                if proc is None and key not in self.starting:
+                    try:
+                        if self.process_manager.probe(key, timeout=0.5) is None:
+                            continue
+                    except Exception:
+                        continue
+                def _stop_one(k=key, p=proc):
+                    try:
+                        self.process_manager.shutdown_worker(k, process=p, timeout_sec=timeout_sec, force_pid=True)
+                    except Exception:
+                        pass
+                t = threading.Thread(target=_stop_one, daemon=True)
+                t.start()
+                threads.append(t)
+            for t in threads:
+                t.join(timeout=timeout_sec + 2.5)
         self.attached_accounts.clear()
-        # Do not terminate self.workers here: the basic UI may still be attached.
         self.workers.clear()
 
 
@@ -1704,6 +1735,8 @@ class LineageMonitorApp:
         self.root.after(1000, self._source_status_tick)
         self.root.after(500, self._init_gamelog_manager)
         self.root.after(1500, self._init_homepage_sync)
+        if os.name == "nt":
+            self.root.after(800, self._maybe_prompt_desktop_shortcut)
 
     # ───────── 설정 저장 / 불러오기 ─────────
     def load_config(self):
@@ -1717,6 +1750,103 @@ class LineageMonitorApp:
                     self.config.update(saved)
             except Exception as exc:
                 _log("load_config: " + repr(exc))
+
+    def _maybe_prompt_desktop_shortcut(self):
+        if os.name != "nt":
+            return
+        try:
+            is_frozen = bool(getattr(sys, "frozen", False))
+            if is_frozen:
+                target = os.path.abspath(sys.executable)
+                workdir = os.path.dirname(target)
+            else:
+                workdir = BASE_DIR
+                bat = os.path.join(BASE_DIR, "RUN_LinMonitor_v9.bat")
+                target = bat if os.path.exists(bat) else os.path.abspath(sys.executable)
+            low = target.lower().replace("/", "\\")
+            if any(tok in low for tok in ("\\appdata\\local\\temp\\temp", "\\temp\\rar$", "\\temp\\7z", "\\temp\\wz")):
+                messagebox.showwarning(
+                    "압축 해제 필요",
+                    "ZIP 압축 창 안에서 바로 실행된 것으로 보입니다.\n"
+                    "반드시 폴더에 압축을 완전히 푼 뒤 실행해 주세요.",
+                )
+                return
+            if self.config.get("shortcut_prompted"):
+                return
+            shortcut_name = "린클 서커스단 고급형"
+            desktop = None
+            try:
+                import win32com.client  # type: ignore
+                desktop = str(win32com.client.Dispatch("WScript.Shell").SpecialFolders("Desktop") or "").strip()
+            except Exception:
+                pass
+            if not desktop:
+                try:
+                    desktop = subprocess.check_output(
+                        ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command",
+                         "[Environment]::GetFolderPath('Desktop')"],
+                        stderr=subprocess.DEVNULL,
+                        timeout=4.0,
+                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                    ).decode("utf-8", errors="ignore").strip()
+                except Exception:
+                    desktop = os.path.join(os.path.expanduser("~"), "Desktop")
+            if not desktop or not os.path.isdir(desktop):
+                return
+            lnk_path = os.path.join(desktop, f"{shortcut_name}.lnk")
+            if os.path.exists(lnk_path):
+                self.config["shortcut_prompted"] = True
+                self.save_config()
+                return
+            ans = messagebox.askyesno(
+                "바탕화면 바로가기",
+                "바탕화면에 바로가기를 만들까요?\n\n"
+                "(실행 파일만 따로 빼면 오류가 나므로 바로가기를 권장합니다.\n"
+                "이 안내는 처음 한 번만 표시됩니다.)",
+            )
+            self.config["shortcut_prompted"] = True
+            self.save_config()
+            if not ans:
+                return
+            created = False
+            try:
+                import win32com.client  # type: ignore
+                sc = win32com.client.Dispatch("WScript.Shell").CreateShortcut(lnk_path)
+                sc.TargetPath = target
+                sc.WorkingDirectory = workdir
+                sc.Description = "린클 서커스단 고급형 (LinMonitor)"
+                if target.lower().endswith(".exe"):
+                    sc.IconLocation = f"{target},0"
+                sc.save()
+                created = os.path.exists(lnk_path)
+            except Exception:
+                pass
+            if not created:
+                env = dict(os.environ)
+                env["LNK_PATH"] = lnk_path
+                env["LNK_TARGET"] = target
+                env["LNK_WORKDIR"] = workdir
+                env["LNK_DESC"] = "린클 서커스단 고급형 (LinMonitor)"
+                ps_script = (
+                    "$ws = New-Object -ComObject WScript.Shell; "
+                    "$sc = $ws.CreateShortcut($env:LNK_PATH); "
+                    "$sc.TargetPath = $env:LNK_TARGET; "
+                    "$sc.WorkingDirectory = $env:LNK_WORKDIR; "
+                    "$sc.Description = $env:LNK_DESC; "
+                    "if ($env:LNK_TARGET.ToLower().EndsWith('.exe')) { $sc.IconLocation = $env:LNK_TARGET + ',0' }; "
+                    "$sc.Save()"
+                )
+                subprocess.run(
+                    ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_script],
+                    env=env,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=8.0,
+                    check=False,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+        except Exception as exc:
+            _log("desktop shortcut prompt: " + repr(exc))
 
     def _cfg_set(self, key, getter):
         # 입력칸 하나가 잘못돼도 나머지 설정은 저장되도록 항목별로 처리
@@ -2087,18 +2217,15 @@ class LineageMonitorApp:
 
     # ───────── 종료 / 오류 처리 ─────────
     def _on_settings_close(self):
-        if not self.monitor_win.winfo_viewable():
-            if messagebox.askyesno("종료", "감시 현황 창도 숨겨져 있습니다.\n프로그램을 종료할까요?"):
-                self.quit_app()
-            return
+        # 설정 창 X 버튼은 항상 설정 창만 닫기(숨김) 처리
         self.hide_settings_window()
 
     def _on_monitor_close(self):
-        if not self.root.winfo_viewable():
-            if messagebox.askyesno("종료", "설정 창도 숨겨져 있습니다.\n프로그램을 종료할까요?"):
-                self.quit_app()
-            return
-        self.monitor_win.withdraw()
+        # 모니터 창 X 버튼이 프로그램 전체 종료를 담당
+        if self.gamelog and self.gamelog.has_running_workers():
+            self.quit_app()
+        elif messagebox.askyesno("종료", "프로그램을 종료할까요?"):
+            self.quit_app(stop_workers=False)
 
 
     # ───────── GameLog 통합 (v9) ─────────
@@ -2244,7 +2371,31 @@ class LineageMonitorApp:
         if not enabled:
             self.homepage_status_label.config(text="○ 자동 sync 비활성화", fg="#6c757d")
         else:
-            self.homepage_status_label.config(text="○ 자동 sync 활성화 (10분마다)", fg="#198754")
+            self.homepage_status_label.config(text="○ 자동 sync 활성화", fg="#198754")
+
+    def _on_homepage_slot_changed(self, which: int):
+        opts = ("계정1", "계정2", "계정3", "계정4", "계정5", "계정6")
+        v1 = self.homepage_slot1_var.get().strip()
+        v2 = self.homepage_slot2_var.get().strip()
+        if v1 not in opts:
+            v1 = "계정1"
+        if v2 not in opts:
+            v2 = "계정2"
+        if v1 == v2:
+            if which == 1:
+                prev = getattr(self, "_prev_hp_slot1", "계정1")
+                v2 = prev if prev != v1 and prev in opts else next(x for x in opts if x != v1)
+                self.homepage_slot2_var.set(v2)
+            else:
+                prev = getattr(self, "_prev_hp_slot2", "계정2")
+                v1 = prev if prev != v2 and prev in opts else next(x for x in opts if x != v2)
+                self.homepage_slot1_var.set(v1)
+        self._prev_hp_slot1 = v1
+        self._prev_hp_slot2 = v2
+        self.config["homepage_slot1_label"] = v1
+        self.config["homepage_slot2_label"] = v2
+        self.save_config()
+        self.homepage_status_label.config(text=f"○ 전송 계정 저장: 슬롯1→{v1}, 슬롯2→{v2}", fg="#198754")
 
     def _manual_sync_homepage(self):
         if self.homepage_sync is None:
@@ -2276,17 +2427,22 @@ class LineageMonitorApp:
     def _homepage_extra_payload(self, payload):
         """공통 GameLog payload에 LinMonitor의 일일 감시 집계를 보강한다."""
         try:
-            from character_identity import character_uid, normalize_account_label
+            from character_identity import ALLOWED_ACCOUNT_LABELS, character_uid, normalize_account_label
         except Exception:
+            ALLOWED_ACCOUNT_LABELS = ("계정1", "계정2", "계정3", "계정4", "계정5", "계정6")
             character_uid = lambda account, server, cid=None, name=None: ""
-            normalize_account_label = lambda value, default="계정1": value if value in ("계정1", "계정2") else default
+            normalize_account_label = lambda value, default="계정1": value if value in ALLOWED_ACCOUNT_LABELS else default
         advanced = []
         stats_by_account = {}
         for char in payload.get("characters", []):
             account_label = normalize_account_label(char.get("account_label"), default="")
-            if account_label not in ("계정1", "계정2"):
+            if account_label not in ALLOWED_ACCOUNT_LABELS:
                 continue
-            character_stats = self._get_character_stats_for_payload(char)
+            local_label = str(char.get("_local_account_label") or account_label).strip()
+            if local_label not in ("계정1", "계정2"):
+                local_label = "계정1" if account_label == self.config.get("homepage_slot1_label", "계정1") else ("계정2" if account_label == self.config.get("homepage_slot2_label", "계정2") else "계정1")
+            lookup_char = dict(char, account_label=local_label)
+            character_stats = self._get_character_stats_for_payload(lookup_char)
             if not character_stats:
                 char.update({"advanced_monitor_present": False})
                 continue
@@ -2297,7 +2453,7 @@ class LineageMonitorApp:
             alarm_count = sum(int(x.get("alarm_count", 0) or 0) for x in character_stats.values())
             disconnect_count = sum(int(x.get("disconnect_count", 0) or 0) for x in character_stats.values())
             stats = {
-                "monitor_state": self._compute_monitor_state(account_label),
+                "monitor_state": self._compute_monitor_state(local_label),
                 "min_hp_pct": min(hp_values) if hp_values else None,
                 "min_mp_pct": min(mp_values) if mp_values else None,
                 "pet_min_hp_pct": character_stats.get("pet", {}).get("min_pct"),
@@ -2673,7 +2829,25 @@ class LineageMonitorApp:
         except Exception:
             pass
 
-    def quit_app(self):
+    def quit_app(self, stop_workers=None):
+        if stop_workers is None and self.gamelog:
+            try:
+                running = self.gamelog.has_running_workers()
+            except Exception:
+                running = []
+            if running:
+                choice = messagebox.askyesnocancel(
+                    "종료",
+                    "실행 중인 GameLog 수집기가 있습니다.\n수집기도 함께 종료할까요?\n\n"
+                    "· 예: 수집기까지 모두 종료\n"
+                    "· 아니오: 감시 UI만 종료 (수집 유지)\n"
+                    "· 취소: 종료 취소",
+                )
+                if choice is None:
+                    return False
+                stop_workers = bool(choice)
+            else:
+                stop_workers = False
         # 종료 직전 마지막 집계를 강제 저장해 주기 저장 간격의 유실을 방지한다.
         try:
             self._persist_monitor_stats(force=True)
@@ -2682,7 +2856,7 @@ class LineageMonitorApp:
         self.is_running = False
         if self.gamelog:
             try:
-                self.gamelog.shutdown_all()
+                self.gamelog.shutdown_all(stop_workers=bool(stop_workers))
             except Exception:
                 pass
         if self.homepage_sync:
@@ -2880,10 +3054,33 @@ class LineageMonitorApp:
         tk.Entry(token_row, textvariable=self.homepage_token_var, show="*", width=36, font=("맑은 고딕", 8)).pack(side="left", padx=3, fill="x", expand=True)
         tk.Button(token_row, text="저장", width=6, font=("맑은 고딕", 8), command=self._save_homepage_token).pack(side="left", padx=1)
 
+        slot_opts = ("계정1", "계정2", "계정3", "계정4", "계정5", "계정6")
+        s1_init = str(self.config.get("homepage_slot1_label") or "계정1").strip()
+        if s1_init not in slot_opts:
+            s1_init = "계정1"
+        s2_init = str(self.config.get("homepage_slot2_label") or "계정2").strip()
+        if s2_init not in slot_opts or s2_init == s1_init:
+            s2_init = next(x for x in slot_opts if x != s1_init)
+        self._prev_hp_slot1 = s1_init
+        self._prev_hp_slot2 = s2_init
+        slot_row = tk.Frame(homepage_frame)
+        slot_row.pack(fill="x", pady=1)
+        tk.Label(slot_row, text="전송:", font=("맑은 고딕", 8), width=5, anchor="w").pack(side="left")
+        tk.Label(slot_row, text="슬롯1", font=("맑은 고딕", 8), fg="gray").pack(side="left", padx=(3, 2))
+        self.homepage_slot1_var = tk.StringVar(value=s1_init)
+        cb1 = ttk.Combobox(slot_row, textvariable=self.homepage_slot1_var, values=slot_opts, width=6, state="readonly", font=("맑은 고딕", 8))
+        cb1.pack(side="left", padx=(0, 8))
+        cb1.bind("<<ComboboxSelected>>", lambda _e: self._on_homepage_slot_changed(1))
+        tk.Label(slot_row, text="슬롯2", font=("맑은 고딕", 8), fg="gray").pack(side="left", padx=(0, 2))
+        self.homepage_slot2_var = tk.StringVar(value=s2_init)
+        cb2 = ttk.Combobox(slot_row, textvariable=self.homepage_slot2_var, values=slot_opts, width=6, state="readonly", font=("맑은 고딕", 8))
+        cb2.pack(side="left")
+        cb2.bind("<<ComboboxSelected>>", lambda _e: self._on_homepage_slot_changed(2))
+
         auto_row = tk.Frame(homepage_frame)
         auto_row.pack(fill="x", pady=1)
         self.homepage_auto_var = tk.BooleanVar(value=bool(self.config.get("homepage_auto_sync", False)))
-        tk.Checkbutton(auto_row, text="30분마다 자동 sync", variable=self.homepage_auto_var,
+        tk.Checkbutton(auto_row, text="자동 sync (원격 주기 적용)", variable=self.homepage_auto_var,
                        font=("맑은 고딕", 8), command=self._toggle_homepage_auto).pack(side="left")
         tk.Button(auto_row, text="지금 sync", width=10, font=("맑은 고딕", 8, "bold"),
                   bg="#d1e7dd", command=self._manual_sync_homepage).pack(side="left", padx=6)

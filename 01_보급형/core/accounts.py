@@ -218,16 +218,33 @@ class AccountWorkerManager:
                 pass
         return bool(result.get("closed"))
 
-    def shutdown_all(self, graceful: bool = True):
-        """Stop this product's status watcher, not the shared GameLog workers.
-
-        GameLog is now a sibling shared service. Closing the basic UI must not
-        shut down workers that the advanced UI (or the user) may still be using.
-        An account can still be stopped explicitly with shutdown_account().
-        """
+    def shutdown_all(self, graceful: bool = True, stop_workers: bool = False, timeout_sec: float = 8.0):
+        """Stop status polling, and when stop_workers=True shut down account workers cleanly."""
         self.stop_polling()
-        # Worker processes intentionally remain alive as independent tray services.
-        return
+        if not stop_workers:
+            return
+        threads = []
+        effective_timeout = timeout_sec if graceful else 2.0
+        for key in tuple(self.accounts.keys()):
+            with self.lock:
+                proc = self.workers.pop(key, None)
+            snap = self.get_snapshot(key)
+            if proc is None and not snap.get("health") and key not in self.starting:
+                if self.process_manager.probe(key, timeout=0.5) is None:
+                    continue
+            def _stop_one(k=key, p=proc):
+                try:
+                    self.process_manager.shutdown_worker(k, process=p, timeout_sec=effective_timeout, force_pid=True)
+                except Exception:
+                    pass
+                with self.state_lock:
+                    self.snapshots[k] = {"health": None, "status": None, "analytics": None}
+            t = threading.Thread(target=_stop_one, daemon=True, name=f"std-stop-{key}")
+            t.start()
+            threads.append(t)
+        for t in threads:
+            t.join(timeout=effective_timeout + 2.5)
+        self.wake_evt.set()
 
     def open_dashboard(self, key: str):
         port = self.accounts[key]["port"]

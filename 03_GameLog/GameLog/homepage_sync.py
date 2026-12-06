@@ -15,11 +15,12 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 try:
-    from character_identity import character_uid, normalize_account_label
+    from character_identity import ALLOWED_ACCOUNT_LABELS, character_uid, normalize_account_label
 except Exception:
+    ALLOWED_ACCOUNT_LABELS = ("계정1", "계정2", "계정3", "계정4", "계정5", "계정6")
     def normalize_account_label(value, default="계정1"):
         raw = str(value or "").strip()
-        return raw if raw in ("계정1", "계정2") else default
+        return raw if raw in ALLOWED_ACCOUNT_LABELS else default
     def character_uid(account_label, server_name, character_id=None, character_name=None):
         import hashlib, json
         raw = json.dumps([normalize_account_label(account_label), str(server_name or "").strip(), str(character_id or "").strip() or str(character_name or "").strip()], ensure_ascii=False, separators=(",", ":"))
@@ -155,6 +156,21 @@ class HomepageSyncService:
 
     def get_token(self) -> str:
         return str(self.config.get("homepage_upload_token") or "").strip()
+
+    def get_slot_account_label(self, slot_key: str) -> str:
+        """로컬 슬롯(1/2)을 서버 전송용 계정 라벨(계정1~계정6)로 매핑한다."""
+        key = "2" if str(slot_key) == "2" else "1"
+        raw1 = self.config.get("homepage_slot1_label")
+        raw2 = self.config.get("homepage_slot2_label")
+        lbl1 = normalize_account_label(raw1, default="계정1")
+        if lbl1 not in ALLOWED_ACCOUNT_LABELS:
+            lbl1 = "계정1"
+        lbl2 = normalize_account_label(raw2, default="계정2")
+        if lbl2 not in ALLOWED_ACCOUNT_LABELS:
+            lbl2 = "계정2"
+        if lbl2 == lbl1:
+            lbl2 = next((a for a in ALLOWED_ACCOUNT_LABELS if a != lbl1), "계정2")
+        return lbl1 if key == "1" else lbl2
 
     def is_auto_enabled(self) -> bool:
         return bool(self.config.get("homepage_auto_sync", True))
@@ -598,7 +614,7 @@ class HomepageSyncService:
             latest = data.get("latest") or {}
             cs = data.get("character_summary") or {}
             ext = data.get("extended") or {}
-            acc_label = normalize_account_label(acc["account_label"])
+            acc_label = self.get_slot_account_label(acc["key"])
             char_name = (
                 self._pick(latest.get("character_name"), cs.get("character_name"), ext.get("character_name"))
                 or f"계정{acc_label}"
@@ -669,6 +685,7 @@ class HomepageSyncService:
                 "character_id": character_id,
                 "character_name": char_name,
                 "account_label": acc_label,
+                "_local_account_label": acc["account_label"],
                 "is_main": acc["is_main"],
                 "server_name": server_name,
                 "guild_name": guild_name,
@@ -1014,6 +1031,9 @@ class HomepageSyncService:
                     payload.update(extra)
             except Exception as exc:
                 self._emit_status(f"◐ 고급 감시 통계 제외 후 기본 데이터 전송: {type(exc).__name__}", "#b07820", True)
+        for ch_row in payload.get("characters", []):
+            if isinstance(ch_row, dict):
+                ch_row.pop("_local_account_label", None)
         return payload, ""
 
     def _acquire_process_lock(self):
@@ -1140,7 +1160,9 @@ class HomepageSyncService:
             now_hm = datetime.now().strftime("%H:%M:%S")
             if ok:
                 interval_note = f" · 전송주기 {self._remote_sync_interval_min}분 적용" if interval_changed and self._remote_sync_interval_min else ""
-                res = f"성공 ({now_hm}): {exp_txt + ' · ' if exp_txt else ''}{msg}{interval_note}"
+                skipped = (resp_body or {}).get("skipped_accounts") if isinstance(resp_body, dict) else None
+                skip_note = f" · 상한 초과 제외({','.join(str(x) for x in skipped)})" if isinstance(skipped, list) and skipped else ""
+                res = f"성공 ({now_hm}): {exp_txt + ' · ' if exp_txt else ''}{msg}{interval_note}{skip_note}"
                 self._emit_status(f"● {res}", "#198754", False)
             else:
                 res = f"실패 ({now_hm}): {msg}"

@@ -16,10 +16,17 @@ const plain = (v) => JSON.parse(JSON.stringify(v));
 const NOW = Date.parse('2026-11-30T12:00:00.000Z');
 const minsAgo = (m) => new Date(NOW - m * 60000).toISOString();
 
-test('접속 상태: 최신 값일 때만 접속 중, 오래되면 단정하지 않는다', () => {
+test('접속 상태: 전송 주기 + 15분 이내만 접속 중, 오래되면 단정하지 않는다', () => {
   assert.equal(u.onlineState({ is_online: 1, updated_at: minsAgo(3) }, NOW).kind, 'online');
+  assert.equal(u.onlineState({ is_online: 1, updated_at: minsAgo(45) }, NOW).kind, 'online');
+  assert.equal(u.onlineState({ is_online: 1, updated_at: minsAgo(46) }, NOW).kind, 'stale');
+  sandbox.window.__CIRCUS_SYNC_INTERVAL_MIN = 10;
   assert.equal(u.onlineState({ is_online: 1, updated_at: minsAgo(25) }, NOW).kind, 'online');
   assert.equal(u.onlineState({ is_online: 1, updated_at: minsAgo(26) }, NOW).kind, 'stale');
+  sandbox.window.__CIRCUS_SYNC_INTERVAL_MIN = 60;
+  assert.equal(u.onlineState({ is_online: 1, updated_at: minsAgo(75) }, NOW).kind, 'online');
+  assert.equal(u.onlineState({ is_online: 1, updated_at: minsAgo(76) }, NOW).kind, 'stale');
+  delete sandbox.window.__CIRCUS_SYNC_INTERVAL_MIN;
   assert.equal(u.onlineState({ is_online: 0, updated_at: minsAgo(3) }, NOW).kind, 'offline');
   assert.equal(u.onlineState({ is_online: null, updated_at: minsAgo(3) }, NOW).kind, 'unknown');
   assert.equal(u.onlineState({ updated_at: minsAgo(3) }, NOW).kind, 'unknown');

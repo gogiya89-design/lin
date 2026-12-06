@@ -160,7 +160,15 @@ def verify_and_package():
     if leaked:
         raise RuntimeError(f"배포 폴더에 원본 .py 파일이 남아 있습니다: {leaked}")
 
-    (RELEASE_DIR / "사용법_필독.txt").write_text(USER_GUIDE_TXT, encoding="utf-8")
+    std_guide_src = STD_DIR / "배포용 보급형 사용법.txt"
+    if std_guide_src.exists():
+        shutil.copy2(std_guide_src, RELEASE_DIR / "배포용 보급형 사용법.txt")
+    else:
+        (RELEASE_DIR / "배포용 보급형 사용법.txt").write_text(USER_GUIDE_TXT, encoding="utf-8")
+
+    common_guide_src = REPO_ROOT / "공용 사용안내.txt"
+    if common_guide_src.exists():
+        shutil.copy2(common_guide_src, RELEASE_DIR / "공용 사용안내.txt")
 
     with zipfile.ZipFile(RELEASE_ZIP, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
         for file_path in sorted(RELEASE_DIR.rglob("*")):

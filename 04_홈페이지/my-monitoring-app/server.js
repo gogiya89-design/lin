@@ -100,7 +100,6 @@ applySchemaIdempotently(sqliteDb, schemaSql);
 const db = createNodeD1Adapter(sqliteDb);
 const indexHtml = fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8');
 const phase2Js = fs.readFileSync(path.join(__dirname, 'public', 'phase2.js'), 'utf8');
-const proposalHtml = fs.readFileSync(path.join(__dirname, 'public', 'records_layout_proposal.html'), 'utf8');
 
 const app = new Hono();
 
@@ -116,18 +115,6 @@ app.get('/phase2.js', (c) => {
   c.header('Content-Type', 'application/javascript; charset=utf-8');
   c.header('Cache-Control', 'no-store');
   return c.body(phase2Js);
-});
-
-app.get('/preview', (c) => {
-  c.header('X-Robots-Tag', 'noindex, nofollow');
-  c.header('Cache-Control', 'no-store');
-  return c.html(proposalHtml);
-});
-
-app.get('/records_layout_proposal.html', (c) => {
-  c.header('X-Robots-Tag', 'noindex, nofollow');
-  c.header('Cache-Control', 'no-store');
-  return c.html(proposalHtml);
 });
 
 // Any path serves the private login gate SPA

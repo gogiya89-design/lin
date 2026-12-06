@@ -62,17 +62,28 @@ test('통합 상태 판정(LinStatus)은 4단계 접속·확인 지연·사냥/�
   assert.equal(town.activityKind, 'rest');
   assert.equal(town.locBadgeText, '🏠 기란 마을');
 
-  // 25~55분 -> stale (확인 지연)
-  const stale = L.evaluateCharacterActivityState({
+  // 기본 30분 주기 기준 30분 경과 -> 여전히 online (30 + 15 = 45분 이내)
+  const stillOnline = L.evaluateCharacterActivityState({
     character_name: '국민의힘',
     is_online: 1,
     current_location: '용의 계곡',
     exp_per_hour: 12000,
     updated_at: ago(30),
   }, [], NOW);
+  assert.equal(stillOnline.kind, 'online');
+  assert.equal(stillOnline.activityKind, 'hunt');
+
+  // 45~75분 -> stale (확인 지연)
+  const stale = L.evaluateCharacterActivityState({
+    character_name: '국민의힘',
+    is_online: 1,
+    current_location: '용의 계곡',
+    exp_per_hour: 12000,
+    updated_at: ago(50),
+  }, [], NOW);
   assert.equal(stale.kind, 'stale');
   assert.equal(stale.dotClass, 'is-stale');
-  assert.equal(stale.onlineLabel, '확인 지연 (30분 전)');
+  assert.equal(stale.onlineLabel, '확인 지연 (50분 전)');
   assert.doesNotMatch(stale.locBadgeText, /^⚔ 사냥중/);
 
   // 55분 초과 (확인 지연 + 30분) -> 오프라인 / 미수집 (회색)
