@@ -1,0 +1,60 @@
+{
+  "manifest_version": 3,
+  "name": "린클 서커스단 보급형 수집기",
+  "version": "1.0.0",
+  "description": "PlayNC 리니지 클래식 캐릭터 정보를 10분마다 자동 수집해 서커스단 홈페이지로 묶음 전송하는 경량 수집기입니다. (버프 타이머 · 원격 전송주기 지원)",
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "린클 서커스단 수집기",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "permissions": [
+    "storage",
+    "alarms",
+    "tabs",
+    "notifications",
+    "offscreen"
+  ],
+  "host_permissions": [
+    "https://lineageclassic.plaync.com/*",
+    "https://*.plaync.com/*",
+    "https://lin.pierrot.workers.dev/*"
+  ],
+  "optional_host_permissions": [
+    "https://*/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://lineageclassic.plaync.com/*"
+      ],
+      "js": [
+        "page_hook.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://lineageclassic.plaync.com/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_start"
+    }
+  ]
+}

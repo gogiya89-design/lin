@@ -1,0 +1,361 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <title>린클 서커스단 보급형 수집기</title>
+  <style>
+    :root {
+      --bg: #0b111a;
+      --surface: #131c29;
+      --surface-alt: #182334;
+      --border: rgba(148, 163, 184, 0.2);
+      --border-strong: rgba(148, 163, 184, 0.36);
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #d97706;
+      --accent-hover: #b45309;
+      --accent-text: #fbbf24;
+      --green: #16a34a;
+      --green-text: #4ade80;
+      --red: #dc2626;
+      --red-text: #f87171;
+      --blue: #2563eb;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      width: 360px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', system-ui, -apple-system, sans-serif;
+      font-size: 12.5px;
+      line-height: 1.4;
+      padding: 12px;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 10px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--border);
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .brand-dot {
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      background: var(--surface-alt);
+      border: 1px solid var(--accent);
+      color: var(--accent-text);
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 13px;
+    }
+    .brand-title {
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+    .brand-sub {
+      font-size: 10.5px;
+      color: var(--muted);
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 11px;
+      margin-bottom: 9px;
+    }
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 7px;
+    }
+    .card-title {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--accent-text);
+    }
+    .card-meta {
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .row + .row {
+      margin-top: 7px;
+    }
+    .grow { flex: 1; min-width: 0; }
+    input[type="text"],
+    input[type="password"],
+    input[type="number"],
+    input[type="url"] {
+      width: 100%;
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border-strong);
+      border-radius: 6px;
+      padding: 6px 8px;
+      font-size: 12px;
+      outline: none;
+    }
+    input:focus {
+      border-color: var(--accent-text);
+    }
+    input[type="number"] {
+      width: 66px;
+      text-align: center;
+      font-variant-numeric: tabular-nums;
+    }
+    .btn {
+      border: 1px solid var(--border-strong);
+      background: var(--surface-alt);
+      color: var(--text);
+      border-radius: 6px;
+      padding: 6px 10px;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .btn:hover:not(:disabled) {
+      filter: brightness(1.12);
+    }
+    .btn:disabled {
+      opacity: 0.55;
+      cursor: default;
+    }
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    .btn-blue {
+      background: var(--blue);
+      border-color: var(--blue);
+      color: #fff;
+    }
+    .btn-green {
+      background: var(--green);
+      border-color: var(--green);
+      color: #fff;
+    }
+    .btn-red {
+      background: var(--red);
+      border-color: var(--red);
+      color: #fff;
+    }
+    .btn-sm {
+      padding: 4px 8px;
+      font-size: 11px;
+    }
+    .seg {
+      display: inline-flex;
+      background: var(--bg);
+      border: 1px solid var(--border-strong);
+      border-radius: 6px;
+      padding: 2px;
+      gap: 2px;
+    }
+    .seg button {
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 9px;
+      border-radius: 4px;
+      cursor: pointer;
+    }
+    .seg button.active {
+      background: var(--accent);
+      color: #fff;
+    }
+    .chk {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11.5px;
+      color: var(--text);
+      cursor: pointer;
+      user-select: none;
+    }
+    .chk input { margin: 0; accent-color: var(--accent); }
+    .status-line {
+      margin-top: 6px;
+      font-size: 11px;
+      color: var(--muted);
+      word-break: break-word;
+    }
+    .status-ok { color: var(--green-text); }
+    .status-err { color: var(--red-text); }
+    .status-warn { color: var(--accent-text); }
+    .char-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 5px 8px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 7px 9px;
+      margin-bottom: 7px;
+      font-size: 11.5px;
+    }
+    .kv-label {
+      font-size: 10px;
+      color: var(--muted);
+    }
+    .kv-val {
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .timer-display {
+      font-size: 15px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      color: var(--accent-text);
+      min-width: 58px;
+      text-align: center;
+    }
+    .timer-expired {
+      color: var(--red-text);
+      font-size: 11.5px;
+    }
+    details {
+      margin-top: 6px;
+    }
+    summary {
+      font-size: 11px;
+      color: var(--muted);
+      cursor: pointer;
+      user-select: none;
+    }
+    .footer-toast {
+      min-height: 16px;
+      font-size: 11px;
+      color: var(--accent-text);
+      text-align: center;
+      margin-top: 2px;
+    }
+    .btn-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 6px;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="brand">
+      <div class="brand-dot">C</div>
+      <div>
+        <div class="brand-title">린클 서커스단</div>
+        <div class="brand-sub">보급형 크롬 수집기 · 폴더 없는 경량 버전</div>
+      </div>
+    </div>
+    <button id="openHomeBtn" class="btn btn-sm" type="button">홈페이지</button>
+  </div>
+
+  <!-- 1. 버프 타이머 -->
+  <section class="card">
+    <div class="card-head">
+      <span class="card-title">버프 타이머</span>
+      <button id="buffMuteBtn" class="btn btn-sm" type="button">알람 ON</button>
+    </div>
+    <div class="row">
+      <input id="buffMinutes" type="number" min="1" max="240" value="30" aria-label="버프 시간(분)" />
+      <span class="card-meta">분</span>
+      <div id="buffRemain" class="timer-display grow">--:--</div>
+      <button id="buffToggleBtn" class="btn btn-green" type="button">▶ 시작</button>
+    </div>
+  </section>
+
+  <!-- 2. 홈페이지 연동 -->
+  <section class="card">
+    <div class="card-head">
+      <span class="card-title">홈페이지 연동</span>
+      <div class="seg" role="group" aria-label="계정 라벨">
+        <button id="accBtn1" class="active" type="button" data-acc="계정1">계정1</button>
+        <button id="accBtn2" type="button" data-acc="계정2">계정2</button>
+      </div>
+    </div>
+    <div class="row">
+      <input id="tokenInput" class="grow" type="password" placeholder="마이페이지 업로드 토큰 입력" autocomplete="off" />
+      <button id="saveTokenBtn" class="btn btn-primary" type="button">저장</button>
+    </div>
+    <div class="row" style="justify-content: space-between;">
+      <label class="chk">
+        <input id="autoSyncChk" type="checkbox" checked />
+        <span id="autoSyncLabel">30분마다 자동 sync</span>
+      </label>
+      <button id="syncNowBtn" class="btn btn-blue btn-sm" type="button">지금 sync</button>
+    </div>
+    <div id="syncStatus" class="status-line">토큰을 저장하면 연결을 확인합니다.</div>
+    <details>
+      <summary>고급 설정 (홈페이지 주소 · 주기 안내)</summary>
+      <div class="row" style="margin-top: 6px;">
+        <input id="urlInput" class="grow" type="url" placeholder="https://lin.pierrot.workers.dev" />
+        <button id="saveUrlBtn" class="btn btn-sm" type="button">변경</button>
+      </div>
+      <div id="intervalSourceHint" class="status-line">
+        전송 주기는 마스터 관리 화면 설정(10/20/30/60분)에 맞춰 자동 반영됩니다.
+      </div>
+    </details>
+  </section>
+
+  <!-- 3. PlayNC 수집 현황 -->
+  <section class="card">
+    <div class="card-head">
+      <span class="card-title">PlayNC 수집 현황</span>
+      <label class="chk" style="font-size: 11px; color: var(--muted);">
+        <input id="autoCollectChk" type="checkbox" checked />
+        <span>10분 자동수집</span>
+      </label>
+    </div>
+    <div class="char-grid">
+      <div>
+        <div class="kv-label">캐릭터 / 서버</div>
+        <div id="valChar" class="kv-val">미수집</div>
+      </div>
+      <div>
+        <div class="kv-label">레벨 / 경험치</div>
+        <div id="valLvExp" class="kv-val">-</div>
+      </div>
+      <div>
+        <div class="kv-label">총 아데나</div>
+        <div id="valAdena" class="kv-val">-</div>
+      </div>
+      <div>
+        <div class="kv-label">위치 / 대기 표본</div>
+        <div id="valLoc" class="kv-val">-</div>
+      </div>
+    </div>
+    <div class="btn-grid">
+      <button id="openPlayNcBtn" class="btn" type="button">plaync 열기</button>
+      <button id="collectNowBtn" class="btn" type="button">지금 수집 (새로고침)</button>
+    </div>
+    <div class="row" style="margin-top: 6px; justify-content: space-between;">
+      <span id="collectStatus" class="status-line" style="margin: 0; flex: 1;">plaync 캐릭터 페이지를 열면 자동 수집됩니다.</span>
+      <button id="exportBtn" class="btn btn-sm" type="button">JSON 백업</button>
+    </div>
+  </section>
+
+  <div id="toast" class="footer-toast"></div>
+  <script src="popup.js"></script>
+</body>
+</html>

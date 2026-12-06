@@ -3590,7 +3590,7 @@ def tray():
         status["error"] = f"트레이 실행 실패: {type(e).__name__}: {e}"
 
 
-if __name__ == "__main__":
+def main():
     print(f"GameLog {APP_VERSION} 시작 · account={ACCOUNT_LABEL} · port={PORT} · pid={os.getpid()}")
     diag_log(f"START version={APP_VERSION} account={ACCOUNT_LABEL} port={PORT} pid={os.getpid()} db={DB.name}")
     print(f"DB 경로: {DB.resolve()}")
@@ -3636,3 +3636,7 @@ if __name__ == "__main__":
         except Exception: pass
         try: http_server.server_close()
         except Exception: pass
+
+
+if __name__ == "__main__":
+    main()

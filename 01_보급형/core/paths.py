@@ -16,8 +16,19 @@ def get_local_data_dir() -> Path:
     return Path(base) / "GameLogLocal"
 
 
-def get_app_root() -> Path:
+def is_frozen_binary() -> bool:
+    """True when packaged via PyInstaller (sys.frozen) or Nuitka (__compiled__)."""
     if getattr(sys, "frozen", False):
+        return True
+    if "__compiled__" in globals():
+        return True
+    if getattr(sys, "__nuitka_binary_dir", ""):
+        return True
+    return False
+
+
+def get_app_root() -> Path:
+    if is_frozen_binary():
         meipass = getattr(sys, "_MEIPASS", None)
         if meipass:
             cand = Path(meipass)
@@ -37,14 +48,15 @@ def get_gamelog_dir() -> Path:
       LineageTracker/01_보급형/
       LineageTracker/02_고급형/
       LineageTracker/03_GameLog/GameLog/app.py
-    Legacy in-product GameLog paths remain supported for backward compatibility.
+    In Nuitka builds, GameLog Python modules are compiled into the executable
+    itself so no plaintext app.py needs to be shipped.
     """
     root = get_app_root()
     candidates = [
         root.parent / "03_GameLog" / "GameLog",
         root / "GameLog",
     ]
-    exe_dir = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else root
+    exe_dir = Path(sys.executable).resolve().parent if is_frozen_binary() else root
     candidates.extend([
         exe_dir.parent / "03_GameLog" / "GameLog",
         exe_dir / "GameLog",
@@ -52,13 +64,26 @@ def get_gamelog_dir() -> Path:
     for cand in candidates:
         if (cand / "app.py").exists():
             return cand
+    if is_frozen_binary():
+        return exe_dir
     return candidates[0]
 
 
 def run_embedded_worker():
     """EXE에서 --worker 로 GameLog 수집기를 같은 프로세스 계열로 실행."""
+    import importlib
     import runpy
 
+    # 1) Nuitka C-compiled build: run compiled module directly (zero .py shipped)
+    try:
+        worker_mod = importlib.import_module("gamelog_worker_mod")
+    except ModuleNotFoundError:
+        worker_mod = None
+    if worker_mod is not None and callable(getattr(worker_mod, "main", None)):
+        worker_mod.main()
+        return
+
+    # 2) Dev / PyInstaller fallback: run plaintext GameLog/app.py
     gamelog_dir = get_gamelog_dir()
     app_py = gamelog_dir / "app.py"
     if not app_py.exists():
