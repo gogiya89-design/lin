@@ -15,6 +15,7 @@ from pathlib import Path
 def default_stats():
     return {
         "hp1": {"min_pct": None, "alarm_count": 0, "disconnect_count": 0, "sample_count": 0},
+        "mp1": {"min_pct": None, "alarm_count": 0, "disconnect_count": 0, "sample_count": 0},
         "hp2": {"min_pct": None, "alarm_count": 0, "disconnect_count": 0, "sample_count": 0},
         "mp": {"min_pct": None, "alarm_count": 0, "disconnect_count": 0, "sample_count": 0},
         "pet": {"min_pct": None, "alarm_count": 0, "disconnect_count": 0, "sample_count": 0},

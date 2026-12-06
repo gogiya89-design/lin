@@ -85,20 +85,21 @@ except Exception as _monitor_store_import_error:
 
 
 # ───────────────────────── 감시 기능 정의 ─────────────────────────
-# key      : 내부 이름 (v3의 hp1 / hp2 / mp / pet / monster / redblood 그대로)
-# rect     : 영역 설정 키 (v3 config의 *_rect 그대로)
+# key      : 내부 이름 (기존 hp1 / hp2 / mp / pet / monster / redblood 유지 + mp1 추가)
+# rect     : 영역 설정 키 (config의 *_rect; mp는 하위 호환을 위해 계정2 MP로 유지)
 FEATURES = [
-    {"key": "hp1", "enable": "enable_hp1", "rect": "hp1_rect", "label": "본캐 HP1", "short": "본캐 HP", "color": "#ff5555"},
-    {"key": "hp2", "enable": "enable_hp2", "rect": "hp2_rect", "label": "쫄 HP2", "short": "쫄 HP", "color": "#ff9f43"},
-    {"key": "mp", "enable": "enable_mp", "rect": "mp_rect", "label": "쫄 MP바", "short": "쫄 MP", "color": "#4dabf7"},
+    {"key": "hp1", "enable": "enable_hp1", "rect": "hp1_rect", "label": "계정1 HP", "short": "계정1 HP", "color": "#ff5555"},
+    {"key": "mp1", "enable": "enable_mp1", "rect": "mp1_rect", "label": "계정1 MP", "short": "계정1 MP", "color": "#38d9a9"},
+    {"key": "hp2", "enable": "enable_hp2", "rect": "hp2_rect", "label": "계정2 HP", "short": "계정2 HP", "color": "#ff9f43"},
+    {"key": "mp", "enable": "enable_mp", "rect": "mp_rect", "label": "계정2 MP", "short": "계정2 MP", "color": "#4dabf7"},
     {"key": "pet", "enable": "enable_pet", "rect": "pet_area_rect", "label": "펫 감시구역", "short": "펫 HP", "color": "#ffd43b"},
-    {"key": "monster", "enable": "enable_monster", "rect": "monster_rect", "label": "몹 감시영역", "short": "선공몹", "color": "#cc5de8"},
-    {"key": "redblood", "enable": "enable_redblood", "rect": "redblood_rect", "label": "적혈 감시영역", "short": "적혈", "color": "#ff8787"},
+    {"key": "monster", "enable": "enable_monster", "rect": "monster_rect", "label": "선공몹 감시구역", "short": "선공몹", "color": "#cc5de8"},
+    {"key": "redblood", "enable": "enable_redblood", "rect": "redblood_rect", "label": "적혈 감시구역", "short": "적혈", "color": "#ff8787"},
 ]
 FEATURE_BY_KEY = {f["key"]: f for f in FEATURES}
 RECT_TO_FEATURE = {f["rect"]: f["key"] for f in FEATURES}
 KEYS = [f["key"] for f in FEATURES]
-DEFAULT_INTERVAL = {"hp1": 0.5, "hp2": 0.5, "mp": 0.5, "pet": 2.0, "monster": 2.0, "redblood": 2.0}
+DEFAULT_INTERVAL = {"hp1": 0.5, "mp1": 0.5, "hp2": 0.5, "mp": 0.5, "pet": 2.0, "monster": 2.0, "redblood": 2.0}
 SCREEN_LABEL = "화면 좌표"
 
 # 캡처 상태 코드 → (표시 색)
@@ -463,68 +464,29 @@ class AreaSelector:
             self.on_cancel()
 
 
-class WindowAreaSelector:
-    """캡처된 창 화면 위에서 감시 영역을 드래그로 지정 (창 내부 좌표)."""
-    def __init__(self, parent, pil_image, callback, title, existing=None):
-        self.callback = callback
-        self.original_size = pil_image.size
-        self.top = tk.Toplevel(parent)
-        self.top.title(f"창 내부 영역 지정 - {title}")
-        self.top.attributes("-topmost", True)
-        self.top.geometry("900x650")
-        self.top.minsize(500, 350)
-        self.canvas = tk.Canvas(self.top, bg="#202020", cursor="cross", highlightthickness=0)
-        self.canvas.pack(fill="both", expand=True)
-        hint = "이미지에서 감시할 영역을 드래그하세요. ESC 취소"
-        if existing:
-            hint += "  (초록 점선 = 현재 저장된 영역)"
-        self.info = tk.Label(self.top, text=hint, anchor="w")
-        self.info.pack(fill="x")
-        self.top.bind("<Escape>", lambda e: self.top.destroy())
-        self.top.update_idletasks()
-        max_w, max_h = 880, 570
-        scale = min(max_w / pil_image.width, max_h / pil_image.height, 1.0)
-        self.scale = scale
-        disp = pil_image.resize((max(1, int(pil_image.width * scale)), max(1, int(pil_image.height * scale))), Image.Resampling.LANCZOS)
-        self.photo = ImageTk.PhotoImage(disp)
-        self.canvas.config(width=disp.width, height=disp.height, scrollregion=(0, 0, disp.width, disp.height))
-        self.canvas.create_image(0, 0, image=self.photo, anchor="nw")
-        if existing:
-            try:
-                ex, ey, ew, eh = existing
-                self.canvas.create_rectangle(ex * scale, ey * scale, (ex + ew) * scale, (ey + eh) * scale,
-                                             outline="#00ff66", width=2, dash=(4, 2))
-            except Exception:
-                pass
-        self.start = None
-        self.rect = None
-        self.canvas.bind("<ButtonPress-1>", self.press)
-        self.canvas.bind("<B1-Motion>", self.drag)
-        self.canvas.bind("<ButtonRelease-1>", self.release)
-
-    def press(self, e):
-        self.start = (e.x, e.y)
-        self.rect = self.canvas.create_rectangle(e.x, e.y, e.x, e.y, outline="red", width=2)
-
-    def drag(self, e):
-        if self.rect is not None:
-            self.canvas.coords(self.rect, *self.start, e.x, e.y)
-
-    def release(self, e):
-        if not self.start:
-            return
-        x1, x2 = sorted((self.start[0], e.x))
-        y1, y2 = sorted((self.start[1], e.y))
-        if x2 - x1 < 4 or y2 - y1 < 3:
-            return
-        sc = self.scale
-        rect = (int(x1 / sc), int(y1 / sc), int((x2 - x1) / sc), int((y2 - y1) / sc))
-        self.top.destroy()
-        self.callback(rect)
+def zoom_canvas_to_image_rect(x1, y1, x2, y2, zoom, img_w, img_h, min_w=4, min_h=2):
+    """확대된 캔버스 좌표를 원본 이미지 픽셀 사각형 (x, y, w, h)로 변환한다."""
+    if zoom <= 0 or img_w <= 0 or img_h <= 0:
+        return None
+    lx1, lx2 = sorted((x1, x2))
+    ly1, ly2 = sorted((y1, y2))
+    ox1 = int(lx1 / zoom)
+    oy1 = int(ly1 / zoom)
+    ox2 = int(lx2 / zoom)
+    oy2 = int(ly2 / zoom)
+    ow = max(0, ox2 - ox1)
+    oh = max(0, oy2 - oy1)
+    if ow < min_w or oh < min_h:
+        return None
+    ox1 = max(0, min(img_w - 1, ox1))
+    oy1 = max(0, min(img_h - 1, oy1))
+    ow = max(1, min(img_w - ox1, ow))
+    oh = max(1, min(img_h - oy1, oh))
+    return (ox1, oy1, ow, oh)
 
 
 class ZoomAreaSelector:
-    """펫 HP 표본 등 정밀 지정을 위한 확대/축소·스크롤 지원 영역 선택기.
+    """HP/MP바·감시구역·펫 HP 표본 등 모든 영역 지정을 위한 확대/축소·이동 지원 선택기.
 
     - 마우스 휠: 커서 기준 확대/축소
     - 버튼: 맞춤 / 1x / 2x / 4x / + / -
@@ -533,12 +495,16 @@ class ZoomAreaSelector:
     """
     ZOOM_STEPS = (0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 8.0)
 
-    def __init__(self, parent, pil_image, callback, title, existing=None):
+    def __init__(self, parent, pil_image, callback, title, existing=None,
+                 hint_text=None, prompt_text="드래그로 영역 선택", min_size=(4, 2), on_cancel=None):
         self.callback = callback
+        self.on_cancel = on_cancel
+        self.min_size = (max(1, int(min_size[0])), max(1, int(min_size[1])))
+        self._closed = False
         self.pil = pil_image.convert("RGB")
         self.ow, self.oh = self.pil.size
         self.top = tk.Toplevel(parent)
-        self.top.title(f"정밀 영역 지정 - {title}")
+        self.top.title(f"영역 지정 - {title}")
         self.top.attributes("-topmost", True)
         self.top.geometry("1000x720")
         self.top.minsize(640, 480)
@@ -558,13 +524,17 @@ class ZoomAreaSelector:
             tk.Button(bar, text=label, width=4, font=("맑은 고딕", 9), command=cmd).pack(side="left", padx=1)
         self.zoom_label = tk.Label(bar, text="100%", width=6, font=("맑은 고딕", 9, "bold"), fg="#1c7ed6")
         self.zoom_label.pack(side="left", padx=6)
-        self.size_label = tk.Label(bar, text="드래그로 HP바 선택", font=("맑은 고딕", 9), fg="#555")
+        self.size_label = tk.Label(bar, text=prompt_text, font=("맑은 고딕", 9), fg="#555")
         self.size_label.pack(side="left", padx=8)
-        tk.Button(bar, text="취소 (ESC)", font=("맑은 고딕", 9), command=self.top.destroy).pack(side="right", padx=4)
+        tk.Button(bar, text="취소 (ESC)", font=("맑은 고딕", 9), command=self.cancel).pack(side="right", padx=4)
 
+        if hint_text is None:
+            hint_text = "휠=확대/축소  ·  Shift+드래그 또는 가운데버튼=이동  ·  좌클릭 드래그=영역 선택"
+            if existing:
+                hint_text += "  ·  초록 점선=현재 저장된 영역"
         hint = tk.Label(
             self.top,
-            text="휠=확대/축소  ·  Shift+드래그 또는 가운데버튼=이동  ·  좌클릭 드래그=선택  ·  펫 HP바 테두리를 꽉 채우듯 그려주세요",
+            text=hint_text,
             font=("맑은 고딕", 8), fg="#666", anchor="w",
         )
         hint.pack(fill="x", padx=6)
@@ -607,7 +577,8 @@ class ZoomAreaSelector:
         self.canvas.bind("<ButtonPress-2>", self.pan_start)
         self.canvas.bind("<B2-Motion>", self.pan_move)
         self.canvas.bind("<ButtonRelease-2>", self.pan_end)
-        self.top.bind("<Escape>", lambda e: self.top.destroy())
+        self.top.bind("<Escape>", self.cancel)
+        self.top.protocol("WM_DELETE_WINDOW", self.cancel)
         self.top.bind("<plus>", lambda e: self.zoom_in())
         self.top.bind("<minus>", lambda e: self.zoom_out())
         self.top.bind("<KP_Add>", lambda e: self.zoom_in())
@@ -616,6 +587,17 @@ class ZoomAreaSelector:
 
         self.top.update_idletasks()
         self.zoom_fit()
+
+    def cancel(self, event=None):
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            self.top.destroy()
+        except Exception:
+            pass
+        if self.on_cancel:
+            self.on_cancel()
 
     def _nearest_step(self, z):
         return min(self.ZOOM_STEPS, key=lambda s: abs(s - z))
@@ -758,30 +740,24 @@ class ZoomAreaSelector:
         x2 = self.canvas.canvasx(e.x)
         y2 = self.canvas.canvasy(e.y)
         x1, y1 = self.start
-        x1, x2 = sorted((x1, x2))
-        y1, y2 = sorted((y1, y2))
-        z = self.zoom
-        # 원본 좌표로 변환
-        ox1 = int(x1 / z)
-        oy1 = int(y1 / z)
-        ox2 = int(x2 / z)
-        oy2 = int(y2 / z)
-        ow = max(0, ox2 - ox1)
-        oh = max(0, oy2 - oy1)
         self.start = None
-        if ow < 8 or oh < 2:
-            self.size_label.config(text="너무 작음 — HP바 전체를 다시 드래그하세요")
+        rect = zoom_canvas_to_image_rect(
+            x1, y1, x2, y2, self.zoom, self.ow, self.oh,
+            min_w=self.min_size[0], min_h=self.min_size[1],
+        )
+        if rect is None:
+            self.size_label.config(text="너무 작음 — 영역을 조금 더 크게 드래그하세요")
             if self.rect_id is not None:
                 self.canvas.delete(self.rect_id)
                 self.rect_id = None
             return
-        # 경계 클램프
-        ox1 = max(0, min(self.ow - 1, ox1))
-        oy1 = max(0, min(self.oh - 1, oy1))
-        ow = max(1, min(self.ow - ox1, ow))
-        oh = max(1, min(self.oh - oy1, oh))
+        self._closed = True
         self.top.destroy()
-        self.callback((ox1, oy1, ow, oh))
+        self.callback(rect)
+
+
+# 기존 WindowAreaSelector 참조 호환: 확대/축소 + Shift 이동 기능 기본 적용
+WindowAreaSelector = ZoomAreaSelector
 
 
 # ───────────────────────── 감시 창 1개 = WindowSource 1개 ─────────────────────────
@@ -1038,7 +1014,7 @@ class WindowPickerDialog:
         tk.Label(row, text="표시 이름:", font=("맑은 고딕", 9, "bold")).pack(side="left")
         self.name_var = tk.StringVar(value=existing.name if existing else app.default_source_name())
         tk.Entry(row, textvariable=self.name_var, width=24, font=("맑은 고딕", 10)).pack(side="left", padx=6)
-        tk.Label(row, text="예) 본캐 화면, 쫄법 화면", font=("맑은 고딕", 8), fg="gray").pack(side="left")
+        tk.Label(row, text="예) 계정1 화면, 계정2 화면", font=("맑은 고딕", 8), fg="gray").pack(side="left")
 
         self.feat_vars = {}
         if existing is None:
@@ -1648,6 +1624,7 @@ class LineageMonitorApp:
             _log("monitor stats restore: " + repr(exc))
             self.feature_stats = default_stats() if default_stats else {
                 "hp1": {"min_pct": None, "alarm_count": 0, "disconnect_count": 0, "sample_count": 0},
+                "mp1": {"min_pct": None, "alarm_count": 0, "disconnect_count": 0, "sample_count": 0},
                 "hp2": {"min_pct": None, "alarm_count": 0, "disconnect_count": 0, "sample_count": 0},
                 "mp": {"min_pct": None, "alarm_count": 0, "disconnect_count": 0, "sample_count": 0},
                 "pet": {"min_pct": None, "alarm_count": 0, "disconnect_count": 0, "sample_count": 0},
@@ -1679,13 +1656,15 @@ class LineageMonitorApp:
         self.source_order = []
         self.feature_source = {k: None for k in KEYS}   # 기능 → 감시 창 id (None = 화면 좌표)
 
-        # 기본 설정값 (v3와 동일 + v4 추가 항목)
+        # 기본 설정값 (기존 mp 키는 계정2 MP 하위 호환 유지 + mp1은 계정1 MP)
         self.config = {
             "hp1_rect": None,
+            "mp1_rect": None,
             "hp2_rect": None,
             "mp_rect": None,
             "pet_area_rect": None,
             "hp1_thresh": 50,
+            "mp1_thresh": 90,
             "hp2_thresh": 40,
             "mp_thresh": 90,
             "pet_thresh": 85,
@@ -1696,13 +1675,13 @@ class LineageMonitorApp:
             "monster_threshold": 68,
             "monster_count_threshold": 3,
             "volume": 50,
-            "enable_hp1": True, "enable_hp2": True, "enable_mp": True,
+            "enable_hp1": True, "enable_mp1": False, "enable_hp2": True, "enable_mp": True,
             "enable_pet": True, "enable_monster": True, "enable_redblood": False,
-            "interval_hp1": 0.5, "interval_hp2": 0.5, "interval_mp": 0.5,
+            "interval_hp1": 0.5, "interval_mp1": 0.5, "interval_hp2": 0.5, "interval_mp": 0.5,
             "interval_pet": 2.0, "interval_monster": 2.0, "interval_redblood": 2.0,
-            "consecutive_hp1": 1, "consecutive_hp2": 1, "consecutive_mp": 1,
+            "consecutive_hp1": 1, "consecutive_mp1": 1, "consecutive_hp2": 1, "consecutive_mp": 1,
             "consecutive_pet": 1, "consecutive_monster": 1, "consecutive_redblood": 1,
-            "alarm_hp1": True, "alarm_hp2": True, "alarm_mp": False,
+            "alarm_hp1": True, "alarm_mp1": False, "alarm_hp2": True, "alarm_mp": False,
             "alarm_pet": True, "alarm_monster": True, "alarm_redblood": True,
             "alarm_on_disconnect": True, "preview_show_regions": True,
             "gamelog_dir": "", "homepage_upload_token": "", "homepage_auto_sync": False
@@ -1750,6 +1729,8 @@ class LineageMonitorApp:
         try:
             if hasattr(self, "hp1_thresh_var"):
                 self._cfg_set("hp1_thresh", lambda: int(self.hp1_thresh_var.get()))
+                if hasattr(self, "mp1_thresh_var"):
+                    self._cfg_set("mp1_thresh", lambda: int(self.mp1_thresh_var.get()))
                 self._cfg_set("hp2_thresh", lambda: int(self.hp2_thresh_var.get()))
                 self._cfg_set("mp_thresh", lambda: int(self.mp_thresh_var.get()))
                 self._cfg_set("pet_thresh", lambda: int(self.pet_thresh_var.get()))
@@ -2311,23 +2292,25 @@ class LineageMonitorApp:
                 continue
             hp_parts = [character_stats.get("hp1", {}), character_stats.get("hp2", {})]
             hp_values = [x.get("min_pct") for x in hp_parts if x.get("min_pct") is not None]
+            mp_parts = [character_stats.get("mp1", {}), character_stats.get("mp", {})]
+            mp_values = [x.get("min_pct") for x in mp_parts if x.get("min_pct") is not None]
             alarm_count = sum(int(x.get("alarm_count", 0) or 0) for x in character_stats.values())
             disconnect_count = sum(int(x.get("disconnect_count", 0) or 0) for x in character_stats.values())
             stats = {
                 "monitor_state": self._compute_monitor_state(account_label),
                 "min_hp_pct": min(hp_values) if hp_values else None,
-                "min_mp_pct": character_stats.get("mp", {}).get("min_pct"),
+                "min_mp_pct": min(mp_values) if mp_values else None,
                 "pet_min_hp_pct": character_stats.get("pet", {}).get("min_pct"),
                 "alarm_count": alarm_count, "disconnect_count": disconnect_count,
                 "hp_alarm_count": sum(int(x.get("alarm_count", 0) or 0) for x in hp_parts),
-                "mp_alarm_count": int(character_stats.get("mp", {}).get("alarm_count", 0) or 0),
+                "mp_alarm_count": sum(int(x.get("alarm_count", 0) or 0) for x in mp_parts),
                 "pet_alarm_count": int(character_stats.get("pet", {}).get("alarm_count", 0) or 0),
                 "monster_alarm_count": int(character_stats.get("monster", {}).get("alarm_count", 0) or 0),
                 "redblood_alarm_count": int(character_stats.get("redblood", {}).get("alarm_count", 0) or 0),
                 "max_monster_count": int(character_stats.get("monster", {}).get("max_count", 0) or 0),
                 "max_redblood_count": int(character_stats.get("redblood", {}).get("max_count", 0) or 0),
                 "hp_sample_count": sum(int(x.get("sample_count", 0) or 0) for x in hp_parts),
-                "mp_sample_count": int(character_stats.get("mp", {}).get("sample_count", 0) or 0),
+                "mp_sample_count": sum(int(x.get("sample_count", 0) or 0) for x in mp_parts),
                 "pet_sample_count": int(character_stats.get("pet", {}).get("sample_count", 0) or 0),
             }
             has_data = any([
@@ -2505,7 +2488,9 @@ class LineageMonitorApp:
             hp_parts = [account.get("hp1", {}), account.get("hp2", {})]
             hp_values = [x.get("min_pct") for x in hp_parts if x.get("min_pct") is not None]
             hp_min = min(hp_values) if hp_values else None
-            mp_stat = account.get("mp", {})
+            mp_parts = [account.get("mp1", {}), account.get("mp", {})]
+            mp_values = [x.get("min_pct") for x in mp_parts if x.get("min_pct") is not None]
+            mp_min = min(mp_values) if mp_values else None
             pet_stat = account.get("pet", {})
             monster_stat = account.get("monster", {})
             redblood_stat = account.get("redblood", {})
@@ -2513,11 +2498,11 @@ class LineageMonitorApp:
             disconnect_count = sum(int(x.get("disconnect_count", 0) or 0) for x in account.values())
             return {
                 "min_hp_pct": hp_min,
-                "min_mp_pct": mp_stat.get("min_pct"),
+                "min_mp_pct": mp_min,
                 "pet_min_hp_pct": pet_stat.get("min_pct"),
                 "alarm_count": alarm_count,
                 "hp_alarm_count": sum(int(x.get("alarm_count", 0) or 0) for x in hp_parts),
-                "mp_alarm_count": int(mp_stat.get("alarm_count", 0) or 0),
+                "mp_alarm_count": sum(int(x.get("alarm_count", 0) or 0) for x in mp_parts),
                 "pet_alarm_count": int(pet_stat.get("alarm_count", 0) or 0),
                 "monster_alarm_count": int(monster_stat.get("alarm_count", 0) or 0),
                 "redblood_alarm_count": int(redblood_stat.get("alarm_count", 0) or 0),
@@ -2525,7 +2510,7 @@ class LineageMonitorApp:
                 "max_monster_count": int(monster_stat.get("max_count", 0) or 0),
                 "max_redblood_count": int(redblood_stat.get("max_count", 0) or 0),
                 "hp_sample_count": sum(int(x.get("sample_count", 0) or 0) for x in hp_parts),
-                "mp_sample_count": int(mp_stat.get("sample_count", 0) or 0),
+                "mp_sample_count": sum(int(x.get("sample_count", 0) or 0) for x in mp_parts),
                 "pet_sample_count": int(pet_stat.get("sample_count", 0) or 0),
                 "monitor_state": monitor_state,
             }
@@ -2596,25 +2581,25 @@ class LineageMonitorApp:
 
     @staticmethod
     def _resolve_feature_account(feature_key, source_account_label=None):
-        """기능 키별 계정 귀속. hp1은 계정1, hp2는 계정2로 고정하고 나머지는 창 지정 우선 후 기본값 사용."""
-        if feature_key == "hp1":
+        """기능 키별 계정 귀속. hp1/mp1은 계정1, hp2/mp는 계정2로 귀속하고 나머지는 창 지정 우선 후 기본값 사용."""
+        if feature_key in ("hp1", "mp1"):
             return "계정1"
-        if feature_key == "hp2":
+        if feature_key in ("hp2", "mp"):
             return "계정2"
         if source_account_label in ("계정1", "계정2"):
             return source_account_label
-        return "계정2" if feature_key == "mp" else "계정1"
+        return "계정1"
 
-    def _record_character_sample(self, account_label, hp1_pct, hp2_pct, mp_pct, pet_pcts, monster_count, red_count):
+    def _record_character_sample(self, account_label, hp1_pct, hp2_pct, mp_pct, pet_pcts, monster_count, red_count, mp1_pct=None):
         context = self._resolve_account_character(account_label)
         if not context:
             return
         uid = context["character_uid"]
         with self._stats_lock:
             stats = self.character_feature_stats.setdefault(uid, default_stats())
-            for key, value in (("hp1", hp1_pct), ("hp2", hp2_pct), ("mp", mp_pct)):
+            for key, value in (("hp1", hp1_pct), ("mp1", mp1_pct), ("hp2", hp2_pct), ("mp", mp_pct)):
                 if value is not None:
-                    row = stats[key]
+                    row = stats.setdefault(key, {"min_pct": None, "alarm_count": 0, "disconnect_count": 0, "sample_count": 0})
                     row["min_pct"] = value if row["min_pct"] is None else min(float(row["min_pct"]), float(value))
                     row["sample_count"] = int(row.get("sample_count", 0)) + 1
             if pet_pcts:
@@ -2748,15 +2733,19 @@ class LineageMonitorApp:
         self.monitor_compact_btn = tk.Button(self.monitor_button_row, text="간단 표시", font=("맑은 고딕", 8), command=self.toggle_monitor_compact)
         self.monitor_compact_btn.pack(side="right")
 
-        self.hp1_label = tk.Label(status_frame, text="본캐 HP 1: 대기 중", font=("맑은 고딕", 9, "bold"), fg="gray",
+        self.hp1_label = tk.Label(status_frame, text="계정1 HP: 대기 중", font=("맑은 고딕", 9, "bold"), fg="gray",
                                    anchor="w", justify="left", wraplength=340)
         self.hp1_label.pack(fill="x")
 
-        self.hp2_label = tk.Label(status_frame, text="쫄법 HP 2: 대기 중", font=("맑은 고딕", 9, "bold"), fg="gray",
+        self.mp1_label = tk.Label(status_frame, text="계정1 MP: 대기 중", font=("맑은 고딕", 9, "bold"), fg="gray",
+                                   anchor="w", justify="left", wraplength=340)
+        self.mp1_label.pack(fill="x")
+
+        self.hp2_label = tk.Label(status_frame, text="계정2 HP: 대기 중", font=("맑은 고딕", 9, "bold"), fg="gray",
                                    anchor="w", justify="left", wraplength=340)
         self.hp2_label.pack(fill="x")
 
-        self.mp_label = tk.Label(status_frame, text="쫄법 MP  : 대기 중", font=("맑은 고딕", 9, "bold"), fg="gray",
+        self.mp_label = tk.Label(status_frame, text="계정2 MP: 대기 중", font=("맑은 고딕", 9, "bold"), fg="gray",
                                   anchor="w", justify="left", wraplength=340)
         self.mp_label.pack(fill="x")
 
@@ -2926,20 +2915,27 @@ class LineageMonitorApp:
             cb.bind("<<ComboboxSelected>>", lambda e, k=f["key"]: self.on_assign_selected(k))
             self.assign_vars[f["key"]] = var; self.assign_combos[f["key"]] = cb
 
-        btn_row1 = tk.Frame(area_frame)
-        btn_row1.pack(fill="x", pady=1)
+        btn_row1a = tk.Frame(area_frame)
+        btn_row1a.pack(fill="x", pady=1)
 
-        self.btn_hp1 = tk.Button(btn_row1, text=self.get_btn_text("본캐 HP1", "hp1_rect"), width=12, font=("맑은 고딕", 8),
-                                 command=lambda: self.select_area("hp1_rect", self.btn_hp1, "본캐 HP1"))
-        self.btn_hp1.pack(side="left", padx=2)
+        self.btn_hp1 = tk.Button(btn_row1a, text=self.get_btn_text("계정1 HP", "hp1_rect"), width=18, font=("맑은 고딕", 8),
+                                 command=lambda: self.select_area("hp1_rect", self.btn_hp1, "계정1 HP"))
+        self.btn_hp1.pack(side="left", fill="x", expand=True, padx=2)
 
-        self.btn_hp2 = tk.Button(btn_row1, text=self.get_btn_text("쫄 HP2", "hp2_rect"), width=12, font=("맑은 고딕", 8),
-                                 command=lambda: self.select_area("hp2_rect", self.btn_hp2, "쫄 HP2"))
-        self.btn_hp2.pack(side="left", padx=2)
+        self.btn_mp1 = tk.Button(btn_row1a, text=self.get_btn_text("계정1 MP", "mp1_rect"), width=18, font=("맑은 고딕", 8),
+                                 command=lambda: self.select_area("mp1_rect", self.btn_mp1, "계정1 MP"))
+        self.btn_mp1.pack(side="left", fill="x", expand=True, padx=2)
 
-        self.btn_mp = tk.Button(btn_row1, text=self.get_btn_text("쫄 MP바", "mp_rect"), width=12, font=("맑은 고딕", 8),
-                                command=lambda: self.select_area("mp_rect", self.btn_mp, "쫄 MP바"))
-        self.btn_mp.pack(side="left", padx=2)
+        btn_row1b = tk.Frame(area_frame)
+        btn_row1b.pack(fill="x", pady=(2, 1))
+
+        self.btn_hp2 = tk.Button(btn_row1b, text=self.get_btn_text("계정2 HP", "hp2_rect"), width=18, font=("맑은 고딕", 8),
+                                 command=lambda: self.select_area("hp2_rect", self.btn_hp2, "계정2 HP"))
+        self.btn_hp2.pack(side="left", fill="x", expand=True, padx=2)
+
+        self.btn_mp = tk.Button(btn_row1b, text=self.get_btn_text("계정2 MP", "mp_rect"), width=18, font=("맑은 고딕", 8),
+                                command=lambda: self.select_area("mp_rect", self.btn_mp, "계정2 MP"))
+        self.btn_mp.pack(side="left", fill="x", expand=True, padx=2)
 
         btn_row2 = tk.Frame(area_frame)
         btn_row2.pack(fill="x", pady=(3, 1))
@@ -2958,24 +2954,31 @@ class LineageMonitorApp:
         opt_frame.pack(fill="x", padx=10, pady=2)
         self.collapsible_frames.append(opt_frame)
 
-        pct_row = tk.Frame(opt_frame)
-        pct_row.pack(fill="x", pady=1)
+        pct_row1 = tk.Frame(opt_frame)
+        pct_row1.pack(fill="x", pady=1)
 
-        tk.Label(pct_row, text="HP1(≤):", font=("맑은 고딕", 8)).pack(side="left")
+        tk.Label(pct_row1, text="계정1 HP(≤):", font=("맑은 고딕", 8)).pack(side="left")
         self.hp1_thresh_var = tk.StringVar(value=str(self.config["hp1_thresh"]))
-        tk.Entry(pct_row, textvariable=self.hp1_thresh_var, width=3, justify="center").pack(side="left", padx=(1, 5))
+        tk.Entry(pct_row1, textvariable=self.hp1_thresh_var, width=3, justify="center").pack(side="left", padx=(1, 8))
 
-        tk.Label(pct_row, text="HP2(≤):", font=("맑은 고딕", 8)).pack(side="left")
+        tk.Label(pct_row1, text="계정1 MP(≥):", font=("맑은 고딕", 8)).pack(side="left")
+        self.mp1_thresh_var = tk.StringVar(value=str(self.config.get("mp1_thresh", 90)))
+        tk.Entry(pct_row1, textvariable=self.mp1_thresh_var, width=3, justify="center").pack(side="left", padx=(1, 8))
+
+        pct_row2 = tk.Frame(opt_frame)
+        pct_row2.pack(fill="x", pady=1)
+
+        tk.Label(pct_row2, text="계정2 HP(≤):", font=("맑은 고딕", 8)).pack(side="left")
         self.hp2_thresh_var = tk.StringVar(value=str(self.config["hp2_thresh"]))
-        tk.Entry(pct_row, textvariable=self.hp2_thresh_var, width=3, justify="center").pack(side="left", padx=(1, 5))
+        tk.Entry(pct_row2, textvariable=self.hp2_thresh_var, width=3, justify="center").pack(side="left", padx=(1, 8))
 
-        tk.Label(pct_row, text="MP(≥):", font=("맑은 고딕", 8)).pack(side="left")
+        tk.Label(pct_row2, text="계정2 MP(≥):", font=("맑은 고딕", 8)).pack(side="left")
         self.mp_thresh_var = tk.StringVar(value=str(self.config["mp_thresh"]))
-        tk.Entry(pct_row, textvariable=self.mp_thresh_var, width=3, justify="center").pack(side="left", padx=(1, 5))
+        tk.Entry(pct_row2, textvariable=self.mp_thresh_var, width=3, justify="center").pack(side="left", padx=(1, 8))
 
-        tk.Label(pct_row, text="펫(≤):", font=("맑은 고딕", 8, "bold"), fg="#b02a37").pack(side="left")
+        tk.Label(pct_row2, text="펫(≤):", font=("맑은 고딕", 8, "bold"), fg="#b02a37").pack(side="left")
         self.pet_thresh_var = tk.StringVar(value=str(self.config["pet_thresh"]))
-        tk.Entry(pct_row, textvariable=self.pet_thresh_var, width=3, justify="center").pack(side="left", padx=1)
+        tk.Entry(pct_row2, textvariable=self.pet_thresh_var, width=3, justify="center").pack(side="left", padx=1)
 
         vol_row = tk.Frame(opt_frame)
         vol_row.pack(fill="x", pady=1)
@@ -2992,8 +2995,8 @@ class LineageMonitorApp:
         monster_frame.pack(fill="x", padx=10, pady=3)
         self.collapsible_frames.append(monster_frame)
         mrow = tk.Frame(monster_frame); mrow.pack(fill="x", pady=1)
-        self.btn_monster_area = tk.Button(mrow, text=self.get_btn_text("몹 감시영역", "monster_rect"), width=15, font=("맑은 고딕", 8),
-            command=lambda: self.select_area("monster_rect", self.btn_monster_area, "몹 감시영역"))
+        self.btn_monster_area = tk.Button(mrow, text=self.get_btn_text("선공몹 감시구역", "monster_rect"), width=15, font=("맑은 고딕", 8),
+            command=lambda: self.select_area("monster_rect", self.btn_monster_area, "선공몹 감시구역"))
         self.btn_monster_area.pack(side="left", padx=2)
         self.btn_monster_dir = tk.Button(mrow, text="이미지 폴더 선택", width=15, font=("맑은 고딕", 8), command=self.select_monster_dir)
         self.btn_monster_dir.pack(side="left", padx=2)
@@ -3010,7 +3013,7 @@ class LineageMonitorApp:
         red_frame=tk.LabelFrame(self.settings_body, text="적혈 이미지 감지", font=("맑은 고딕",9,"bold"), padx=8,pady=4)
         red_frame.pack(fill="x", padx=10,pady=3); self.collapsible_frames.append(red_frame)
         redrow=tk.Frame(red_frame);redrow.pack(fill="x",pady=1)
-        self.btn_red_area=tk.Button(redrow,text=self.get_btn_text("적혈 감시영역","redblood_rect"),width=15,font=("맑은 고딕",8),command=lambda:self.select_area("redblood_rect",self.btn_red_area,"적혈 감시영역"));self.btn_red_area.pack(side="left",padx=2)
+        self.btn_red_area=tk.Button(redrow,text=self.get_btn_text("적혈 감시구역","redblood_rect"),width=15,font=("맑은 고딕",8),command=lambda:self.select_area("redblood_rect",self.btn_red_area,"적혈 감시구역"));self.btn_red_area.pack(side="left",padx=2)
         self.btn_red_dir=tk.Button(redrow,text="적혈 이미지 폴더",width=15,font=("맑은 고딕",8),command=self.select_redblood_dir);self.btn_red_dir.pack(side="left",padx=2)
         redrow2=tk.Frame(red_frame);redrow2.pack(fill="x",pady=1)
         tk.Label(redrow2,text="매칭(%)",font=("맑은 고딕",8)).pack(side="left")
@@ -3024,12 +3027,12 @@ class LineageMonitorApp:
         feature_frame.pack(fill="x", padx=10, pady=3)
         self.collapsible_frames.append(feature_frame)
         self.enable_vars = {}
-        feature_items = [("enable_hp1", "본캐 HP"), ("enable_hp2", "쫄 HP"), ("enable_mp", "쫄 MP"),
-                         ("enable_pet", "펫 HP"), ("enable_monster", "선공몹 감지"), ("enable_redblood", "적혈 감지")]
-        # 2-column checkbox layout prevents the last item (monster detection)
-        # from being clipped in the narrow window.
+        feature_items = [("enable_hp1", "계정1 HP"), ("enable_mp1", "계정1 MP"),
+                         ("enable_hp2", "계정2 HP"), ("enable_mp", "계정2 MP"),
+                         ("enable_pet", "펫 HP"), ("enable_monster", "선공몹"), ("enable_redblood", "적혈")]
+        # 2-column checkbox layout prevents items from being clipped in the narrow window.
         for i, (key, label) in enumerate(feature_items):
-            var = tk.BooleanVar(value=bool(self.config.get(key, True)))
+            var = tk.BooleanVar(value=bool(self.config.get(key, key != "enable_mp1")))
             self.enable_vars[key] = var
             cb = tk.Checkbutton(feature_frame, text=label, variable=var,
                                font=("맑은 고딕", 8), anchor="w")
@@ -3043,9 +3046,10 @@ class LineageMonitorApp:
         interval_frame.pack(fill="x", padx=10, pady=3)
         self.collapsible_frames.append(interval_frame)
         self.interval_vars = {}
-        interval_items = [("interval_hp1", "본캐 HP", 0.5), ("interval_hp2", "쫄 HP", 0.5),
-                          ("interval_mp", "쫄 MP", 0.5), ("interval_pet", "펫 HP", 2.0),
-                          ("interval_monster", "선공몹", 2.0), ("interval_redblood", "적혈", 2.0)]
+        interval_items = [("interval_hp1", "계정1 HP", 0.5), ("interval_mp1", "계정1 MP", 0.5),
+                          ("interval_hp2", "계정2 HP", 0.5), ("interval_mp", "계정2 MP", 0.5),
+                          ("interval_pet", "펫 HP", 2.0), ("interval_monster", "선공몹", 2.0),
+                          ("interval_redblood", "적혈", 2.0)]
         for i, (key, label, default) in enumerate(interval_items):
             row, col = divmod(i, 2)
             cell = tk.Frame(interval_frame)
@@ -3054,7 +3058,8 @@ class LineageMonitorApp:
             var = tk.StringVar(value=str(self.config.get(key, default)))
             self.interval_vars[key] = var
             tk.Entry(cell, textvariable=var, width=5, justify="center").pack(side="left")
-        tk.Label(interval_frame, text="최소 0.1초 · 최대 30초", font=("맑은 고딕", 7), fg="gray").grid(row=3, column=0, sticky="w", padx=4)
+        tk.Label(interval_frame, text="최소 0.1초 · 최대 30초", font=("맑은 고딕", 7), fg="gray").grid(
+            row=(len(interval_items) + 1) // 2, column=0, columnspan=2, sticky="w", padx=4)
 
         # 연속 감지 횟수 및 기능별 알람 선택
         alarm_frame = tk.LabelFrame(self.settings_body, text="연속 감지 횟수 및 알람 선택", font=("맑은 고딕", 9, "bold"), padx=6, pady=3)
@@ -3062,7 +3067,8 @@ class LineageMonitorApp:
         self.collapsible_frames.append(alarm_frame)
         self.consecutive_vars = {}
         self.alarm_vars = {}
-        alarm_items = [("hp1", "본캐 HP"), ("hp2", "쫄 HP"), ("mp", "쫄 MP"), ("pet", "펫 HP"), ("monster", "선공몹"), ("redblood", "적혈")]
+        alarm_items = [("hp1", "계정1 HP"), ("mp1", "계정1 MP"), ("hp2", "계정2 HP"), ("mp", "계정2 MP"),
+                       ("pet", "펫 HP"), ("monster", "선공몹"), ("redblood", "적혈")]
         for i, (key, label) in enumerate(alarm_items):
             row, col = divmod(i, 2)
             cell = tk.Frame(alarm_frame); cell.grid(row=row, column=col, sticky="w", padx=4, pady=1)
@@ -3071,14 +3077,14 @@ class LineageMonitorApp:
             self.consecutive_vars[key] = cv
             tk.Entry(cell, textvariable=cv, width=3, justify="center").pack(side="left")
             tk.Label(cell, text="회", font=("맑은 고딕", 8)).pack(side="left", padx=(0,3))
-            av = tk.BooleanVar(value=bool(self.config.get("alarm_"+key, key != "mp")))
+            av = tk.BooleanVar(value=bool(self.config.get("alarm_"+key, key not in ("mp", "mp1"))))
             self.alarm_vars[key] = av
             tk.Checkbutton(cell, text="알람", variable=av, font=("맑은 고딕", 8)).pack(side="left")
 
         # 하단 여백 (최상단으로 이동된 실행/버프/홈페이지 연동 외 나머지 영역 마감)
 
-        self.area_buttons = {"hp1": self.btn_hp1, "hp2": self.btn_hp2, "mp": self.btn_mp, "pet": self.btn_pet,
-                             "monster": self.btn_monster_area, "redblood": self.btn_red_area}
+        self.area_buttons = {"hp1": self.btn_hp1, "mp1": self.btn_mp1, "hp2": self.btn_hp2, "mp": self.btn_mp,
+                             "pet": self.btn_pet, "monster": self.btn_monster_area, "redblood": self.btn_red_area}
 
         self.refresh_assignment_ui()
         self.rebuild_source_status()
@@ -3214,16 +3220,51 @@ class LineageMonitorApp:
                 self.refresh_area_buttons()
                 if self.manager is not None and self._alive(self.manager.top):
                     self.manager._force_redraw()
-            WindowAreaSelector(self.root, frame, on_selected, f"{src.name} · {label}", existing=src.rects.get(key))
+            ZoomAreaSelector(
+                self.root, frame, on_selected,
+                f"{src.name} · {label}",
+                existing=src.rects.get(key),
+                prompt_text=f"드래그로 {label} 선택",
+                min_size=(4, 2),
+            )
             return
-        self.root.withdraw(); time.sleep(0.15)
 
-        def on_selected(rect):
-            self.config[key] = rect; btn.config(text=f"{label} (완료)"); self.save_config(); self.root.deiconify()
-        AreaSelector(self.root, on_selected, on_cancel=self.root.deiconify)
+        # 화면 좌표 모드에서도 확대/축소 + Shift 이동 선택기를 우선 사용
+        self.root.withdraw()
+        time.sleep(0.15)
+
+        def on_screen_selected(rect):
+            self.config[key] = [int(v) for v in rect]
+            self.consecutive_hits[fkey] = 0
+            btn.config(text=f"{label} (완료)")
+            self.save_config()
+            self.refresh_area_buttons()
+            self.root.deiconify()
+
+        def on_screen_cancel():
+            if self.root.state() == "withdrawn":
+                self.root.deiconify()
+
+        if pyautogui is not None and Image is not None and ImageTk is not None:
+            try:
+                shot = pyautogui.screenshot()
+                ZoomAreaSelector(
+                    self.root, shot, on_screen_selected,
+                    f"화면 좌표 · {label}",
+                    existing=self.config.get(key),
+                    prompt_text=f"드래그로 {label} 선택",
+                    min_size=(4, 2),
+                    on_cancel=on_screen_cancel,
+                )
+                return
+            except Exception as exc:
+                _log("select_area fullscreen zoom fallback: " + repr(exc))
+
+        AreaSelector(self.root, on_screen_selected, on_cancel=on_screen_cancel)
 
     def select_pet_sample(self):
         """캡처 화면에서 펫 HP바 1개를 드래그해 색/크기 표본을 저장 (메모리 전용)."""
+        pet_hint = "휠=확대/축소  ·  Shift+드래그 또는 가운데버튼=이동  ·  좌클릭 드래그=선택  ·  펫 HP바 테두리를 꽉 채우듯 그려주세요"
         src = self.get_feature_source("pet")
         if src is not None:
             code, text = src.state()
@@ -3234,42 +3275,49 @@ class LineageMonitorApp:
 
             def on_selected(rect):
                 self._extract_pet_sample(frame, rect)
-            ZoomAreaSelector(self.root, frame, on_selected, f"{src.name} · 펫 HP 표본 (바 1개만 드래그)")
+            ZoomAreaSelector(
+                self.root, frame, on_selected,
+                f"{src.name} · 펫 HP 표본 (바 1개만 드래그)",
+                hint_text=pet_hint,
+                prompt_text="드래그로 HP바 선택",
+                min_size=(8, 2),
+            )
             return
 
         # 화면 좌표 모드: 1차로 대략 영역 → 2차로 확대 정밀 지정
         self.root.withdraw()
         time.sleep(0.15)
 
+        def on_close():
+            if self.root.state() == "withdrawn":
+                self.root.deiconify()
+
         def on_rough(rect):
             try:
                 img = self.capture_region(rect, None)
                 if img is None:
-                    self.root.deiconify()
+                    on_close()
                     return
 
                 def on_precise(local_rect):
                     try:
                         self._extract_pet_sample(img, local_rect)
                     finally:
-                        self.root.deiconify()
+                        on_close()
 
-                def on_close():
-                    # Zoom 창이 취소되면 메인만 복구
-                    if self.root.state() == "withdrawn":
-                        self.root.deiconify()
-
-                zsel = ZoomAreaSelector(
+                ZoomAreaSelector(
                     self.root, img, on_precise,
                     "펫 HP 표본 정밀 지정 (확대 후 바 1개 드래그)",
+                    hint_text=pet_hint,
+                    prompt_text="드래그로 HP바 선택",
+                    min_size=(8, 2),
+                    on_cancel=on_close,
                 )
-                zsel.top.protocol("WM_DELETE_WINDOW", lambda: (zsel.top.destroy(), on_close()))
-                zsel.top.bind("<Escape>", lambda e: (zsel.top.destroy(), on_close()))
             except Exception as e:
                 messagebox.showerror("표본 추출 실패", str(e))
-                self.root.deiconify()
+                on_close()
 
-        AreaSelector(self.root, on_rough, on_cancel=self.root.deiconify)
+        AreaSelector(self.root, on_rough, on_cancel=on_close)
 
     def _extract_pet_sample(self, pil_image, rect):
         """드래그한 사각형에서 테두리/충전/빈칸 색과 크기를 추출한다."""
@@ -3755,11 +3803,12 @@ class LineageMonitorApp:
     def pause_monitoring(self):
         self.is_running = False
         self._set_monitor_run_buttons(False)
-        self.hp1_label.config(text="본캐 HP 1: ⏸ 일시정지됨", fg="orange")
-        self.hp2_label.config(text="쫄법 HP 2: ⏸ 일시정지됨", fg="orange")
-        self.mp_label.config(text="쫄법 MP  : ⏸ 일시정지됨", fg="orange")
+        self.hp1_label.config(text="계정1 HP: ⏸ 일시정지됨", fg="orange")
+        self.mp1_label.config(text="계정1 MP: ⏸ 일시정지됨", fg="orange")
+        self.hp2_label.config(text="계정2 HP: ⏸ 일시정지됨", fg="orange")
+        self.mp_label.config(text="계정2 MP: ⏸ 일시정지됨", fg="orange")
         self.pet_label.config(text="펫 HP (최대3): ⏸ 일시정지됨", fg="orange")
-        self.monster_label.config(text="몬스터 감지: ⏸ 일시정지됨", fg="orange")
+        self.monster_label.config(text="선공몹 감지: ⏸ 일시정지됨", fg="orange")
         self.mon_status_label.config(text="선공몹 감지: 일시정지", fg="gray")
         self.redblood_label.config(text="적혈 감지: ⏸ 일시정지됨", fg="orange")
         self.red_status_label.config(text="적혈 감지: 일시정지", fg="gray")
@@ -3839,7 +3888,7 @@ class LineageMonitorApp:
                     rect = self.get_area_rect(FEATURE_BY_KEY[k]["rect"])
                     if k in ("hp1", "hp2"):
                         val = self.calc_bar_percent(rect, "hp", src)
-                    elif k == "mp":
+                    elif k in ("mp1", "mp"):
                         val = self.calc_bar_percent(rect, "mp", src)
                     elif k == "pet":
                         val = self.detect_pet_hps(rect, src)
@@ -3874,11 +3923,13 @@ class LineageMonitorApp:
     def _show_feature_error(self, k, msg):
         txt = "⚠ " + (msg or "").replace("\n", " ")[:58]
         if k == "hp1":
-            self.hp1_label.config(text=f"본캐 HP 1: {txt}", fg="orange")
+            self.hp1_label.config(text=f"계정1 HP: {txt}", fg="orange")
+        elif k == "mp1":
+            self.mp1_label.config(text=f"계정1 MP: {txt}", fg="orange")
         elif k == "hp2":
-            self.hp2_label.config(text=f"쫄법 HP 2: {txt}", fg="orange")
+            self.hp2_label.config(text=f"계정2 HP: {txt}", fg="orange")
         elif k == "mp":
-            self.mp_label.config(text=f"쫄법 MP: {txt}", fg="orange")
+            self.mp_label.config(text=f"계정2 MP: {txt}", fg="orange")
         elif k == "pet":
             self.pet_label.config(text=f"펫 HP (최대3): {txt}", fg="orange")
         elif k == "monster":
@@ -3895,23 +3946,29 @@ class LineageMonitorApp:
         values = result.get("values", {})
         errors = result.get("errors", {})
         hp1_thresh = self._int_var(self.hp1_thresh_var, 50)
+        mp1_thresh = self._int_var(self.mp1_thresh_var, 90)
         hp2_thresh = self._int_var(self.hp2_thresh_var, 40)
         mp_thresh = self._int_var(self.mp_thresh_var, 90)
         pet_thresh = self._int_var(self.pet_thresh_var, 85)
-        candidates = {"hp1": False, "hp2": False, "mp": False, "pet": False, "monster": False, "redblood": False}
-        sampled = {"hp1": values.get("hp1") is not None, "hp2": values.get("hp2") is not None,
-                   "mp": values.get("mp") is not None, "pet": values.get("pet") is not None,
+        candidates = {"hp1": False, "mp1": False, "hp2": False, "mp": False, "pet": False, "monster": False, "redblood": False}
+        sampled = {"hp1": values.get("hp1") is not None, "mp1": values.get("mp1") is not None,
+                   "hp2": values.get("hp2") is not None, "mp": values.get("mp") is not None,
+                   "pet": values.get("pet") is not None,
                    "monster": values.get("monster") is not None, "redblood": values.get("redblood") is not None}
-        hp1_pct, hp2_pct, mp_pct, pet_pcts = values.get("hp1"), values.get("hp2"), values.get("mp"), values.get("pet")
+        hp1_pct, mp1_pct = values.get("hp1"), values.get("mp1")
+        hp2_pct, mp_pct, pet_pcts = values.get("hp2"), values.get("mp"), values.get("pet")
         if self.enable_vars["enable_hp1"].get() and hp1_pct is not None:
             candidates["hp1"] = hp1_pct <= hp1_thresh
-            self.hp1_label.config(text=f"본캐 HP 1: {'⚠️' if candidates['hp1'] else '🟢'} {hp1_pct}% ({'위험! 힐 필요' if candidates['hp1'] else '안전'})", fg="red" if candidates['hp1'] else "green")
+            self.hp1_label.config(text=f"계정1 HP: {'⚠️' if candidates['hp1'] else '🟢'} {hp1_pct}% ({'위험! 힐 필요' if candidates['hp1'] else '안전'})", fg="red" if candidates['hp1'] else "green")
+        if self.enable_vars["enable_mp1"].get() and mp1_pct is not None:
+            candidates["mp1"] = mp1_pct >= mp1_thresh
+            self.mp1_label.config(text=f"계정1 MP: {'✨' if candidates['mp1'] else '⏳'} {mp1_pct}% ({'가득 참' if candidates['mp1'] else '회복 중'})", fg="blue" if candidates['mp1'] else "gray")
         if self.enable_vars["enable_hp2"].get() and hp2_pct is not None:
             candidates["hp2"] = hp2_pct <= hp2_thresh
-            self.hp2_label.config(text=f"쫄법 HP 2: {'⚠️' if candidates['hp2'] else '🟢'} {hp2_pct}% ({'위험! 힐 필요' if candidates['hp2'] else '안전'})", fg="red" if candidates['hp2'] else "green")
+            self.hp2_label.config(text=f"계정2 HP: {'⚠️' if candidates['hp2'] else '🟢'} {hp2_pct}% ({'위험! 힐 필요' if candidates['hp2'] else '안전'})", fg="red" if candidates['hp2'] else "green")
         if self.enable_vars["enable_mp"].get() and mp_pct is not None:
             candidates["mp"] = mp_pct >= mp_thresh
-            self.mp_label.config(text=f"쫄법 MP: {'✨' if candidates['mp'] else '⏳'} {mp_pct}% ({'가득 참' if candidates['mp'] else '회복 중'})", fg="blue" if candidates['mp'] else "gray")
+            self.mp_label.config(text=f"계정2 MP: {'✨' if candidates['mp'] else '⏳'} {mp_pct}% ({'가득 참' if candidates['mp'] else '회복 중'})", fg="blue" if candidates['mp'] else "gray")
         if self.enable_vars["enable_pet"].get() and pet_pcts is not None:
             candidates["pet"] = bool(pet_pcts) and any(p <= pet_thresh for p in pet_pcts)
             if not pet_pcts:
@@ -3959,12 +4016,13 @@ class LineageMonitorApp:
                     if fs["min_pct"] is None or val < fs["min_pct"]:
                         fs["min_pct"] = val
                     fs["sample_count"] = fs.get("sample_count", 0) + 1
-            # MP 최저값
-            if mp_pct is not None:
-                fs = self.feature_stats["mp"]
-                if fs["min_pct"] is None or mp_pct < fs["min_pct"]:
-                    fs["min_pct"] = mp_pct
-                fs["sample_count"] = fs.get("sample_count", 0) + 1
+            # MP 최저값 (계정1 mp1, 계정2 mp)
+            for k, val in (("mp1", mp1_pct), ("mp", mp_pct)):
+                if val is not None:
+                    fs = self.feature_stats.setdefault(k, {"min_pct": None, "alarm_count": 0, "disconnect_count": 0, "sample_count": 0})
+                    if fs["min_pct"] is None or val < fs["min_pct"]:
+                        fs["min_pct"] = val
+                    fs["sample_count"] = fs.get("sample_count", 0) + 1
             # 펫 HP 최저값
             if pet_pcts:
                 min_pet = min(pet_pcts)
@@ -3983,13 +4041,13 @@ class LineageMonitorApp:
                 if red_count > fs.get("max_count", 0):
                     fs["max_count"] = red_count
                 fs["sample_count"] = fs.get("sample_count", 0) + 1
-            # 기능별 계정 귀속 (hp1→계정1, hp2→계정2, 나머지는 창 지정 우선·미지정 시 기본 귀속)
-            for key, val in (("hp1", hp1_pct), ("hp2", hp2_pct), ("mp", mp_pct)):
+            # 기능별 계정 귀속 (hp1/mp1→계정1, hp2/mp→계정2, 나머지는 창 지정 우선·미지정 시 기본 귀속)
+            for key, val in (("hp1", hp1_pct), ("mp1", mp1_pct), ("hp2", hp2_pct), ("mp", mp_pct)):
                 if val is not None:
                     target_acc = self._resolve_feature_account(key, account_label)
                     target_stats = self.account_feature_stats.get(target_acc)
                     if target_stats is not None:
-                        fs = target_stats[key]
+                        fs = target_stats.setdefault(key, {"min_pct": None, "alarm_count": 0, "disconnect_count": 0, "sample_count": 0})
                         if fs["min_pct"] is None or val < fs["min_pct"]:
                             fs["min_pct"] = val
                         fs["sample_count"] = fs.get("sample_count", 0) + 1
@@ -4012,13 +4070,14 @@ class LineageMonitorApp:
                         fs["sample_count"] = fs.get("sample_count", 0) + 1
         for target_acc in ("계정1", "계정2"):
             acc_hp1 = hp1_pct if self._resolve_feature_account("hp1", account_label) == target_acc else None
+            acc_mp1 = mp1_pct if self._resolve_feature_account("mp1", account_label) == target_acc else None
             acc_hp2 = hp2_pct if self._resolve_feature_account("hp2", account_label) == target_acc else None
             acc_mp = mp_pct if self._resolve_feature_account("mp", account_label) == target_acc else None
             acc_pet = pet_pcts if self._resolve_feature_account("pet", account_label) == target_acc else None
             acc_mon = monster_count if self._resolve_feature_account("monster", account_label) == target_acc else None
             acc_red = red_count if self._resolve_feature_account("redblood", account_label) == target_acc else None
-            if any(x is not None for x in (acc_hp1, acc_hp2, acc_mp, acc_mon, acc_red)) or acc_pet:
-                self._record_character_sample(target_acc, acc_hp1, acc_hp2, acc_mp, acc_pet, acc_mon, acc_red)
+            if any(x is not None for x in (acc_hp1, acc_mp1, acc_hp2, acc_mp, acc_mon, acc_red)) or acc_pet:
+                self._record_character_sample(target_acc, acc_hp1, acc_hp2, acc_mp, acc_pet, acc_mon, acc_red, mp1_pct=acc_mp1)
         self._persist_monitor_stats()
         if alarm_ready and (time.time() - self.last_alarm_time > 1.5):
             self.play_tone(1800, 0.35)
