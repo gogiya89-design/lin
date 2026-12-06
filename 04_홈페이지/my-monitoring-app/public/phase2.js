@@ -1042,7 +1042,7 @@
             <div style="display:flex;align-items:center;flex-wrap:wrap;gap:6px">
               <strong style="font-size:15px">${onDot}${esc(rec.character_name || _selectedChar)}</strong>
               ${rec.guild_name ? `<span class="loc-pill">[${esc(rec.guild_name)}]</span>` : ''}
-              ${rec.party_name ? `<span class="loc-pill" style="color:var(--accent-text)">파티 ${esc(rec.party_name)}</span>` : ''}
+              ${rec.party_name && rec.party_name !== rec.guild_name ? `<span class="loc-pill" style="color:var(--accent-text)">혈맹 ${esc(rec.party_name)}</span>` : ''}
               ${actSt ? actSt.onBadgeHtml : ''}
               ${locBadge}
             </div>

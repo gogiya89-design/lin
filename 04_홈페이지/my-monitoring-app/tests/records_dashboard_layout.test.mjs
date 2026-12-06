@@ -43,7 +43,10 @@ test('랭킹 블록은 실제 단원 랭킹 API 순위를 사용한다', () => {
   assert.match(html, /🏆 랭킹/);
   assert.match(html, /apiFetch\('\/api\/rankings\?sort=points'\)/);
   assert.match(html, /apiFetch\('\/api\/rankings\?sort=level'\)/);
-  assert.match(html, /apiFetch\('\/api\/rankings\?sort=today_exp'\)/);
+  assert.match(html, /apiFetch\('\/api\/rankings\?sort=today_surge'\)/);
+  assert.match(html, /apiFetch\('\/api\/rankings\?sort=invites'\)/);
+  assert.match(html, /apiFetch\('\/api\/rankings\?sort=wallet'\)/);
+  assert.match(html, /apiFetch\('\/api\/rankings\?sort=golden_goblin'\)/);
   assert.match(html, /rankForCurrentUser\(cachedRecordsRankings\.points\)/);
   assert.doesNotMatch(html, /랭킹 정보 통합 영역/);
 });

@@ -724,11 +724,12 @@
     .records-meter{margin:7px 0}.records-meter-head{display:flex;justify-content:space-between;font-size:11px;margin-bottom:3px;align-items:center}
     .records-meter-track{height:8px;border-radius:999px;background:var(--surface-alt);border:1px solid var(--border);overflow:hidden}
     .records-meter-track i{display:block;height:100%;border-radius:999px}
-    .records-stat-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-top:auto;padding-top:8px}
-    .records-stat{background:var(--surface);border:1px solid var(--border);border-radius:7px;padding:6px;text-align:center}.records-stat span{display:block;color:var(--muted);font-size:10px}.records-stat b{font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
-    .records-rank-content{flex:1;display:grid;gap:7px;grid-auto-rows:1fr}
-    .records-rank-card{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:9px 11px;display:flex;flex-direction:column;justify-content:center}
-    .records-rank-card small{font-size:11px;color:var(--muted)}.records-rank-card b{font-size:17px;color:var(--accent-text);margin-top:2px}
+    .records-stat-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin-top:auto;padding-top:8px}
+    .records-stat-meta{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin-top:5px}
+    .records-stat{background:var(--surface);border:1px solid var(--border);border-radius:7px;padding:5px 4px;text-align:center}.records-stat span{display:block;color:var(--muted);font-size:10px}.records-stat b{font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
+    .records-rank-content{flex:1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;grid-auto-rows:1fr}
+    .records-rank-card{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:7px 9px;display:flex;flex-direction:column;justify-content:center}
+    .records-rank-card small{font-size:10px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.records-rank-card b{font-size:15px;color:var(--accent-text);margin-top:2px}
     .records-equip-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;max-height:280px;overflow-y:auto}
     .records-equip{background:var(--surface);border:1px solid var(--border);border-radius:7px;padding:7px 8px;font-size:11px;min-width:0;display:flex;flex-direction:column;justify-content:center;gap:2px}
     .records-equip.is-swap{border-color:rgba(74,222,128,0.42);background:rgba(34,197,94,0.06)}
@@ -929,15 +930,19 @@
         <div class="section-head">
           <div>
             <h2 class="section-title">서커스단원 현황 · 랭킹</h2>
-            <p class="section-sub">대표 캐릭터 현황과 자동 출석(+1P/일)·초대 완료(+100P) 기반 해골투구 등급을 확인할 수 있습니다.</p>
+            <div class="section-sub" style="display:flex;flex-direction:column;gap:3px;font-size:12px;line-height:1.45;margin-top:4px;">
+              <div>👑 <b>최고레벨</b>: 누적 절대 EXP 순 (레벨·경험치% 표기, 계정 1·2 대표 각각 반영) &nbsp;·&nbsp; 🔥 <b>오늘 급상승</b>: 당일 EXP 1,000당 1점 + 아데나 100당 1점</div>
+              <div>💀 <b>해골투구 · 포인트</b>: 자동 출석 +1P/일 · 초대 완료 +100P (아이디 기준) &nbsp;·&nbsp; 🤝 <b>초대 랭킹</b>: 30일 사냥 완료 초대 수 (+100P/명, 아이디 기준)</div>
+              <div>💳 <b>지갑전사</b>: 10분 내 전 계정·부캐 합산 아데나 100만+ 급증 시 100만당 100점 누적 (이동·감소 제외) &nbsp;·&nbsp; 💰 <b>황금고블린</b>: 스왑 장비(+4 이상 인벤 보유) 제외 착용 장비 강화합 × 2</div>
+            </div>
           </div>
           <div class="inline-actions">
             <div class="seg-bar" role="tablist">
-              <button class="seg-tab active" type="button" data-rank-sort="level" title="누적 절대 EXP 기준 정렬 · 레벨 및 경험치(%) 표시">최고레벨</button>
+              <button class="seg-tab active" type="button" data-rank-sort="level" title="누적 절대 EXP 기준 정렬 · 레벨 및 경험치(%) 표시">👑 최고레벨</button>
               <button class="seg-tab" type="button" data-rank-sort="today_surge" title="하루 동안 증가한 절대 EXP 1,000당 1점 + 아데나 100당 1점 합산">🔥 오늘 급상승</button>
-              <button class="seg-tab" type="button" data-rank-sort="points" title="홈페이지 아이디 1개 기준 해골투구 · 활동 포인트">해골투구 · 포인트</button>
-              <button class="seg-tab" type="button" data-rank-sort="invites">초대 랭킹</button>
-              <button class="seg-tab" type="button" data-rank-sort="wallet" title="10분 내 전체 캐릭터(1·2계정+부캐) 합산 아데나 100만 이상 급증 시 100만당 100점 누적 (이동·감소 제외)">지갑전사</button>
+              <button class="seg-tab" type="button" data-rank-sort="points" title="홈페이지 아이디 1개 기준 해골투구 · 활동 포인트">💀 해골투구 · 포인트</button>
+              <button class="seg-tab" type="button" data-rank-sort="invites" title="30일 사냥 완료 초대 수 및 초대 포인트">🤝 초대 랭킹</button>
+              <button class="seg-tab" type="button" data-rank-sort="wallet" title="10분 내 전체 캐릭터(1·2계정+부캐) 합산 아데나 100만 이상 급증 시 100만당 100점 누적 (이동·감소 제외)">💳 지갑전사</button>
               <button class="seg-tab" type="button" data-rank-sort="golden_goblin" title="스왑 장비(+4 이상 인벤 보유) 제외 착용 장비 강화합 × 2">💰 황금고블린</button>
             </div>
             <button id="refreshRankingsBtn" class="btn btn-secondary btn-sm" type="button">새로고침</button>
@@ -945,8 +950,6 @@
         </div>
 
         <div id="rankingMasterBanner" class="notice-banner info hidden"></div>
-
-        <div id="rankingsClassAvgStrip" class="class-avg-strip hidden"></div>
 
         <div class="panel">
           <div class="table-wrap" style="margin-top: 0;">
@@ -1488,7 +1491,7 @@
     let cachedMainSamples = [];
     let cachedMainAnalytics = null;
     let cachedRankings = [];
-    let cachedRecordsRankings = { points: [], level: [], today_exp: [] };
+    let cachedRecordsRankings = { level: [], today_surge: [], points: [], invites: [], wallet: [], golden_goblin: [] };
     let cachedClassAverages = [];
     let cachedAdminUsers = [];
     let cachedAdminRecords = [];
@@ -3066,6 +3069,8 @@
     function compareByLevelThenAdena(a, b) {
       const lvDiff = Number(b?.level ?? -1) - Number(a?.level ?? -1);
       if (lvDiff !== 0) return lvDiff;
+      const pctDiff = Number(b?.exp_percent ?? -1) - Number(a?.exp_percent ?? -1);
+      if (pctDiff !== 0) return pctDiff;
       const adenaA = Number(a?.adena ?? a?.total_adena ?? -1);
       const adenaB = Number(b?.adena ?? b?.total_adena ?? -1);
       if (adenaB !== adenaA) return adenaB - adenaA;
@@ -3285,7 +3290,7 @@
               <div style="display:flex;align-items:center;flex-wrap:wrap;gap:6px">
                 <strong style="font-size:17px">${escHtml(r.character_name)}</strong>
                 ${r.guild_name ? `<span class="loc-pill" style="color:var(--accent-text)">[${escHtml(r.guild_name)}]</span>` : ''}
-                ${r.party_name ? `<span class="loc-pill">파티 ${escHtml(r.party_name)}</span>` : ''}
+                ${r.party_name && r.party_name !== r.guild_name ? `<span class="loc-pill">혈맹 ${escHtml(r.party_name)}</span>` : ''}
                 ${r.character_class ? `<span class="loc-pill">${escHtml(r.character_class)}${r.gender_name ? ` (${escHtml(r.gender_name)})` : ''}</span>` : ''}
                 ${onBadge}
                 ${st.locBadgeHtml}
@@ -3342,8 +3347,8 @@
                     <div class="mono" style="font-weight:700;color:var(--accent-text)">+${r.equip_enhance_sum || 0}</div>
                   </div>
                   <div style="background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:8px;text-align:center">
-                    <div style="font-size:11px;color:var(--muted)">파티</div>
-                    <div class="mono" style="font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(r.party_name || '-')}</div>
+                    <div style="font-size:11px;color:var(--muted)">혈맹</div>
+                    <div class="mono" style="font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(r.guild_name || r.party_name || '-')}</div>
                   </div>
                 </div>
               </div>
@@ -3819,27 +3824,11 @@
 
     $('#refreshRankingsBtn').addEventListener('click', loadRankings);
 
-    function renderClassAverageStrip(avgs, hideForViewer) {
+    function renderClassAverageStrip() {
       const strip = $('#rankingsClassAvgStrip');
       if (!strip) return;
       strip.innerHTML = '';
-      if (hideForViewer || !avgs || !avgs.length) {
-        strip.classList.add('hidden');
-        return;
-      }
-      strip.classList.remove('hidden');
-      for (const a of avgs.slice(0, 6)) {
-        strip.appendChild(
-          el('div', { className: 'class-avg-card' }, [
-            el('div', { style: 'display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;' }, [
-              el('strong', { style: 'font-size:13px;', text: a.character_class }),
-              el('span', { className: 'mono', style: 'color:var(--muted);font-size:11px;', text: `${a.count}명` }),
-            ]),
-            el('div', { className: 'mono', style: 'color:var(--muted);', text: `평균 Lv ${a.avg_level ?? '-'} · 강화합 +${a.avg_enhance_sum ?? 0}` }),
-            el('div', { className: 'mono', style: 'color:var(--muted);margin-top:2px;', text: `AC ${a.avg_ac ?? '-'} · MR ${a.avg_mr ?? '-'}` }),
-          ])
-        );
-      }
+      strip.classList.add('hidden');
     }
 
     async function loadRankings() {
@@ -3881,20 +3870,20 @@
             el('th', { text: '단원' }),
             el('th', { className: 'num-col', text: '완료 초대' }),
             el('th', { className: 'num-col', text: '초대 포인트' }),
-            el('th', { className: 'num-col', text: '총 포인트 · 출석' }),
+            el('th', { className: 'num-col', text: '총 포인트' }),
             el('th', { text: '대표 캐릭터' }),
             el('th', { text: '최근 갱신' }),
           ])
         );
       } else {
         const metricColLabel = rankSort === 'points'
-          ? '포인트 · 출석'
+          ? '포인트'
           : rankSort === 'today_surge'
             ? '오늘 급상승 점수'
             : rankSort === 'wallet'
               ? '지갑전사 점수'
               : rankSort === 'golden_goblin'
-                ? '황금고블린 점수 (강화합×2)'
+                ? '황금고블린 점수'
                 : '오늘 성장';
         thead.appendChild(
           el('tr', {}, [
@@ -3990,7 +3979,7 @@
               el('td', {}, renderAuthorInline(e.nickname, e.role, e.fun_level, e.username, e.points)),
               el('td', { className: 'num-col', text: `${e.completed_invites ?? 0}명` }),
               el('td', { className: 'num-col', text: `+${fmtNum(e.invite_points ?? 0)} P` }),
-              el('td', { className: 'num-col', text: `${fmtNum(e.points ?? 0)}P (${e.active_days_count ?? 0}일)` }),
+              el('td', { className: 'num-col', text: `${fmtNum(e.points ?? 0)}P` }),
               makeCharCell(),
               el('td', { text: fmtDate(e.updated_at) }),
             ])
@@ -4000,23 +3989,16 @@
 
         const makeMetricCell = () => {
           if (rankSort === 'points') {
-            return el('td', { className: 'num-col', text: `${fmtNum(e.points ?? 0)}P (출석 ${e.active_days_count ?? 0}일)` });
+            return el('td', { className: 'num-col mono', style: 'font-weight:700;color:var(--accent-text);', text: `${fmtNum(e.points ?? 0)}P` });
           }
           if (rankSort === 'today_surge') {
-            const subParts = [];
-            if (e.today_exp_gain != null) subParts.push(`EXP +${fmtNum(e.today_exp_gain)} (${fmtNum(e.today_surge_exp_score ?? 0)}점)`);
-            else if (e.today_exp_percent != null) subParts.push(`EXP ${fmtPct(e.today_exp_percent, true)}`);
-            if (e.today_adena_gain != null) subParts.push(`아데나 ${fmtSignedNum(e.today_adena_gain)} (${fmtNum(e.today_surge_adena_score ?? 0)}점)`);
-            return el('td', { className: 'num-col' }, [
-              el('div', { className: 'mono', style: 'font-weight:700;color:var(--accent-text);', text: `${fmtNum(e.today_surge_score ?? 0)}점` }),
-              subParts.length ? el('div', { style: 'font-size:10px;color:var(--muted);margin-top:2px;', text: subParts.join(' · ') }) : null,
-            ]);
+            return el('td', { className: 'num-col mono', style: 'font-weight:700;color:var(--accent-text);', text: `${fmtNum(e.today_surge_score ?? 0)}점` });
           }
           if (rankSort === 'wallet') {
-            return el('td', { className: 'num-col', text: `${fmtNum(e.wallet_score ?? 0)}점${(e.wallet_event_count ?? 0) > 0 ? ` (${e.wallet_event_count}회)` : ''}` });
+            return el('td', { className: 'num-col mono', style: 'font-weight:700;color:var(--accent-text);', text: `${fmtNum(e.wallet_score ?? 0)}점` });
           }
           if (rankSort === 'golden_goblin') {
-            return el('td', { className: 'num-col', text: `${fmtNum(e.golden_goblin_score ?? 0)}점 (강화합 +${fmtNum(e.equip_enhance_sum ?? 0)})` });
+            return el('td', { className: 'num-col mono', style: 'font-weight:700;color:var(--accent-text);', text: `${fmtNum(e.golden_goblin_score ?? 0)}점` });
           }
           return el('td', { className: 'num-col', text: growthLabel });
         };
@@ -4271,7 +4253,8 @@
         return;
       }
 
-      for (const r of records) {
+      const orderedRecords = myRecordsMode ? records.slice().sort(compareByLevelThenAdena) : records;
+      for (const r of orderedRecords) {
         const isMain = Number(r.is_main) === 1;
         const slotText = `${r.account_label || '계정1'}${isMain ? ' · 대표' : ''}`;
         const recSt = evaluateCharacterActivityState(r, cachedMySessions);
@@ -4281,7 +4264,7 @@
         const charSub = [
           r.server_name || '서버 미지정',
           r.guild_name ? `[${r.guild_name}]` : '',
-          r.party_name ? `파티 ${r.party_name}` : '',
+          r.party_name && r.party_name !== r.guild_name ? `혈맹 ${r.party_name}` : '',
           r.character_class || '',
           r.ac != null || r.mr != null ? `AC ${r.ac ?? '-'}/MR ${r.mr ?? '-'}` : '',
           r.equip_enhance_sum ? `+${r.equip_enhance_sum}` : '',
@@ -5366,7 +5349,7 @@
           <div class="records-identity-row">
             <strong class="records-identity-name">${esc(main.character_name)}</strong>
             ${main.guild_name ? `<span class="loc-pill is-guild">[${esc(main.guild_name)}]</span>` : ''}
-            ${main.party_name ? `<span class="loc-pill">파티 ${esc(main.party_name)}</span>` : ''}
+            ${main.party_name && main.party_name !== main.guild_name ? `<span class="loc-pill">혈맹 ${esc(main.party_name)}</span>` : ''}
             ${main.character_class ? `<span class="loc-pill">${esc(main.character_class)}${main.gender_name ? ` (${esc(main.gender_name)})` : ''}</span>` : ''}
             ${mainSt.onBadgeHtml}
             ${mainSt.locBadgeHtml}
@@ -5413,23 +5396,31 @@
         <div class="align-spectrum"><div class="align-thumb" style="left:${alignPct}%"></div></div>
         <div style="display:flex;justify-content:space-between;font-size:10px;color:var(--muted);margin-bottom:8px"><span>카오틱 -32,768</span><span>0</span><span>라우풀 +32,767</span></div>
         <div class="records-stat-grid">
-          <div class="records-stat"><span>AC</span><b>${esc(main.ac)}</b></div>
-          <div class="records-stat"><span>MR</span><b>${esc(main.mr)}</b></div>
+          <div class="records-stat"><span>STR</span><b class="mono">${esc(main.stat_str)}</b></div>
+          <div class="records-stat"><span>DEX</span><b class="mono">${esc(main.stat_dex)}</b></div>
+          <div class="records-stat"><span>INT</span><b class="mono">${esc(main.stat_int)}</b></div>
+          <div class="records-stat"><span>CON</span><b class="mono">${esc(main.stat_con)}</b></div>
+          <div class="records-stat"><span>WIS</span><b class="mono">${esc(main.stat_wis)}</b></div>
+          <div class="records-stat"><span>CHA</span><b class="mono">${esc(main.stat_cha)}</b></div>
+        </div>
+        <div class="records-stat-meta">
           <div class="records-stat"><span>강화합</span><b style="color:var(--accent-text)">+${fmtNum(main.equip_enhance_sum || 0)}</b></div>
-          <div class="records-stat"><span>파티</span><b>${esc(main.party_name || '-')}</b></div>
+          <div class="records-stat"><span>혈맹</span><b>${esc(main.guild_name || main.party_name || '-')}</b></div>
         </div>
       `;
 
       const rankForCurrentUser = (entries) => {
         const visible = (entries || []).filter((entry) => !entry.is_hidden);
-        const own = visible.find((entry) => String(entry.user_id) === String(currentUser?.id));
-        if (!own) return null;
-        return visible.findIndex((entry) => String(entry.user_id) === String(currentUser?.id)) + 1;
+        const idx = visible.findIndex((entry) => String(entry.user_id) === String(currentUser?.id));
+        return idx >= 0 ? idx + 1 : null;
       };
       const rankFields = [
-        ['단원 포인트', rankForCurrentUser(cachedRecordsRankings.points)],
-        ['대표 레벨', rankForCurrentUser(cachedRecordsRankings.level)],
-        ['오늘 경험치', rankForCurrentUser(cachedRecordsRankings.today_exp)],
+        ['👑 최고레벨', rankForCurrentUser(cachedRecordsRankings.level)],
+        ['🔥 오늘 급상승', rankForCurrentUser(cachedRecordsRankings.today_surge)],
+        ['💀 포인트', rankForCurrentUser(cachedRecordsRankings.points)],
+        ['🤝 초대 랭킹', rankForCurrentUser(cachedRecordsRankings.invites)],
+        ['💳 지갑전사', rankForCurrentUser(cachedRecordsRankings.wallet)],
+        ['💰 황금고블린', rankForCurrentUser(cachedRecordsRankings.golden_goblin)],
       ];
       if (rankList) {
         rankList.innerHTML = rankFields
@@ -5618,21 +5609,31 @@
     async function loadMyDashboard() {
       renderTokenUI();
       try {
-        const [recData, dailyData, sessData, subData, priceMap, pointsRank, levelRank, todayExpRank] = await Promise.all([
+        const [recData, dailyData, sessData, subData, priceMap, levelRank, surgeRank, pointsRank, invitesRank, walletRank, goblinRank] = await Promise.all([
           apiFetch('/api/records?scope=mine'),
           apiFetch('/api/daily?scope=mine'),
           apiFetch('/api/sessions?scope=mine'),
           apiFetch('/api/sub-characters?scope=mine').catch(() => ({ sub_characters: [] })),
           ensureRecordsItemPriceMap(),
-          apiFetch('/api/rankings?sort=points').catch(() => ({ entries: [] })),
           apiFetch('/api/rankings?sort=level').catch(() => ({ entries: [] })),
-          apiFetch('/api/rankings?sort=today_exp').catch(() => ({ entries: [] })),
+          apiFetch('/api/rankings?sort=today_surge').catch(() => ({ entries: [] })),
+          apiFetch('/api/rankings?sort=points').catch(() => ({ entries: [] })),
+          apiFetch('/api/rankings?sort=invites').catch(() => ({ entries: [] })),
+          apiFetch('/api/rankings?sort=wallet').catch(() => ({ entries: [] })),
+          apiFetch('/api/rankings?sort=golden_goblin').catch(() => ({ entries: [] })),
         ]);
         cachedMyRecords = recData.records || [];
         cachedMyDaily = dailyData.summaries || [];
         cachedMySessions = sessData.sessions || [];
         cachedMySubChars = subData.sub_characters || [];
-        cachedRecordsRankings = { points: pointsRank.entries || [], level: levelRank.entries || [], today_exp: todayExpRank.entries || [] };
+        cachedRecordsRankings = {
+          level: levelRank.entries || [],
+          today_surge: surgeRank.entries || [],
+          points: pointsRank.entries || [],
+          invites: invitesRank.entries || [],
+          wallet: walletRank.entries || [],
+          golden_goblin: goblinRank.entries || [],
+        };
         cachedMainSamples = [];
         cachedMainAnalytics = null;
 
