@@ -724,9 +724,9 @@
     .records-meter{margin:7px 0}.records-meter-head{display:flex;justify-content:space-between;font-size:11px;margin-bottom:3px;align-items:center}
     .records-meter-track{height:8px;border-radius:999px;background:var(--surface-alt);border:1px solid var(--border);overflow:hidden}
     .records-meter-track i{display:block;height:100%;border-radius:999px}
-    .records-stat-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin-top:auto;padding-top:8px}
-    .records-stat-meta{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin-top:5px}
-    .records-stat{background:var(--surface);border:1px solid var(--border);border-radius:7px;padding:5px 4px;text-align:center}.records-stat span{display:block;color:var(--muted);font-size:10px}.records-stat b{font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
+    .records-stat-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;margin-top:auto;padding-top:6px}
+    .records-stat-meta{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;margin-top:4px}
+    .records-stat{background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:3px 7px;display:flex;align-items:center;justify-content:space-between;gap:4px;min-height:0}.records-stat span{color:var(--muted);font-size:11px;line-height:1.2;flex:none}.records-stat b{font-size:12px;line-height:1.2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .records-rank-content{flex:1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;grid-auto-rows:1fr}
     .records-rank-card{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:7px 9px;display:flex;flex-direction:column;justify-content:center}
     .records-rank-card small{font-size:10px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.records-rank-card b{font-size:15px;color:var(--accent-text);margin-top:2px}
@@ -763,7 +763,7 @@
 <body>
   <section id="gateView" class="gate-wrap hidden">
     <div class="gate-card">
-      <div class="gate-brand">린클 서커스단</div>
+      <div class="gate-brand">서커스단</div>
       <h1 class="gate-title">서커스 단원 모집중</h1>
 
       <div id="gateAlert" class="notice-banner hidden"></div>
@@ -858,7 +858,7 @@
   <div id="appShell" class="hidden">
     <header class="topbar">
       <div class="topbar-inner">
-        <div class="brand">린클 서커스단</div>
+        <div class="brand">서커스단</div>
         <nav class="nav-links" aria-label="주요 메뉴">
           <button class="nav-link active" type="button" data-view="notice">공지사항</button>
           <button class="nav-link" type="button" data-view="free">자유게시판</button>
@@ -1189,10 +1189,9 @@
         <div class="section-head">
           <div>
             <h2 class="section-title">서커스단장 마스터 관리</h2>
-            <p class="section-sub">가입 승인/반려, 회원 관리(아이디·닉네임·포인트/해골투구), 랭킹판 공개 제어, 전체 단원 기록 열람</p>
+            <p class="section-sub">가입 승인/반려, 회원 관리(아이디·닉네임·포인트/해골투구), 전체 단원 기록 열람</p>
           </div>
           <div class="inline-actions">
-            <button id="toggleRankingPublicBtn" class="btn btn-secondary btn-sm" type="button">랭킹판: 비공개</button>
             <button id="runCleanupBtn" class="btn btn-secondary btn-sm" type="button">30일 지난 데이터 정리</button>
           </div>
         </div>
@@ -3210,10 +3209,49 @@
       return svg;
     }
 
+    function dedupeEquipAndSwap(equipList, invList = []) {
+      const normKey = (it) => {
+        const name = String(it?.name || '').trim().replace(/\s+/g, ' ');
+        const bless = String(it?.bless || '').trim();
+        return `${name}||${bless && bless !== '일반' ? bless : ''}`;
+      };
+      const normalize = (raw) => (typeof raw === 'string' ? { name: raw } : (raw || {}));
+      const baseRaw = (equipList || []).map(normalize).filter((it) => String(it.name || '').trim());
+      const worn = [];
+      const wornKeys = new Set();
+      const rawSwaps = [];
+      for (const it of baseRaw) {
+        const isSwap = it.swap === true || Number(it.swap) === 1 || it.is_swap === true;
+        if (isSwap) rawSwaps.push({ ...it, swap: true });
+        else {
+          worn.push({ ...it, swap: false });
+          wornKeys.add(normKey(it));
+        }
+      }
+      const swaps = [];
+      const swapKeys = new Set();
+      for (const it of rawSwaps) {
+        const k = normKey(it);
+        if (wornKeys.has(k) || swapKeys.has(k)) continue;
+        swapKeys.add(k);
+        swaps.push(it);
+      }
+      const invRaw = (invList || []).map(normalize).filter((it) => String(it.name || '').trim());
+      for (const it of invRaw) {
+        const isSwap = Boolean(it.swap) || (it.enchant != null && Number(it.enchant) >= 4);
+        if (!isSwap) continue;
+        const k = normKey(it);
+        if (wornKeys.has(k) || swapKeys.has(k)) continue;
+        swapKeys.add(k);
+        swaps.push({ ...it, swap: true, _fromInv: true });
+      }
+      return [...worn, ...swaps];
+    }
+
     function openCharacterDetailModal(r, opts = {}) {
       if (!r || !r.character_name) return;
       const canSeePrivate = !opts.isPublicView || r.user_id === currentUser?.id || isMasterEffective();
-      const equipArr = parseJsonArr(r.equip_snapshot);
+      const equipArr = dedupeEquipAndSwap(parseJsonArr(r.equip_snapshot));
       const invArr = parseJsonArr(r.inventory_snapshot);
       const whArr = parseJsonArr(r.warehouse_snapshot);
       const itemChanges = parseJsonArr(r.item_changes_json);
@@ -3435,9 +3473,7 @@
       }
 
       function renderEquipTab() {
-        const normalizedEquip = equipArr
-          .map((raw) => (typeof raw === 'string' ? { name: raw } : (raw || {})))
-          .filter((it) => String(it.name || '').trim());
+        const normalizedEquip = dedupeEquipAndSwap(equipArr);
         const swapCnt = normalizedEquip.filter((it) => Boolean(it.swap)).length;
         const wornCnt = normalizedEquip.length - swapCnt;
         const cardsHtml = normalizedEquip.length
@@ -3785,8 +3821,32 @@
       renderStatusTab();
       wrap.appendChild(tabBar);
       wrap.appendChild(bodyBox);
-      const showVsBtn = Boolean(opts.isPublicView || (currentUser && r.user_id && Number(r.user_id) !== Number(currentUser.id)));
+      const isOwnMasterChar = Boolean(isMasterEffective() && currentUser && r.id && Number(r.user_id) === Number(currentUser.id));
+      const isHiddenForViewer = !isMasterEffective() && Number(r.is_hidden) === 1;
+      const showVsBtn = !isHiddenForViewer && Boolean(opts.isPublicView || (currentUser && r.user_id && Number(r.user_id) !== Number(currentUser.id)));
       wrap.appendChild(el('div', { className: 'modal-foot' }, [
+        isOwnMasterChar ? el('button', {
+          type: 'button',
+          className: Number(r.is_hidden) === 1 ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm',
+          text: Number(r.is_hidden) === 1 ? '🔒 비공개 (클릭 시 공개)' : '🌐 공개 중 (클릭 시 숨김)',
+          title: '단원 랭킹 · 나 vs 전투 · 나 vs 랭커에서 본인 캐릭터 공개/비공개 전환',
+          onClick: async (ev) => {
+            const btn = ev.currentTarget;
+            btn.disabled = true;
+            try {
+              const res = await apiFetch(`/api/records/${r.id}/visibility`, { method: 'POST' });
+              r.is_hidden = res.is_hidden ? 1 : 0;
+              btn.className = r.is_hidden ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm';
+              btn.textContent = r.is_hidden ? '🔒 비공개 (클릭 시 공개)' : '🌐 공개 중 (클릭 시 숨김)';
+              loadRankings().catch(() => {});
+              loadMyDashboard().catch(() => {});
+            } catch (err) {
+              showBanner('globalAlert', err.message, 'error');
+            } finally {
+              btn.disabled = false;
+            }
+          },
+        }) : null,
         showVsBtn ? el('button', {
           type: 'button',
           className: 'btn btn-primary btn-sm',
@@ -3846,8 +3906,8 @@
           banner.classList.remove('hidden');
           banner.className = 'notice-banner info';
           banner.textContent = rankingPublic
-            ? '현재 [전체 단원 공개] 상태입니다. 일반 단원에게도 아이디를 제외한 닉네임·대표 캐릭터 순위가 보입니다. (마스터 관리에서 모집중 안내 모드로 전환 가능)'
-            : '현재 [단원 모집중 안내 모드]입니다. 일반 단원에게도 단원랭킹 탭과 표 틀은 보이지만, 단원 목록 대신 "현재 단원 모집중 기간입니다. 추후 업데이트 됩니다" 문구만 표시되며 마스터님께만 실제 순위가 보입니다. (마스터 관리에서 전체 공개 전환 가능)';
+            ? '마스터 시점: 내 캐릭터 옆의 🌐 공개 / 🔒 비공개 버튼으로 단원 랭킹·전투 비교에서 본인 캐릭터를 숨기거나 공개할 수 있습니다.'
+            : '현재 [단원 모집중 안내 모드]입니다. 일반 단원에게는 모집중 안내만 표시되며 마스터님께만 순위가 보입니다.';
         } else {
           banner.classList.add('hidden');
         }
@@ -3949,16 +4009,37 @@
           if (e.character_class) subBits.push(e.character_class);
           if (e.ac != null || e.mr != null) subBits.push(`AC ${e.ac ?? '-'} / MR ${e.mr ?? '-'}`);
           if (e.equip_enhance_sum) subBits.push(`+${e.equip_enhance_sum}`);
-          return el('td', {}, [
-            el('button', {
-              type: 'button',
-              className: 'link-btn',
-              style: 'font-weight:700;',
-              title: '클릭하여 캐릭터 상세 프로필 보기',
-              onClick: () => openCharacterDetailModal(e, { isPublicView: true }),
-            }, [
-              dot,
-              `${e.character_name}${e.account_label ? ` (${e.account_label})` : ''}${e.is_hidden ? ' 🔒' : ''}`,
+          const isOwnMasterRow = Boolean(isMasterEffective() && currentUser && e.id && Number(e.user_id) === Number(currentUser.id));
+          const hidden = Number(e.is_hidden) === 1;
+          return el('td', { style: hidden ? 'opacity:0.6;' : '' }, [
+            el('div', { style: 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;' }, [
+              el('button', {
+                type: 'button',
+                className: 'link-btn',
+                style: 'font-weight:700;',
+                title: '클릭하여 캐릭터 상세 프로필 보기',
+                onClick: () => openCharacterDetailModal(e, { isPublicView: true }),
+              }, [
+                dot,
+                `${e.character_name}${e.account_label ? ` (${e.account_label})` : ''}${hidden ? ' 🔒' : ''}`,
+              ]),
+              isOwnMasterRow ? el('button', {
+                type: 'button',
+                className: hidden ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm',
+                style: 'padding:1px 6px;font-size:10px;min-height:20px;line-height:1.2;',
+                text: hidden ? '🔒 비공개' : '🌐 공개',
+                title: '단원 랭킹·나 vs 전투·나 vs 랭커에서 본인 캐릭터 숨김/공개 전환',
+                onClick: async (ev) => {
+                  ev.stopPropagation();
+                  try {
+                    await apiFetch(`/api/records/${e.id}/visibility`, { method: 'POST' });
+                    await loadRankings();
+                    loadMyDashboard().catch(() => {});
+                  } catch (err) {
+                    showBanner('globalAlert', err.message, 'error');
+                  }
+                },
+              }) : null,
             ]),
             subBits.length ? el('div', { style: 'font-size:11px;color:var(--muted);margin-top:2px;', text: subBits.join(' · ') }) : null,
           ]);
@@ -5455,11 +5536,10 @@
         hours.appendChild(label);
       });
 
-      // Equipment + inventory +4/+ swap items (no redundant "+6 · 장비")
-      const equip = parseJsonArr(main.equip_snapshot).map((raw) => (typeof raw === 'string' ? { name: raw } : (raw || {}))).filter((it) => String(it.name || '').trim());
-      const invArr = parseJsonArr(main.inventory_snapshot).map((raw) => (typeof raw === 'string' ? { name: raw } : (raw || {}))).filter((it) => String(it.name || '').trim());
-      const invSwap = invArr.filter((it) => Boolean(it.swap) || (it.enchant != null && Number(it.enchant) >= 4)).map((it) => ({ ...it, swap: true, _fromInv: true }));
-      const combinedEquip = [...equip, ...invSwap];
+      // Equipment + inventory +4/+ swap items (deduplicated: worn takes priority over stale swap copies)
+      const equip = parseJsonArr(main.equip_snapshot);
+      const invArr = parseJsonArr(main.inventory_snapshot);
+      const combinedEquip = dedupeEquipAndSwap(equip, invArr);
       if (equipSumEl) equipSumEl.textContent = main.equip_enhance_sum ? `강화합 +${fmtNum(main.equip_enhance_sum)}` : '';
       $('#recordsMainEquipment').innerHTML = combinedEquip.length ? combinedEquip.slice(0, 18).map((it) => {
         const rawSlot = String(it.body_part || it.slot || '').trim();
@@ -5684,31 +5764,21 @@
       });
     });
 
+    window.__linAuthHelpers = {
+      isMasterEffective: () => isMasterEffective(),
+      isPreviewAsUser: () => Boolean(previewAsUser),
+      currentUserId: () => currentUser?.id ?? null,
+      refreshRankings: () => loadRankings().catch(() => {}),
+      refreshMyDashboard: () => loadMyDashboard().catch(() => {}),
+    };
+
     function updateAdminRankingBtn() {
-      $('#toggleRankingPublicBtn').textContent = rankingPublic
+      const btn = $('#toggleRankingPublicBtn');
+      if (!btn) return;
+      btn.textContent = rankingPublic
         ? '랭킹판: 전체 단원 공개 중 (클릭 시 모집중 안내)'
         : '랭킹판: 단장만 열람 · 일반유저 모집중 안내 (클릭 시 공개)';
     }
-
-    $('#toggleRankingPublicBtn').addEventListener('click', async () => {
-      try {
-        const res = await apiFetch('/api/admin/settings', {
-          method: 'POST',
-          body: JSON.stringify({ rankingPublic: !rankingPublic }),
-        });
-        rankingPublic = Boolean(res.rankingPublic);
-        updateAdminRankingBtn();
-        showBanner(
-          'globalAlert',
-          rankingPublic
-            ? '단원 랭킹판이 전체 단원에게 공개되었습니다.'
-            : '일반 단원에게는 랭킹 표에 모집중 안내만 표시되고, 마스터님께만 순위가 표시됩니다.',
-          'success'
-        );
-      } catch (err) {
-        showBanner('globalAlert', err.message, 'error');
-      }
-    });
 
     function matchesAdminSearch(row, q) {
       if (!q) return true;

@@ -860,18 +860,33 @@ def _strip_item_icons(item):
 
 
 def merge_swap_equipment(equip_items, inventory_items):
-    """착용 장비 목록에 인벤토리 내 +4 이상 아이템을 스왑장비(swap=True)로 합산."""
+    """착용 장비 목록에 인벤토리 내 +4 이상 아이템을 스왑장비(swap=True)로 합산 (이미 착용 중인 동일 장비 중복 제외)."""
+    def _item_key(it):
+        name = " ".join(str(it.get("name") or "").strip().split())
+        bless = str(it.get("bless") or "").strip()
+        return (name, "" if bless in ("", "일반") else bless)
+
     base_equip = []
+    worn_keys = set()
     for it in (equip_items or []):
         cleaned = _strip_item_icons(it)
         if cleaned.get("swap"):
             continue
         base_equip.append(cleaned)
+        key = _item_key(cleaned)
+        if key[0]:
+            worn_keys.add(key)
     swap_items = []
+    seen_swap_keys = set()
     for it in (inventory_items or []):
         cleaned = _strip_item_icons(it)
         ench = extract_enchant_level(cleaned)
         if ench is not None and ench >= 4:
+            key = _item_key(cleaned)
+            if key[0] and (key in worn_keys or key in seen_swap_keys):
+                continue
+            if key[0]:
+                seen_swap_keys.add(key)
             entry = dict(cleaned)
             entry["enchant"] = ench
             entry["swap"] = True

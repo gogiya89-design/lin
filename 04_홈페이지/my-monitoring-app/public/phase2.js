@@ -1560,7 +1560,7 @@
                 ${!e.is_initial && e.change !== 0 ? `<span style="color:${color};font-size:13px"> (${e.change > 0 ? '+' : ''}${e.change})</span>` : ''}
               </div>
               ${diffHtml ? `<div style="margin-top:4px">${diffHtml}</div>` : ''}
-              <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">${(e.items || []).map(renderItemChip).join('')}</div>
+              <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">${parseEquipList(e.items || []).map(renderItemChip).join('')}</div>
             </div>
           `;
         }
@@ -1588,8 +1588,8 @@
             const after = tl[toIndex].data;
             const counts = (items) => {
               const map = new Map();
-              (items || []).forEach((item) => {
-                const name = String(typeof item === 'string' ? item : (item?.name || '')).trim();
+              parseEquipList(items || []).forEach((item) => {
+                const name = String(item?.name || '').trim();
                 if (name) map.set(name, (map.get(name) || 0) + 1);
               });
               return map;
@@ -1662,9 +1662,34 @@
       try { arr = JSON.parse(raw); } catch { return []; }
     }
     if (!Array.isArray(arr)) return [];
-    return arr
+    const normKey = (it) => {
+      const name = String(it?.name || '').trim().replace(/\s+/g, ' ');
+      const bless = String(it?.bless || '').trim();
+      return `${name}||${bless && bless !== '일반' ? bless : ''}`;
+    };
+    const cleaned = arr
       .map((it) => (typeof it === 'string' ? { name: it } : (it || {})))
       .filter((it) => String(it.name || '').trim());
+    const worn = [];
+    const wornKeys = new Set();
+    const rawSwaps = [];
+    for (const it of cleaned) {
+      const isSwap = it.swap === true || Number(it.swap) === 1 || it.is_swap === true;
+      if (isSwap) rawSwaps.push({ ...it, swap: true });
+      else {
+        worn.push({ ...it, swap: false });
+        wornKeys.add(normKey(it));
+      }
+    }
+    const swaps = [];
+    const swapKeys = new Set();
+    for (const it of rawSwaps) {
+      const k = normKey(it);
+      if (wornKeys.has(k) || swapKeys.has(k)) continue;
+      swapKeys.add(k);
+      swaps.push(it);
+    }
+    return [...worn, ...swaps];
   }
 
   function calcWornEnhance(c) {
@@ -1692,12 +1717,20 @@
         fetchJson('/api/records'),
         fetchJson('/api/rankings?sort=level').catch(() => ({ entries: [] })),
       ]);
+      const authH = window.__linAuthHelpers || {};
+      const isMasterEff = Boolean(authH.isMasterEffective?.());
+      const isPreview = Boolean(authH.isPreviewAsUser?.());
+      const curUid = authH.currentUserId?.();
       const myList = (myRes.records || []).filter((r) => r && r.character_name);
-      const rankEntries = (rankRes.entries || []).filter((e) => e && e.character_name);
+      const rankEntries = (rankRes.entries || []).filter((e) => {
+        if (!e || !e.character_name) return false;
+        if ((!isMasterEff || isPreview) && Number(e.is_hidden) === 1) return false;
+        return true;
+      });
 
       // 상대 후보 목록: 단원 랭킹에서 직접 넘어온 캐릭터 + 랭킹 전체 대표 캐릭터 + 내 다른 캐릭터
       const oppMap = new Map();
-      if (_battlePinnedOpp && _battlePinnedOpp.character_name) {
+      if (_battlePinnedOpp && _battlePinnedOpp.character_name && (isMasterEff || Number(_battlePinnedOpp.is_hidden) !== 1)) {
         oppMap.set(battleKeyOf(_battlePinnedOpp), _battlePinnedOpp);
       }
       for (const e of rankEntries) {
@@ -1705,6 +1738,7 @@
         if (!oppMap.has(k)) oppMap.set(k, e);
       }
       for (const m of myList) {
+        if ((!isMasterEff || isPreview) && Number(m.is_hidden) === 1) continue;
         const k = battleKeyOf(m);
         if (!oppMap.has(k)) oppMap.set(k, m);
       }
@@ -1786,10 +1820,19 @@
             ['CON', c.stat_con], ['WIS', c.stat_wis], ['CHA', c.stat_cha],
           ];
 
+          const canToggleVis = Boolean(isMasterEff && c.id && (isMe || (curUid != null && Number(c.user_id) === Number(curUid))));
+          const isHidden = Number(c.is_hidden) === 1;
+          const visBtnHtml = canToggleVis
+            ? `<button type="button" data-p2-vis-id="${esc(c.id)}" class="btn btn-sm ${isHidden ? 'btn-primary' : 'btn-secondary'}" style="padding:2px 7px;font-size:10px;min-height:22px" title="단원 랭킹·나 vs 전투·나 vs 랭커에서 본인 캐릭터 공개/비공개 전환">${isHidden ? '🔒 비공개' : '🌐 공개'}</button>`
+            : '';
+
           return `<div class="p2-vs-card ${isMe ? 'is-me' : 'is-opp'}">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
               ${badge}
-              ${!isMe && c.nickname ? `<span style="font-size:11px;color:var(--muted)">단원 <b style="color:var(--text)">${esc(c.nickname)}</b></span>` : ''}
+              <div style="display:flex;align-items:center;gap:6px">
+                ${visBtnHtml}
+                ${!isMe && c.nickname ? `<span style="font-size:11px;color:var(--muted)">단원 <b style="color:var(--text)">${esc(c.nickname)}</b></span>` : ''}
+              </div>
             </div>
             ${selectHtml}
 
@@ -1905,6 +1948,26 @@
             drawBattle();
           };
         }
+        el.querySelectorAll('[data-p2-vis-id]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const rid = Number(btn.dataset.p2VisId);
+            if (!rid) return;
+            btn.disabled = true;
+            try {
+              const res = await fetchJson(`/api/records/${rid}/visibility`, { method: 'POST' });
+              const nv = res.is_hidden ? 1 : 0;
+              myList.forEach((x) => { if (Number(x.id) === rid) x.is_hidden = nv; });
+              oppList.forEach((x) => { if (Number(x.id) === rid) x.is_hidden = nv; });
+              if (_battlePinnedOpp && Number(_battlePinnedOpp.id) === rid) _battlePinnedOpp.is_hidden = nv;
+              authH.refreshRankings?.();
+              authH.refreshMyDashboard?.();
+              drawBattle();
+            } catch (err) {
+              btn.disabled = false;
+              console.error(err);
+            }
+          });
+        });
       };
 
       drawBattle();

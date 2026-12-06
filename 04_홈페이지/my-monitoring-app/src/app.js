@@ -4099,6 +4099,18 @@ export function createApiRouter() {
       )
       .all();
 
+    const hiddenUserIds = new Set();
+    if (!isMaster) {
+      try {
+        const hRes = await db
+          .prepare('SELECT DISTINCT user_id FROM character_records WHERE is_hidden = 1')
+          .all();
+        for (const hr of hRes.results || []) hiddenUserIds.add(Number(hr.user_id));
+      } catch {
+        // ignore if legacy schema lacks is_hidden
+      }
+    }
+
     const charWhere = isMaster ? '' : 'WHERE is_hidden = 0';
     let charRows = [];
     try {
@@ -4377,10 +4389,13 @@ export function createApiRouter() {
     for (const u of userRows || []) {
       const adenaDist = buildAdenaDistribution(u.id);
       if (isPerUserSort) {
-        entries.push(buildEntry(u, mainCharByUser.get(u.id) || null, adenaDist));
+        const mainCh = mainCharByUser.get(u.id) || null;
+        if (!isMaster && !mainCh && hiddenUserIds.has(Number(u.id))) continue;
+        entries.push(buildEntry(u, mainCh, adenaDist));
       } else {
         const accMap = accountMainsByUser.get(u.id);
         if (!accMap || accMap.size === 0) {
+          if (!isMaster && hiddenUserIds.has(Number(u.id))) continue;
           entries.push(buildEntry(u, null, adenaDist));
         } else {
           const orderedAccs = [...accMap.entries()].sort((a, b) => a[0].localeCompare(b[0], 'ko'));
