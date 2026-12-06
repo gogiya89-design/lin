@@ -1655,23 +1655,92 @@
     return `${c.user_id ?? ''}||${c.account_label || '계정1'}||${c.server_name || ''}||${c.character_name || ''}`;
   }
 
-  function parseEquipList(raw) {
+  const P2_SLOT_ORDER = ['무기', '투구', '방패', '티셔츠', '갑옷', '망토', '부츠', '벨트', '장갑', '목걸이', '반지1', '반지2'];
+
+  function classifyP2Slot(it) {
+    const bp = String(it?.body_part || it?.slot || '').trim();
+    const name = String(it?.name || it?.base_name || '').trim();
+    const cat = String(it?.category || '').trim();
+    const rules = [
+      ['반지1', /반지\s*1|ring\s*1|left.?ring/i],
+      ['반지2', /반지\s*2|ring\s*2|right.?ring/i],
+      ['티셔츠', /티셔츠|셔츠|속옷|내의|shirt/i],
+      ['방패', /방패|가더|실드|shield|guarder/i],
+      ['투구', /투구|모자|헬름|헬멧|써클릿|면갑|두건|helm|head/i],
+      ['갑옷', /갑옷|상의|아머|로브|메일|플레이트|튜닉|흉갑|armor|body/i],
+      ['망토', /망토|클록|클로크|cloak|mantle/i],
+      ['부츠', /부츠|장화|신발|부트|boot|shoe/i],
+      ['벨트', /벨트|허리띠|belt/i],
+      ['장갑', /장갑|글러브|건틀렛|암가드|glove|gauntlet/i],
+      ['목걸이', /목걸이|아뮬렛|necklace|amulet/i],
+      ['반지', /반지|링|ring/i],
+      ['무기', /무기|활|검|지팡이|단검|창|이도류|크로우|도끼|둔기|오브|보우|소드|스태프|weapon/i],
+    ];
+    for (const src of [bp, `${cat} ${name}`]) {
+      if (!src.trim()) continue;
+      for (const [slot, re] of rules) {
+        if (!re.test(src)) continue;
+        if (slot === '갑옷' && /티셔츠|셔츠|속옷|내의/i.test(name)) return '티셔츠';
+        return slot;
+      }
+    }
+    return '';
+  }
+
+  function sortP2Equip(list) {
+    const orderMap = new Map(P2_SLOT_ORDER.map((s, i) => [s, i]));
+    const ringUsed = { 1: false, 2: false };
+    const tagged = (list || []).map((it, idx) => {
+      const slot = classifyP2Slot(it);
+      if (slot === '반지1') ringUsed[1] = true;
+      else if (slot === '반지2') ringUsed[2] = true;
+      return { it, idx, slot };
+    });
+    return tagged
+      .map(({ it, idx, slot }) => {
+        let resolved = slot;
+        if (resolved === '반지') {
+          if (!ringUsed[1]) { resolved = '반지1'; ringUsed[1] = true; }
+          else if (!ringUsed[2]) { resolved = '반지2'; ringUsed[2] = true; }
+        }
+        const rank = orderMap.has(resolved) ? orderMap.get(resolved) : P2_SLOT_ORDER.length;
+        return { rank, idx, item: resolved ? { ...it, _slotLabel: resolved } : it };
+      })
+      .sort((a, b) => a.rank - b.rank || a.idx - b.idx)
+      .map((x) => x.item);
+  }
+
+  function parseEquipList(raw, invRaw = null) {
     if (!raw) return [];
     let arr = raw;
     if (typeof raw === 'string') {
       try { arr = JSON.parse(raw); } catch { return []; }
     }
     if (!Array.isArray(arr)) return [];
+    let invArr = null;
+    if (invRaw != null && invRaw !== '') {
+      invArr = invRaw;
+      if (typeof invRaw === 'string') {
+        try { invArr = JSON.parse(invRaw); } catch { invArr = null; }
+      }
+      if (!Array.isArray(invArr)) invArr = null;
+    }
+    const normName = (it) => String(it?.name || '').trim().replace(/\s+/g, ' ').replace(/^(\+\d+)\s*/, '$1 ').trim();
     const normKey = (it) => {
-      const name = String(it?.name || '').trim().replace(/\s+/g, ' ');
       const bless = String(it?.bless || '').trim();
-      return `${name}||${bless && bless !== '일반' ? bless : ''}`;
+      return `${normName(it)}||${bless && bless !== '일반' ? bless : ''}`;
     };
     const cleaned = arr
       .map((it) => (typeof it === 'string' ? { name: it } : (it || {})))
       .filter((it) => String(it.name || '').trim());
+    const hasInvSnapshot = Array.isArray(invArr) && invArr.length > 0;
+    const invNames = hasInvSnapshot
+      ? new Set(invArr.map((it) => normName(typeof it === 'string' ? { name: it } : (it || {}))).filter(Boolean))
+      : null;
+
     const worn = [];
     const wornKeys = new Set();
+    const wornNames = new Set();
     const rawSwaps = [];
     for (const it of cleaned) {
       const isSwap = it.swap === true || Number(it.swap) === 1 || it.is_swap === true;
@@ -1679,21 +1748,24 @@
       else {
         worn.push({ ...it, swap: false });
         wornKeys.add(normKey(it));
+        wornNames.add(normName(it));
       }
     }
     const swaps = [];
     const swapKeys = new Set();
     for (const it of rawSwaps) {
       const k = normKey(it);
-      if (wornKeys.has(k) || swapKeys.has(k)) continue;
+      const nm = normName(it);
+      if (wornKeys.has(k) || wornNames.has(nm) || swapKeys.has(k)) continue;
+      if (hasInvSnapshot && !invNames.has(nm)) continue;
       swapKeys.add(k);
       swaps.push(it);
     }
-    return [...worn, ...swaps];
+    return [...sortP2Equip(worn), ...sortP2Equip(swaps)];
   }
 
   function calcWornEnhance(c) {
-    const items = parseEquipList(c?.equip_snapshot);
+    const items = parseEquipList(c?.equip_snapshot, c?.inventory_snapshot);
     if (!items.length) return Number(c?.equip_enhance_sum || 0);
     let sum = 0;
     for (const it of items) {
@@ -1810,7 +1882,7 @@
           const alignLabel = [c.align || '', alignPoint !== null ? `${alignPoint > 0 ? '+' : ''}${Math.round(alignPoint).toLocaleString('ko-KR')}` : ''].filter(Boolean).join(' · ') || '-';
           const enhSum = calcWornEnhance(c);
           const otherEnhSum = other ? calcWornEnhance(other) : null;
-          const equipItems = parseEquipList(c.equip_snapshot);
+          const equipItems = parseEquipList(c.equip_snapshot, c.inventory_snapshot);
           const wornCnt = equipItems.filter((it) => !it.swap).length;
           const swapCnt = equipItems.length - wornCnt;
           const expPctStr = c.exp_percent != null && Number.isFinite(Number(c.exp_percent)) ? `${Number(c.exp_percent).toFixed(4)}%` : '-';

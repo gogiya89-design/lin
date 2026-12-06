@@ -41,10 +41,12 @@ def get_local_data_dir() -> Path:
     base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
     return Path(base) / "GameLogLocal"
 
-SYNC_INTERVAL_SEC = 600  # 10분
+SYNC_INTERVAL_SEC = 1800  # 30분 (로컬 GameLog 수집은 10분 유지, 서버 전송만 묶음 처리)
+SYNC_INTERVAL_MIN_MINUTES = 10
+SYNC_INTERVAL_MAX_MINUTES = 60
 
 class HomepageSyncService:
-    """보급형 홈페이지 연동 서비스 (10분 자동 + 즉시 수동 동기화)."""
+    """보급형 홈페이지 연동 서비스 (30분 자동 묶음 + 즉시 수동 동기화)."""
 
     def __init__(self, config, local_dir: Path | None = None, on_status=None, extra_payload_provider=None):
         self.config = config
@@ -152,6 +154,17 @@ class HomepageSyncService:
     def is_auto_enabled(self) -> bool:
         return bool(self.config.get("homepage_auto_sync", True))
 
+    def get_sync_interval_sec(self) -> int:
+        raw = self.config.get("homepage_sync_interval_min")
+        if raw is None or raw == "":
+            return SYNC_INTERVAL_SEC
+        try:
+            minutes = int(raw)
+        except Exception:
+            return SYNC_INTERVAL_SEC
+        minutes = max(SYNC_INTERVAL_MIN_MINUTES, min(SYNC_INTERVAL_MAX_MINUTES, minutes))
+        return minutes * 60
+
     def start(self):
         if self.thread and self.thread.is_alive():
             return
@@ -177,7 +190,7 @@ class HomepageSyncService:
         while not self.stop_evt.is_set():
             if self.is_auto_enabled() and len(self.get_token()) >= 24:
                 self.sync_once()
-            self.trigger_evt.wait(SYNC_INTERVAL_SEC)
+            self.trigger_evt.wait(self.get_sync_interval_sec())
             self.trigger_evt.clear()
 
     def _fetch_local(self, port: int, path: str) -> dict | None:
@@ -358,7 +371,7 @@ class HomepageSyncService:
                     if ench is None:
                         m = re.match(r"^\s*\+(\d+)", name)
                         ench = int(m.group(1)) if m else None
-                    if isinstance(ench, int) and ench > 0:
+                    if isinstance(ench, int) and ench > 0 and not item.get("swap"):
                         enhance_sum += ench
                     entry = {"name": name}
                     if item.get("base_name"):

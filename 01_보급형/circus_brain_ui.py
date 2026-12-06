@@ -395,7 +395,7 @@ class MainWindow(QMainWindow):
 
         bot = QHBoxLayout()
         bot.setSpacing(10)
-        self.chk_auto = QCheckBox("10분마다 자동 sync")
+        self.chk_auto = QCheckBox("30분마다 자동 sync")
         self.chk_auto.setChecked(bool(prefs.get("homepage_auto_sync", True)))
         btn_sync = QPushButton("지금 sync")
         set_role(btn_sync, "blue")
@@ -485,7 +485,7 @@ class MainWindow(QMainWindow):
         if self.backend_autosync:
             self.backend_autosync(bool(on))
         else:
-            self.say("10분마다 자동 sync 켜짐" if on else "자동 sync 꺼짐")
+            self.say("30분마다 자동 sync 켜짐" if on else "자동 sync 꺼짐")
         self._notify_prefs()
 
     def save_token(self):

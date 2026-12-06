@@ -3144,24 +3144,59 @@
       }
     }
 
+    const EQUIP_SLOT_ORDER = ['무기', '투구', '방패', '티셔츠', '갑옷', '망토', '부츠', '벨트', '장갑', '목걸이', '반지1', '반지2'];
+
     function classifyPaperdollSlot(item) {
-      const bp = String(item?.body_part || '').trim();
-      const name = String(item?.name || '').trim();
+      const bp = String(item?.body_part || item?.slot || '').trim();
+      const name = String(item?.name || item?.base_name || '').trim();
       const cat = String(item?.category || '').trim();
-      const text = `${bp} ${cat} ${name}`;
-      if (/무기|활|검|지팡이|단검|창|이도류|크로우|도끼|둔기|오브/i.test(text)) return '무기';
-      if (/방패|가더|실드/i.test(text)) return '방패/가더';
-      if (/투구|모자|헬름|써클릿|면갑/i.test(text)) return '투구';
-      if (/티셔츠|속옷/i.test(text)) return '티셔츠';
-      if (/갑옷|상의|로브|메일|플레이트|튜닉|흉갑/i.test(text)) return '갑옷';
-      if (/망토|클록/i.test(text)) return '망토';
-      if (/장갑|글러브|건틀렛|암가드/i.test(text)) return '장갑';
-      if (/부츠|장화|신발|각반|바지|하의/i.test(text)) return '부츠';
-      if (/목걸이|아뮬렛/i.test(text)) return '목걸이';
-      if (/벨트|허리띠/i.test(text)) return '벨트';
-      if (/반지|링/i.test(text)) return '반지';
-      if (/귀걸이|이어링/i.test(text)) return '귀걸이';
+      const rules = [
+        ['반지1', /반지\s*1|ring\s*1|left.?ring/i],
+        ['반지2', /반지\s*2|ring\s*2|right.?ring/i],
+        ['티셔츠', /티셔츠|셔츠|속옷|내의|shirt/i],
+        ['방패', /방패|가더|실드|shield|guarder/i],
+        ['투구', /투구|모자|헬름|헬멧|써클릿|면갑|두건|helm|head/i],
+        ['갑옷', /갑옷|상의|아머|로브|메일|플레이트|튜닉|흉갑|armor|body/i],
+        ['망토', /망토|클록|클로크|cloak|mantle/i],
+        ['부츠', /부츠|장화|신발|부트|boot|shoe/i],
+        ['벨트', /벨트|허리띠|belt/i],
+        ['장갑', /장갑|글러브|건틀렛|암가드|glove|gauntlet/i],
+        ['목걸이', /목걸이|아뮬렛|necklace|amulet/i],
+        ['반지', /반지|링|ring/i],
+        ['무기', /무기|활|검|지팡이|단검|창|이도류|크로우|도끼|둔기|오브|보우|소드|스태프|weapon/i],
+      ];
+      for (const src of [bp, `${cat} ${name}`]) {
+        if (!src.trim()) continue;
+        for (const [slot, re] of rules) {
+          if (!re.test(src)) continue;
+          if (slot === '갑옷' && /티셔츠|셔츠|속옷|내의/i.test(name)) return '티셔츠';
+          return slot;
+        }
+      }
       return '기타';
+    }
+
+    function sortEquipBySlots(list) {
+      const orderMap = new Map(EQUIP_SLOT_ORDER.map((s, i) => [s, i]));
+      const ringUsed = { 1: false, 2: false };
+      const tagged = (list || []).map((it, idx) => {
+        const slot = classifyPaperdollSlot(it);
+        if (slot === '반지1') ringUsed[1] = true;
+        else if (slot === '반지2') ringUsed[2] = true;
+        return { it, idx, slot };
+      });
+      return tagged
+        .map(({ it, idx, slot }) => {
+          let resolved = slot;
+          if (resolved === '반지') {
+            if (!ringUsed[1]) { resolved = '반지1'; ringUsed[1] = true; }
+            else if (!ringUsed[2]) { resolved = '반지2'; ringUsed[2] = true; }
+          }
+          const rank = orderMap.has(resolved) ? orderMap.get(resolved) : EQUIP_SLOT_ORDER.length;
+          return { rank, idx, item: { ...it, _slotLabel: resolved !== '기타' ? resolved : '' } };
+        })
+        .sort((a, b) => a.rank - b.rank || a.idx - b.idx)
+        .map((x) => x.item);
     }
 
     function buildStatRadarSvgHtml(r, size = 220) {
@@ -3209,16 +3244,22 @@
       return svg;
     }
 
-    function dedupeEquipAndSwap(equipList, invList = []) {
-      const normKey = (it) => {
-        const name = String(it?.name || '').trim().replace(/\s+/g, ' ');
-        const bless = String(it?.bless || '').trim();
-        return `${name}||${bless && bless !== '일반' ? bless : ''}`;
+    function dedupeEquipAndSwap(equipList, invList = null) {
+      const normName = (it) => String(it?.name || '').trim().replace(/\s+/g, ' ').replace(/^(\+\d+)\s*/, '$1 ').trim();
+      const normBless = (it) => {
+        const b = String(it?.bless || '').trim();
+        return b && b !== '일반' ? b : '';
       };
+      const normKey = (it) => `${normName(it)}||${normBless(it)}`;
       const normalize = (raw) => (typeof raw === 'string' ? { name: raw } : (raw || {}));
       const baseRaw = (equipList || []).map(normalize).filter((it) => String(it.name || '').trim());
+      const invRaw = Array.isArray(invList) ? invList.map(normalize).filter((it) => String(it.name || '').trim()) : [];
+      const hasInvSnapshot = Array.isArray(invList) && invRaw.length > 0;
+      const invNames = new Set(invRaw.map(normName));
+
       const worn = [];
       const wornKeys = new Set();
+      const wornNames = new Set();
       const rawSwaps = [];
       for (const it of baseRaw) {
         const isSwap = it.swap === true || Number(it.swap) === 1 || it.is_swap === true;
@@ -3226,33 +3267,37 @@
         else {
           worn.push({ ...it, swap: false });
           wornKeys.add(normKey(it));
+          wornNames.add(normName(it));
         }
       }
       const swaps = [];
       const swapKeys = new Set();
       for (const it of rawSwaps) {
         const k = normKey(it);
-        if (wornKeys.has(k) || swapKeys.has(k)) continue;
+        const nm = normName(it);
+        // 이미 착용 중이거나, 최신 인벤토리 스냅샷에서 사라진 장비는 스왑 표시 제거
+        if (wornKeys.has(k) || wornNames.has(nm) || swapKeys.has(k)) continue;
+        if (hasInvSnapshot && !invNames.has(nm)) continue;
         swapKeys.add(k);
         swaps.push(it);
       }
-      const invRaw = (invList || []).map(normalize).filter((it) => String(it.name || '').trim());
       for (const it of invRaw) {
         const isSwap = Boolean(it.swap) || (it.enchant != null && Number(it.enchant) >= 4);
         if (!isSwap) continue;
         const k = normKey(it);
-        if (wornKeys.has(k) || swapKeys.has(k)) continue;
+        const nm = normName(it);
+        if (wornKeys.has(k) || wornNames.has(nm) || swapKeys.has(k)) continue;
         swapKeys.add(k);
         swaps.push({ ...it, swap: true, _fromInv: true });
       }
-      return [...worn, ...swaps];
+      return [...sortEquipBySlots(worn), ...sortEquipBySlots(swaps)];
     }
 
     function openCharacterDetailModal(r, opts = {}) {
       if (!r || !r.character_name) return;
       const canSeePrivate = !opts.isPublicView || r.user_id === currentUser?.id || isMasterEffective();
-      const equipArr = dedupeEquipAndSwap(parseJsonArr(r.equip_snapshot));
       const invArr = parseJsonArr(r.inventory_snapshot);
+      const equipArr = dedupeEquipAndSwap(parseJsonArr(r.equip_snapshot), invArr);
       const whArr = parseJsonArr(r.warehouse_snapshot);
       const itemChanges = parseJsonArr(r.item_changes_json);
       let assetPriceMap = null;
@@ -3473,16 +3518,18 @@
       }
 
       function renderEquipTab() {
-        const normalizedEquip = dedupeEquipAndSwap(equipArr);
+        const normalizedEquip = dedupeEquipAndSwap(equipArr, invArr);
         const swapCnt = normalizedEquip.filter((it) => Boolean(it.swap)).length;
         const wornCnt = normalizedEquip.length - swapCnt;
         const cardsHtml = normalizedEquip.length
           ? `<div class="records-equip-grid">
               ${normalizedEquip.map((it) => {
+                const rawSlot = String(it._slotLabel || it.body_part || it.slot || '').trim();
+                const slot = rawSlot && rawSlot !== '장비' ? rawSlot : (it.swap ? '인벤 스왑' : '');
                 const bless = String(it.bless || '').trim();
                 const blessCls = bless === '축복' ? ' is-bless' : '';
                 const swapCls = it.swap ? ' is-swap' : '';
-                const sub = bless && bless !== '일반' ? bless : '';
+                const sub = [slot, bless && bless !== '일반' ? bless : ''].filter(Boolean).join(' · ');
                 return `<div class="records-equip${swapCls}${blessCls}">
                   <div class="records-equip-name">
                     <span>${escHtml(it.name)}</span>
@@ -5542,8 +5589,8 @@
       const combinedEquip = dedupeEquipAndSwap(equip, invArr);
       if (equipSumEl) equipSumEl.textContent = main.equip_enhance_sum ? `강화합 +${fmtNum(main.equip_enhance_sum)}` : '';
       $('#recordsMainEquipment').innerHTML = combinedEquip.length ? combinedEquip.slice(0, 18).map((it) => {
-        const rawSlot = String(it.body_part || it.slot || '').trim();
-        const slot = rawSlot && rawSlot !== '장비' ? rawSlot : (it._fromInv ? '인벤 스왑' : '');
+        const rawSlot = String(it._slotLabel || it.body_part || it.slot || '').trim();
+        const slot = rawSlot && rawSlot !== '장비' ? rawSlot : (it.swap ? '인벤 스왑' : '');
         const bless = String(it.bless || '').trim();
         const blessCls = bless === '축복' ? ' is-bless' : '';
         const swapCls = it.swap ? ' is-swap' : '';

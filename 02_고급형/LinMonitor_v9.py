@@ -2883,7 +2883,7 @@ class LineageMonitorApp:
         auto_row = tk.Frame(homepage_frame)
         auto_row.pack(fill="x", pady=1)
         self.homepage_auto_var = tk.BooleanVar(value=bool(self.config.get("homepage_auto_sync", False)))
-        tk.Checkbutton(auto_row, text="10분마다 자동 sync", variable=self.homepage_auto_var,
+        tk.Checkbutton(auto_row, text="30분마다 자동 sync", variable=self.homepage_auto_var,
                        font=("맑은 고딕", 8), command=self._toggle_homepage_auto).pack(side="left")
         tk.Button(auto_row, text="지금 sync", width=10, font=("맑은 고딕", 8, "bold"),
                   bg="#d1e7dd", command=self._manual_sync_homepage).pack(side="left", padx=6)

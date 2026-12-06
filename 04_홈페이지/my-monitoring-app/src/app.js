@@ -2,6 +2,13 @@ import { Hono } from 'hono';
 import { hashPassword, randomToken, sha256Hex, verifyPassword } from './crypto.js';
 import { calculateCharacterAssetValuation } from './asset_valuation.js';
 import { normalizeAssetSnapshot, diffAssetSnapshots, analyzeAssetValueChange, buildAssetTrendSeries } from './asset_history.js';
+import {
+  isSupabaseSamplesEnabled,
+  upsertSupabaseProgressSamples,
+  fetchSupabaseCharacterSamples,
+  fetchSupabaseLocationSamples,
+  deleteExpiredSupabaseSamples,
+} from './supabase_samples.js';
 
 const CONSENT_INFO_NOTICE = '가입은 서커스단장이 직접 승인해야 로그인이 가능하고 반려 처리될 수 있습니다. 한줄메모를 남겨 누구인지 혹은 요청사항을 기재하여 주시기 바랍니다.';
 
@@ -882,7 +889,7 @@ async function getMetaFlag(db, key, defaultValue = '0') {
   return row?.value ?? defaultValue;
 }
 
-export async function cleanupExpiredData(db, force = false) {
+export async function cleanupExpiredData(db, force = false, env = null) {
   await ensureSchemaMigrated(db);
   const now = nowIso();
   if (!force) {
@@ -930,6 +937,15 @@ export async function cleanupExpiredData(db, force = false) {
     .run()
     .catch(() => ({ meta: { changes: 0 } }));
 
+  let supabaseSamplesCleaned = false;
+  if (isSupabaseSamplesEnabled(env)) {
+    const sbRes = await deleteExpiredSupabaseSamples(env).catch((err) => {
+      console.warn('Supabase progress_samples cleanup note:', err?.message || err);
+      return { used: false };
+    });
+    supabaseSamplesCleaned = Boolean(sbRes?.used);
+  }
+
   await db
     .prepare("INSERT INTO meta(key, value) VALUES('last_cleanup_at', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
     .bind(now)
@@ -942,6 +958,7 @@ export async function cleanupExpiredData(db, force = false) {
     deletedDaily: Number(dailyRes?.meta?.changes ?? dailyRes?.changes ?? 0),
     deletedHuntSessions: Number(huntRes?.meta?.changes ?? huntRes?.changes ?? 0),
     deletedAdvancedMonitor: Number(advancedMonitorRes?.meta?.changes ?? advancedMonitorRes?.changes ?? 0),
+    supabaseSamplesCleaned,
   };
 }
 
@@ -1606,7 +1623,7 @@ export function createApiRouter() {
     const user = c.get('user');
     const isMaster = user.role === 'master';
     const boardType = c.req.query('type') === 'notice' ? 'notice' : 'free';
-    await cleanupExpiredData(db, false);
+    await cleanupExpiredData(db, false, c.get('env'));
 
     const { results } = await db
       .prepare(
@@ -1672,7 +1689,7 @@ export function createApiRouter() {
     const db = c.get('db');
     const user = c.get('user');
     const isMaster = user.role === 'master';
-    await cleanupExpiredData(db, false);
+    await cleanupExpiredData(db, false, c.get('env'));
     const id = Number(c.req.param('id'));
     if (!Number.isInteger(id) || id <= 0) {
       return c.json({ error: '잘못된 게시글 번호입니다.' }, 400);
@@ -2476,7 +2493,7 @@ export function createApiRouter() {
       .run();
   }
 
-  async function annotateHuntSessionsEditability(db, sessions) {
+  async function annotateHuntSessionsEditability(db, sessions, env = null) {
     const list = Array.isArray(sessions) ? sessions : [];
     if (!list.length) return list;
     const userIds = [...new Set(list.map((s) => Number(s.user_id)).filter((n) => Number.isInteger(n) && n > 0))];
@@ -2495,17 +2512,31 @@ export function createApiRouter() {
       .bind(...userIds)
       .all()
       .catch(() => ({ results: [] }));
-    const { results: histSamples } = await db
-      .prepare(
-        `SELECT user_id, character_name, account_label, server_name, location, captured_at
-         FROM progress_samples_log
-         WHERE user_id IN (${ph}) AND location != ''
-         ORDER BY captured_at DESC
-         LIMIT 1500`
-      )
-      .bind(...userIds)
-      .all()
-      .catch(() => ({ results: [] }));
+    let histSamples = null;
+    if (isSupabaseSamplesEnabled(env)) {
+      try {
+        const remoteLocs = await fetchSupabaseLocationSamples(env, userIds, 1500);
+        if (Array.isArray(remoteLocs) && remoteLocs.length > 0) {
+          histSamples = remoteLocs;
+        }
+      } catch (err) {
+        console.warn('Supabase location samples fallback to D1:', err?.message || err);
+      }
+    }
+    if (!histSamples) {
+      const { results } = await db
+        .prepare(
+          `SELECT user_id, character_name, account_label, server_name, location, captured_at
+           FROM progress_samples_log
+           WHERE user_id IN (${ph}) AND location != ''
+           ORDER BY captured_at DESC
+           LIMIT 1500`
+        )
+        .bind(...userIds)
+        .all()
+        .catch(() => ({ results: [] }));
+      histSamples = results || [];
+    }
 
     const ctxByKey = new Map();
     const getCtx = (uid, cname, accountLabel, serverName) => {
@@ -2924,8 +2955,8 @@ export function createApiRouter() {
     };
   }
 
-  async function upsertProgressSamples(db, userId, rows) {
-    const stmts = [];
+  async function upsertProgressSamples(db, userId, rows, env = null) {
+    const normalized = [];
     for (const s of rows.slice(0, 300)) {
       if (!s || typeof s !== 'object') continue;
       const characterName = (String(s.character_name || '기본 캐릭터').trim() || '기본 캐릭터').slice(0, 40);
@@ -2938,7 +2969,31 @@ export function createApiRouter() {
       const totalAdena = toIntOrNull(s.total_adena);
       const location = String(s.location || '').trim().slice(0, 80);
       const isOnline = toBoolIntOrNull(s.is_online);
-      stmts.push(db.prepare(`INSERT INTO progress_samples_log(
+      normalized.push({
+        user_id: userId,
+        character_name: characterName,
+        account_label: accountLabel,
+        server_name: serverName,
+        captured_at: capturedAt,
+        level,
+        exp_percent: expPercent,
+        total_adena: totalAdena,
+        location,
+        is_online: isOnline,
+      });
+    }
+    if (!normalized.length) return 0;
+
+    if (isSupabaseSamplesEnabled(env)) {
+      try {
+        const res = await upsertSupabaseProgressSamples(env, normalized);
+        if (res?.used) return res.count;
+      } catch (err) {
+        console.warn('Supabase progress_samples write fallback to D1:', err?.message || err);
+      }
+    }
+
+    const stmts = normalized.map((r) => db.prepare(`INSERT INTO progress_samples_log(
         user_id, character_name, account_label, server_name, captured_at, level, exp_percent, total_adena, location, is_online
       ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(user_id, account_label, server_name, character_name, captured_at) DO UPDATE SET
@@ -2952,8 +3007,7 @@ export function createApiRouter() {
         OR (excluded.total_adena IS NOT NULL AND progress_samples_log.total_adena IS NOT excluded.total_adena)
         OR (excluded.location!='' AND progress_samples_log.location IS NOT excluded.location)
         OR (excluded.is_online IS NOT NULL AND progress_samples_log.is_online IS NOT excluded.is_online)`)
-        .bind(userId, characterName, accountLabel, serverName, capturedAt, level, expPercent, totalAdena, location, isOnline));
-    }
+      .bind(r.user_id, r.character_name, r.account_label, r.server_name, r.captured_at, r.level, r.exp_percent, r.total_adena, r.location, r.is_online));
     await runStatementsBatched(db, stmts);
     return stmts.length;
   }
@@ -3429,7 +3483,7 @@ export function createApiRouter() {
     }
 
     if (Array.isArray(body.progress_samples)) {
-      samplesCount = await upsertProgressSamples(db, user.id, body.progress_samples);
+      samplesCount = await upsertProgressSamples(db, user.id, body.progress_samples, c.get('env'));
     }
 
     if (charCount > 0 || subCharCount > 0 || samplesCount > 0) {
@@ -3900,7 +3954,7 @@ export function createApiRouter() {
     const user = c.get('user');
     const isMaster = user.role === 'master';
     const scope = isMaster && c.req.query('scope') === 'all' ? 'all' : 'mine';
-    await cleanupExpiredData(db, false);
+    await cleanupExpiredData(db, false, c.get('env'));
 
     const query =
       scope === 'all'
@@ -3960,7 +4014,7 @@ export function createApiRouter() {
     const user = c.get('user');
     const isMaster = user.role === 'master';
     const scope = isMaster && c.req.query('scope') === 'all' ? 'all' : 'mine';
-    await cleanupExpiredData(db, false);
+    await cleanupExpiredData(db, false, c.get('env'));
 
     const query =
       scope === 'all'
@@ -3983,7 +4037,7 @@ export function createApiRouter() {
       ...r,
       username: isMaster ? r.username : null,
     }));
-    const rows = await annotateHuntSessionsEditability(db, rawRows);
+    const rows = await annotateHuntSessionsEditability(db, rawRows, c.get('env'));
 
     return c.json({ scope, isMaster, sessions: rows });
   });
@@ -4013,7 +4067,7 @@ export function createApiRouter() {
 
     const body = await c.req.json().catch(() => ({}));
     const newLoc = String(body.location || '').trim().slice(0, 80);
-    const [annotated] = await annotateHuntSessionsEditability(db, [existing]);
+    const [annotated] = await annotateHuntSessionsEditability(db, [existing], c.get('env'));
     if (!annotated?.can_edit_location) {
       const curLoc = String(existing.hunt_location || '').trim();
       const origLoc = String(existing.original_location || '').trim();
@@ -4607,7 +4661,7 @@ export function createApiRouter() {
 
   api.post('/admin/cleanup', requireAuth, requireMaster, async (c) => {
     const db = c.get('db');
-    const result = await cleanupExpiredData(db, true);
+    const result = await cleanupExpiredData(db, true, c.get('env'));
     return c.json({ ok: true, ...result });
   });
 
@@ -5143,16 +5197,38 @@ export function createApiRouter() {
       return c.json({ error: '캐릭터 기록 없음' }, 404);
     }
 
-    const { results: sampleRows } = await db
-      .prepare(
-        `SELECT captured_at, level, exp_percent, total_adena, location, is_online
-         FROM progress_samples_log
-         WHERE user_id = ? AND character_name = ? AND captured_at >= ?
-           AND account_label = ? AND server_name = ?
-         ORDER BY captured_at ASC LIMIT 2000`
-      )
-      .bind(targetUserId, characterName, cutoff, accountLabel, serverName)
-      .all();
+    const env = c.get('env');
+    let sampleRows = null;
+    if (isSupabaseSamplesEnabled(env)) {
+      try {
+        const remoteRows = await fetchSupabaseCharacterSamples(env, {
+          userId: targetUserId,
+          characterName,
+          accountLabel,
+          serverName,
+          cutoff,
+          limit: 2000,
+        });
+        if (Array.isArray(remoteRows) && remoteRows.length > 0) {
+          sampleRows = remoteRows;
+        }
+      } catch (err) {
+        console.warn('Supabase progress_samples read fallback to D1:', err?.message || err);
+      }
+    }
+    if (!sampleRows) {
+      const { results } = await db
+        .prepare(
+          `SELECT captured_at, level, exp_percent, total_adena, location, is_online
+           FROM progress_samples_log
+           WHERE user_id = ? AND character_name = ? AND captured_at >= ?
+             AND account_label = ? AND server_name = ?
+           ORDER BY captured_at ASC LIMIT 2000`
+        )
+        .bind(targetUserId, characterName, cutoff, accountLabel, serverName)
+        .all();
+      sampleRows = results || [];
+    }
 
     const { results: sessionRows } = await db
       .prepare(
@@ -5176,7 +5252,7 @@ export function createApiRouter() {
       .bind(targetUserId, characterName, cutoff, accountLabel, serverName)
       .all();
 
-    const annotatedSessions = await annotateHuntSessionsEditability(db, sessionRows || []);
+    const annotatedSessions = await annotateHuntSessionsEditability(db, sessionRows || [], env);
     const monitorRows = await db.prepare(`SELECT * FROM advanced_monitor_daily
       WHERE user_id = ? AND character_name = ? AND account_label = ? AND server_name = ?
         AND summary_date >= ? ORDER BY summary_date DESC LIMIT 90`)

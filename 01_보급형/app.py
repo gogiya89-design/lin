@@ -202,7 +202,7 @@ class AppController:
     def on_autosync(self, on):
         self.cfg.set("homepage_auto_sync", bool(on))
         self.cfg.save()
-        self.win.say("10분마다 자동 sync 켜짐" if on else "자동 sync 꺼짐")
+        self.win.say("30분마다 자동 sync 켜짐" if on else "자동 sync 꺼짐")
 
     def close_guard(self):
         self.persist()

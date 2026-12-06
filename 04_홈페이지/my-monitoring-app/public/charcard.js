@@ -59,21 +59,24 @@
 
   // ----- 장비 슬롯 -----
   // PlayNC가 주는 부위 이름은 서버·시기에 따라 다를 수 있어, 키워드로 넉넉하게 맞추고 못 맞춘 장비는 아래 목록에 따로 보여준다.
-  const SLOT_LAYOUT = ['투구', '목걸이', '귀걸이', '귀걸이', '허리띠', '망토', '갑옷',
-    '티셔츠', '방패', '무기', '장갑', '신발', '반지', '반지'];
+  const SLOT_LAYOUT = [
+    '무기', '투구', '방패', '티셔츠', '갑옷', '망토',
+    '부츠', '벨트', '장갑', '목걸이', '반지1', '반지2',
+  ];
   const SLOT_RULES = [
+    ['반지1', /반지\s*1|ring\s*1|left.?ring/i],
+    ['반지2', /반지\s*2|ring\s*2|right.?ring/i],
     ['무기', /무기|weapon/i],
-    ['투구', /투구|헬름|헬멧|모자|두건|helm|head/i],
-    ['티셔츠', /티셔츠|셔츠|내의|shirt/i],
-    ['망토', /망토|클로크|cloak/i],
-    ['장갑', /장갑|글러브|glove/i],
-    ['신발', /신발|부츠|부트|boot|shoe/i],
-    ['방패', /방패|가더|shield|guarder/i],
-    ['목걸이', /목걸이|necklace|amulet/i],
-    ['귀걸이', /귀걸이|earring/i],
-    ['반지', /반지|ring/i],
-    ['허리띠', /허리띠|벨트|belt/i],
-    ['갑옷', /갑옷|아머|armor|상의|body/i],
+    ['투구', /투구|헬름|헬멧|모자|두건|써클릿|면갑|helm|head/i],
+    ['방패', /방패|가더|실드|shield|guarder/i],
+    ['티셔츠', /티셔츠|셔츠|속옷|내의|shirt/i],
+    ['망토', /망토|클록|클로크|cloak|mantle/i],
+    ['부츠', /부츠|신발|장화|부트|boot|shoe/i],
+    ['벨트', /벨트|허리띠|belt/i],
+    ['장갑', /장갑|글러브|건틀렛|암가드|glove|gauntlet/i],
+    ['목걸이', /목걸이|아뮬렛|necklace|amulet/i],
+    ['반지', /반지|링|ring/i],
+    ['갑옷', /갑옷|아머|로브|메일|플레이트|튜닉|흉갑|armor|상의|body/i],
   ];
 
   function cleanName(it) {
@@ -117,8 +120,17 @@
     const slots = SLOT_LAYOUT.map((label) => ({ label, item: null }));
     const rest = [];
     for (const it of items) {
+      if (it && (it.swap === true || Number(it.swap) === 1 || it.is_swap === true)) {
+        rest.push(it);
+        continue;
+      }
       const slot = slotOf(it);
-      const cell = slot ? slots.find((s) => s.label === slot && !s.item) : null;
+      let cell = null;
+      if (slot === '반지') {
+        cell = slots.find((s) => (s.label === '반지1' || s.label === '반지2') && !s.item) || null;
+      } else if (slot) {
+        cell = slots.find((s) => s.label === slot && !s.item) || null;
+      }
       if (cell) cell.item = it;
       else rest.push(it);
     }
@@ -184,7 +196,7 @@
       .cc-stat { background:var(--surface-alt); border:1px solid var(--border); border-radius:8px; padding:8px 10px; }
       .cc-stat span { display:block; font-size:11px; color:var(--muted); }
       .cc-stat b { font-family:var(--font-mono); font-size:15px; }
-      .cc-slots { display:grid; grid-template-columns:repeat(7, minmax(0,1fr)); gap:8px; }
+      .cc-slots { display:grid; grid-template-columns:repeat(6, minmax(0,1fr)); gap:8px; }
       .cc-slot { position:relative; min-height:76px; border:1px dashed var(--border); border-radius:8px; padding:6px 6px 8px; display:flex; flex-direction:column; align-items:center; justify-content:flex-start; gap:5px; text-align:center; }
       .cc-slot.empty .cc-slot-label { margin:auto; }
       .cc-slot.filled { border-style:solid; border-color:var(--border-strong); background:var(--surface-alt); }

@@ -738,40 +738,139 @@ def parse_dom_items(text, equipment=False):
     return [{"name": k, "quantity": v} for k, v in cleaned.items()]
 
 
+EQUIP_SLOT_ORDER = (
+    "무기", "투구", "방패", "티셔츠", "갑옷", "망토",
+    "부츠", "벨트", "장갑", "목걸이", "반지1", "반지2",
+)
+_EQUIP_SLOT_MARKERS = {
+    "무기": "무기", "투구": "투구", "방패": "방패", "티셔츠": "티셔츠",
+    "갑옷": "갑옷", "망토": "망토", "부츠": "부츠", "신발": "부츠",
+    "벨트": "벨트", "허리띠": "벨트", "장갑": "장갑", "목걸이": "목걸이",
+    "반지": "반지", "반지1": "반지1", "반지2": "반지2", "반지 1": "반지1", "반지 2": "반지2",
+}
+
+
+def classify_equip_slot(item):
+    """장비 dict/문자열에서 표준 부위명(무기/투구/방패/티셔츠/갑옷/망토/부츠/벨트/장갑/목걸이/반지/반지1/반지2)을 판별."""
+    if isinstance(item, dict):
+        bp = str(item.get("body_part") or item.get("slot") or "").strip()
+        cat = str(item.get("category") or "").strip()
+        name = str(item.get("name") or item.get("base_name") or "").strip()
+    else:
+        bp, cat, name = "", "", str(item or "").strip()
+    if bp in _EQUIP_SLOT_MARKERS:
+        slot = _EQUIP_SLOT_MARKERS[bp]
+        if slot == "갑옷" and re.search(r"티셔츠|셔츠|속옷|내의", name):
+            return "티셔츠"
+        return slot
+    rules = (
+        ("반지1", r"반지\s*1|ring\s*1|left.?ring"),
+        ("반지2", r"반지\s*2|ring\s*2|right.?ring"),
+        ("티셔츠", r"티셔츠|셔츠|속옷|내의|shirt"),
+        ("방패", r"방패|가더|실드|shield|guarder"),
+        ("투구", r"투구|모자|헬름|헬멧|써클릿|면갑|두건|helm|head"),
+        ("갑옷", r"갑옷|상의|아머|로브|메일|플레이트|튜닉|흉갑|armor|body"),
+        ("망토", r"망토|클록|클로크|cloak|mantle"),
+        ("부츠", r"부츠|장화|신발|부트|boot|shoe"),
+        ("벨트", r"벨트|허리띠|belt"),
+        ("장갑", r"장갑|글러브|건틀렛|암가드|glove|gauntlet"),
+        ("목걸이", r"목걸이|아뮬렛|necklace|amulet"),
+        ("반지", r"반지|링|ring"),
+        ("무기", r"무기|활|검|지팡이|단검|창|이도류|크로우|도끼|둔기|오브|보우|소드|스태프|weapon"),
+    )
+    for src_text in (bp, f"{cat} {name}"):
+        if not src_text.strip():
+            continue
+        for slot, pat in rules:
+            if re.search(pat, src_text, re.I):
+                if slot == "갑옷" and re.search(r"티셔츠|셔츠|속옷|내의", name):
+                    return "티셔츠"
+                return slot
+    return ""
+
+
+def sort_equipment_by_slot(items):
+    """표준 12슬롯 순서(무기→투구→방패→티셔츠→갑옷→망토→부츠→벨트→장갑→목걸이→반지1→반지2)로 정렬."""
+    order_map = {s: i for i, s in enumerate(EQUIP_SLOT_ORDER)}
+    ring_used = {1: False, 2: False}
+    indexed = []
+    for idx, it in enumerate(items or []):
+        entry = dict(it) if isinstance(it, dict) else {"name": str(it or "")}
+        slot = classify_equip_slot(entry)
+        if slot == "반지1":
+            ring_used[1] = True
+        elif slot == "반지2":
+            ring_used[2] = True
+        indexed.append((idx, slot, entry))
+    out = []
+    for idx, slot, entry in indexed:
+        if slot == "반지":
+            if not ring_used[1]:
+                slot = "반지1"
+                ring_used[1] = True
+            elif not ring_used[2]:
+                slot = "반지2"
+                ring_used[2] = True
+        if slot and not str(entry.get("body_part") or "").strip():
+            entry["body_part"] = slot
+        rank = order_map.get(slot, len(EQUIP_SLOT_ORDER))
+        out.append((rank, idx, entry))
+    out.sort(key=lambda x: (x[0], x[1]))
+    return [x[2] for x in out]
+
+
 def parse_equipment_dom(text):
     """캐릭터 메인 화면의 '착용 장비' 섹션만 추출. 확인 전 이름에는 강화값을 임의로 붙이지 않음."""
-    import re
     lines = _clean_page_lines(text)
     start = next((i for i, x in enumerate(lines) if x.strip() == "착용 장비"), None)
     if start is None:
         return []
     end_markers = {"스탯", "능력치", "보유 아이템", "인벤토리", "기본 정보", "상세 정보"}
     section = []
+    pending_slot = ""
+    ring_idx = 0
     for line in lines[start + 1:]:
-        if line.strip() in end_markers:
-            break
-        if line.strip() in {"방패", "무기", "투구", "갑옷", "망토", "장갑", "부츠", "벨트", "목걸이", "반지"}:
-            # 슬롯명만 보이는 항목은 미착용 상태이므로 아이템으로 수집하지 않음
+        stripped = line.strip()
+        if not stripped:
             continue
-        if line.startswith("+") and re.match(r"^\+[0-9]+\s+.+", line):
-            section.append(line.strip())
-        elif not re.search(r"https?://|레벨|경험치|아데나|PK|Lawful|한국어|Youtube|kakaotalkchannel", line, re.I):
-            if len(line.strip()) < 80:
-                section.append(line.strip())
+        if stripped in end_markers:
+            break
+        if stripped in _EQUIP_SLOT_MARKERS:
+            # 슬롯명만 보이는 항목은 미착용 상태이므로 아이템으로 수집하지 않고 다음 아이템의 부위로 기억
+            mapped = _EQUIP_SLOT_MARKERS[stripped]
+            if mapped == "반지":
+                ring_idx += 1
+                pending_slot = f"반지{ring_idx}" if ring_idx <= 2 else "반지"
+            else:
+                pending_slot = mapped
+            continue
+        if stripped.startswith("+") and re.match(r"^\+[0-9]+\s+.+", stripped):
+            section.append((stripped, pending_slot))
+            pending_slot = ""
+        elif not re.search(r"https?://|레벨|경험치|아데나|PK|Lawful|한국어|Youtube|kakaotalkchannel", stripped, re.I):
+            if len(stripped) < 80:
+                section.append((stripped, pending_slot))
+                pending_slot = ""
     # 강화 표기가 있는 아이템은 그 표기를 우선하고, 같은 기본 이름은 제거
     enhanced = set()
-    for x in section:
+    for x, _ in section:
         m = re.match(r"^\+\d+\s+(.+)$", x)
-        if m: enhanced.add(m.group(1).strip())
+        if m:
+            enhanced.add(m.group(1).strip())
     out, seen = [], set()
-    for x in section:
+    for x, slot in section:
         base = re.sub(r"^\+\d+\s+", "", x).strip()
         if not x.startswith("+") and base in enhanced:
             continue
-        if x not in seen:
-            seen.add(x)
-            out.append({"name": x, "quantity": 1})
-    return out
+        # 반지1/반지2는 같은 이름 2개 착용 가능하므로 슬롯이 다르면 유지
+        dedup_key = (x, slot) if slot in ("반지1", "반지2") else (x, "")
+        if dedup_key not in seen:
+            seen.add(dedup_key)
+            row = {"name": x, "quantity": 1}
+            if slot:
+                row["body_part"] = slot
+            out.append(row)
+    return sort_equipment_by_slot(out)
 
 
 def parse_character_extended(text):
@@ -860,38 +959,53 @@ def _strip_item_icons(item):
 
 
 def merge_swap_equipment(equip_items, inventory_items):
-    """착용 장비 목록에 인벤토리 내 +4 이상 아이템을 스왑장비(swap=True)로 합산 (이미 착용 중인 동일 장비 중복 제외)."""
-    def _item_key(it):
-        name = " ".join(str(it.get("name") or "").strip().split())
-        bless = str(it.get("bless") or "").strip()
-        return (name, "" if bless in ("", "일반") else bless)
+    """착용 장비 목록에 인벤토리 내 +4 이상 아이템을 스왑장비(swap=True)로 합산.
+
+    - 착용 중인 장비는 항상 swap 플래그를 제거한다.
+    - 인벤토리에서 사라져 착용 장비로 이동한 아이템은 스왑으로 남지 않는다.
+    - 착용 장비와 스왑 장비는 표준 12슬롯 순서대로 정렬한다.
+    """
+    def _norm_name(it):
+        raw = " ".join(str(it.get("name") or "").strip().split())
+        return re.sub(r"^(\+\d+)\s*", r"\1 ", raw).strip()
+
+    def _norm_bless(it):
+        b = str(it.get("bless") or "").strip()
+        return "" if b in ("", "일반") else b
 
     base_equip = []
     worn_keys = set()
+    worn_names = set()
     for it in (equip_items or []):
         cleaned = _strip_item_icons(it)
-        if cleaned.get("swap"):
+        if cleaned.get("swap") or cleaned.get("is_swap"):
             continue
+        cleaned.pop("swap", None)
+        cleaned.pop("is_swap", None)
         base_equip.append(cleaned)
-        key = _item_key(cleaned)
-        if key[0]:
-            worn_keys.add(key)
+        nm = _norm_name(cleaned)
+        if nm:
+            worn_names.add(nm)
+            worn_keys.add((nm, _norm_bless(cleaned)))
+
     swap_items = []
     seen_swap_keys = set()
     for it in (inventory_items or []):
         cleaned = _strip_item_icons(it)
         ench = extract_enchant_level(cleaned)
         if ench is not None and ench >= 4:
-            key = _item_key(cleaned)
-            if key[0] and (key in worn_keys or key in seen_swap_keys):
+            nm = _norm_name(cleaned)
+            bl = _norm_bless(cleaned)
+            key = (nm, bl)
+            if nm and (key in worn_keys or nm in worn_names or key in seen_swap_keys):
                 continue
-            if key[0]:
+            if nm:
                 seen_swap_keys.add(key)
             entry = dict(cleaned)
             entry["enchant"] = ench
             entry["swap"] = True
             swap_items.append(entry)
-    return base_equip + swap_items
+    return sort_equipment_by_slot(base_equip) + sort_equipment_by_slot(swap_items)
 
 
 def save_sub_characters(sub_chars):

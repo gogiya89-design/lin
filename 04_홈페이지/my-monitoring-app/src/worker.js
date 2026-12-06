@@ -28,6 +28,6 @@ worker.all('*', async (c) => {
 export default {
   fetch: worker.fetch,
   async scheduled(_event, env, ctx) {
-    ctx.waitUntil(cleanupExpiredData(env.DB, true));
+    ctx.waitUntil(cleanupExpiredData(env.DB, true, env));
   },
 };
