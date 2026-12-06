@@ -75,6 +75,7 @@ class HomepageSyncService:
         self._last_sub_diag: dict[str, int] = {"eligible": 0, "raw": 0, "skipped": 0}
         self._hunt_session_hashes: dict[str, str] = {}
         self._pending_hunt_session_hashes: dict[str, str] = {}
+        self._remote_sync_interval_min: int | None = None
         self._load_sync_state()
 
     def _load_sync_state(self):
@@ -92,6 +93,9 @@ class HomepageSyncService:
             self._equip_sent = dict(raw.get("equip_sent") or {})
             self._samples_sent = dict(raw.get("samples_sent") or {})
             self._enchant_sent = {tuple(x) for x in (raw.get("enchant_sent") or []) if isinstance(x, list)}
+            saved_min = raw.get("remote_sync_interval_min")
+            if isinstance(saved_min, int) and SYNC_INTERVAL_MIN_MINUTES <= saved_min <= SYNC_INTERVAL_MAX_MINUTES:
+                self._remote_sync_interval_min = saved_min
         except Exception:
             pass
 
@@ -108,6 +112,7 @@ class HomepageSyncService:
                 "equip_sent": self._equip_sent,
                 "samples_sent": self._samples_sent,
                 "enchant_sent": [list(x) for x in sorted(self._enchant_sent)],
+                "remote_sync_interval_min": self._remote_sync_interval_min,
             }
             temp = self._sync_state_path.with_suffix(".tmp")
             temp.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
@@ -154,7 +159,28 @@ class HomepageSyncService:
     def is_auto_enabled(self) -> bool:
         return bool(self.config.get("homepage_auto_sync", True))
 
+    def _apply_server_sync_interval(self, body: dict | None) -> bool:
+        if not isinstance(body, dict):
+            return False
+        raw = body.get("sync_interval_min")
+        if raw is None or isinstance(raw, bool):
+            return False
+        try:
+            minutes = int(raw)
+        except Exception:
+            return False
+        if not (SYNC_INTERVAL_MIN_MINUTES <= minutes <= SYNC_INTERVAL_MAX_MINUTES):
+            return False
+        changed = self._remote_sync_interval_min != minutes
+        self._remote_sync_interval_min = minutes
+        return changed
+
     def get_sync_interval_sec(self) -> int:
+        if (
+            isinstance(self._remote_sync_interval_min, int)
+            and SYNC_INTERVAL_MIN_MINUTES <= self._remote_sync_interval_min <= SYNC_INTERVAL_MAX_MINUTES
+        ):
+            return self._remote_sync_interval_min * 60
         raw = self.config.get("homepage_sync_interval_min")
         if raw is None or raw == "":
             return SYNC_INTERVAL_SEC
@@ -261,6 +287,8 @@ class HomepageSyncService:
         ok, msg, body = self._post_api("/api/ingest", {}, tok)
         if not ok:
             return False, msg
+        if self._apply_server_sync_interval(body):
+            self._save_sync_state()
         nick = (body or {}).get("nickname") or "확인됨"
         return True, f"연결 성공 ({nick})"
 
@@ -1072,8 +1100,10 @@ class HomepageSyncService:
                 "#b07820",
                 True,
             )
-            ok, msg, _ = self._post_api("/api/ingest", payload, token)
+            ok, msg, resp_body = self._post_api("/api/ingest", payload, token)
+            interval_changed = False
             if ok:
+                interval_changed = self._apply_server_sync_interval(resp_body)
                 for row in payload["heatmap"]:
                     k = (row.get("account_label", "공용"), row.get("server_name", ""), row.get("character_name", ""), row.get("hour_bucket", ""))
                     self._heatmap_sent[k] = (
@@ -1109,7 +1139,8 @@ class HomepageSyncService:
             )
             now_hm = datetime.now().strftime("%H:%M:%S")
             if ok:
-                res = f"성공 ({now_hm}): {exp_txt + ' · ' if exp_txt else ''}{msg}"
+                interval_note = f" · 전송주기 {self._remote_sync_interval_min}분 적용" if interval_changed and self._remote_sync_interval_min else ""
+                res = f"성공 ({now_hm}): {exp_txt + ' · ' if exp_txt else ''}{msg}{interval_note}"
                 self._emit_status(f"● {res}", "#198754", False)
             else:
                 res = f"실패 ({now_hm}): {msg}"

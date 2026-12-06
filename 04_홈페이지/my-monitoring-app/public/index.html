@@ -1197,6 +1197,24 @@
         </div>
 
         <div class="panel" style="margin-bottom: 18px;">
+          <div class="section-head" style="margin-bottom: 6px;">
+            <div>
+              <h3 style="margin: 0 0 4px; font-size: 16px;">수집기 자동 전송 주기 (원격 제어)</h3>
+              <p class="section-sub" style="margin: 0;">로컬 10분 수집은 유지되며, 프로그램 업데이트 없이 모든 유저 수집기가 다음 동기화 시점에 선택한 주기로 자동 변경됩니다.</p>
+            </div>
+            <div class="inline-actions">
+              <div id="adminSyncIntervalBar" class="seg-bar" role="group" aria-label="수집기 전송 주기 선택">
+                <button class="seg-tab" type="button" data-sync-min="10">10분</button>
+                <button class="seg-tab" type="button" data-sync-min="20">20분</button>
+                <button class="seg-tab active" type="button" data-sync-min="30">30분</button>
+                <button class="seg-tab" type="button" data-sync-min="60">60분</button>
+              </div>
+            </div>
+          </div>
+          <p id="adminSyncIntervalHint" class="section-sub" style="margin: 4px 0 0;">현재 30분 묶음 전송 (10분 표본 3개씩 전송)</p>
+        </div>
+
+        <div class="panel" style="margin-bottom: 18px;">
           <h3 style="margin: 0 0 4px; font-size: 16px;">회원 승인 · 관리</h3>
           <p class="section-sub">마스터에게는 회원의 아이디, 닉네임, 포인트(해골투구 +0~+9), 추천코드, 누적 출석일수가 모두 표시됩니다.</p>
           <div class="table-wrap">
@@ -5984,6 +6002,7 @@
         ]);
         rankingPublic = Boolean(usersData.rankingPublic);
         updateAdminRankingBtn();
+        renderAdminSyncInterval(Number(usersData.syncIntervalMin) || 30, Boolean(usersData.supabaseEnabled));
         cachedAdminUsers = usersData.users || [];
         cachedAdminRecords = recData.records || [];
         cachedAdminDaily = dailyData.summaries || [];
@@ -6191,6 +6210,51 @@
     }
 
     $('#refreshAllRecordsBtn').addEventListener('click', loadAdminPanel);
+
+    let currentSyncIntervalMin = 30;
+    let currentSupabaseEnabled = false;
+
+    function renderAdminSyncInterval(minutes, supabaseEnabled = currentSupabaseEnabled) {
+      currentSyncIntervalMin = [10, 20, 30, 60].includes(Number(minutes)) ? Number(minutes) : 30;
+      currentSupabaseEnabled = Boolean(supabaseEnabled);
+      const bar = $('#adminSyncIntervalBar');
+      if (bar) {
+        bar.querySelectorAll('button[data-sync-min]').forEach((btn) => {
+          const v = Number(btn.getAttribute('data-sync-min'));
+          btn.classList.toggle('active', v === currentSyncIntervalMin);
+        });
+      }
+      const hint = $('#adminSyncIntervalHint');
+      if (hint) {
+        const batchCount = Math.max(1, Math.round(currentSyncIntervalMin / 10));
+        const modeTxt = currentSupabaseEnabled ? 'Supabase 하이브리드 연결됨' : 'D1 단독 모드 (Supabase 미설정)';
+        hint.textContent = `현재 ${currentSyncIntervalMin}분마다 묶음 전송 (10분 표본 ${batchCount}개씩) · 10분 표본 저장소: ${modeTxt}`;
+      }
+    }
+
+    const adminSyncBar = $('#adminSyncIntervalBar');
+    if (adminSyncBar) {
+      adminSyncBar.addEventListener('click', async (e) => {
+        const btn = e.target.closest('button[data-sync-min]');
+        if (!btn) return;
+        const nextMin = Number(btn.getAttribute('data-sync-min'));
+        if (![10, 20, 30, 60].includes(nextMin) || nextMin === currentSyncIntervalMin) return;
+        const buttons = adminSyncBar.querySelectorAll('button[data-sync-min]');
+        buttons.forEach((b) => { b.disabled = true; });
+        try {
+          const res = await apiFetch('/api/admin/settings', {
+            method: 'POST',
+            body: JSON.stringify({ syncIntervalMin: nextMin }),
+          });
+          renderAdminSyncInterval(res.syncIntervalMin ?? nextMin, currentSupabaseEnabled);
+          showBanner('globalAlert', `수집기 자동 전송 주기를 ${res.syncIntervalMin ?? nextMin}분으로 변경했습니다. 다음 동기화부터 자동 적용됩니다.`, 'success');
+        } catch (err) {
+          showBanner('globalAlert', err.message, 'error');
+        } finally {
+          buttons.forEach((b) => { b.disabled = false; });
+        }
+      });
+    }
 
     $('#runCleanupBtn').addEventListener('click', async () => {
       try {

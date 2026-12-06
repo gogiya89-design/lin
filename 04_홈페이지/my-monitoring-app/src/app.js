@@ -26,6 +26,8 @@ const MAX_ATTACHMENT_BYTES = 512 * 1024;
 const REFERRAL_TARGET_DAYS = 30;
 const REFERRAL_REWARD_POINTS = 100;
 const BONE_HELMET_THRESHOLDS = [0, 7, 15, 30, 60, 100, 200, 350, 600, 1000];
+const DEFAULT_SYNC_INTERVAL_MIN = 30;
+const ALLOWED_SYNC_INTERVAL_MINS = [10, 20, 30, 60];
 
 const VALID_MONITOR_STATES = new Set([
   'normal', 'warning', 'disconnected', 'login_needed', 'stagnant',
@@ -887,6 +889,21 @@ async function ensureSchemaMigrated(db) {
 async function getMetaFlag(db, key, defaultValue = '0') {
   const row = await db.prepare('SELECT value FROM meta WHERE key = ?').bind(key).first();
   return row?.value ?? defaultValue;
+}
+
+function normalizeSyncIntervalMin(raw) {
+  const n = Number.parseInt(String(raw ?? ''), 10);
+  if (ALLOWED_SYNC_INTERVAL_MINS.includes(n)) return n;
+  return DEFAULT_SYNC_INTERVAL_MIN;
+}
+
+async function getSyncIntervalMin(db) {
+  try {
+    const raw = await getMetaFlag(db, 'sync_interval_min', String(DEFAULT_SYNC_INTERVAL_MIN));
+    return normalizeSyncIntervalMin(raw);
+  } catch {
+    return DEFAULT_SYNC_INTERVAL_MIN;
+  }
 }
 
 export async function cleanupExpiredData(db, force = false, env = null) {
@@ -3570,9 +3587,11 @@ export function createApiRouter() {
       goals = await checkAndAwardGoals(db, user.id);
     }
 
+      const syncIntervalMin = await getSyncIntervalMin(db);
       return c.json({
         ok: true,
         nickname: user.nickname,
+        sync_interval_min: syncIntervalMin,
         saved: {
           characters: charCount,
           sub_characters: subCharCount,
@@ -4526,6 +4545,8 @@ export function createApiRouter() {
   api.get('/admin/users', requireAuth, requireMaster, async (c) => {
     const db = c.get('db');
     const rankingPublic = (await getMetaFlag(db, 'ranking_public', '0')) === '1';
+    const syncIntervalMin = await getSyncIntervalMin(db);
+    const supabaseEnabled = isSupabaseSamplesEnabled(c.get('env'));
     const { results } = await db
       .prepare(
         `SELECT u.id, u.username, u.nickname, u.role, u.status, u.fun_level, u.points, u.active_days_count, u.referral_code, u.invited_by_user_id, u.referral_rewarded_at,
@@ -4540,18 +4561,35 @@ export function createApiRouter() {
       )
       .all();
 
-    return c.json({ rankingPublic, users: results || [] });
+    return c.json({ rankingPublic, syncIntervalMin, supabaseEnabled, users: results || [] });
   });
 
   api.post('/admin/settings', requireAuth, requireMaster, async (c) => {
     const db = c.get('db');
     const body = await c.req.json().catch(() => ({}));
-    const rankingPublic = body.rankingPublic === true ? '1' : '0';
-    await db
-      .prepare("INSERT INTO meta(key, value) VALUES('ranking_public', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
-      .bind(rankingPublic)
-      .run();
-    return c.json({ ok: true, rankingPublic: rankingPublic === '1' });
+
+    if (typeof body.rankingPublic === 'boolean') {
+      const flag = body.rankingPublic ? '1' : '0';
+      await db
+        .prepare("INSERT INTO meta(key, value) VALUES('ranking_public', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+        .bind(flag)
+        .run();
+    }
+
+    if (body.syncIntervalMin !== undefined) {
+      const requested = Number.parseInt(String(body.syncIntervalMin), 10);
+      if (!ALLOWED_SYNC_INTERVAL_MINS.includes(requested)) {
+        return c.json({ error: `전송 주기는 ${ALLOWED_SYNC_INTERVAL_MINS.join(', ')}분 중 선택해 주세요.` }, 400);
+      }
+      await db
+        .prepare("INSERT INTO meta(key, value) VALUES('sync_interval_min', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+        .bind(String(requested))
+        .run();
+    }
+
+    const rankingPublic = (await getMetaFlag(db, 'ranking_public', '0')) === '1';
+    const syncIntervalMin = await getSyncIntervalMin(db);
+    return c.json({ ok: true, rankingPublic, syncIntervalMin });
   });
 
   api.post('/admin/users/:id/decision', requireAuth, requireMaster, async (c) => {
