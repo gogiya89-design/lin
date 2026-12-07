@@ -49,11 +49,23 @@ SYNC_INTERVAL_MAX_MINUTES = 60
 class HomepageSyncService:
     """보급형 홈페이지 연동 서비스 (30분 자동 묶음 + 즉시 수동 동기화)."""
 
-    def __init__(self, config, local_dir: Path | None = None, on_status=None, extra_payload_provider=None):
+    def __init__(
+        self,
+        config,
+        local_dir: Path | None = None,
+        on_status=None,
+        extra_payload_provider=None,
+        on_boss_alarm=None,
+        client_mode: str = "standard",
+        on_monitor_alert_log=None,
+    ):
         self.config = config
         self.local_dir = Path(local_dir) if local_dir else get_local_data_dir()
         self.on_status = on_status
         self.extra_payload_provider = extra_payload_provider
+        self.on_boss_alarm = on_boss_alarm
+        self.client_mode = "advanced" if str(client_mode).lower() == "advanced" else "standard"
+        self.on_monitor_alert_log = on_monitor_alert_log
         self._process_lock_path = self.local_dir / "homepage_sync.lock"
         self.stop_evt = threading.Event()
         self.trigger_evt = threading.Event()
@@ -213,10 +225,50 @@ class HomepageSyncService:
         self.stop_evt.clear()
         self.thread = threading.Thread(target=self._loop, daemon=True, name="std-homepage-sync")
         self.thread.start()
+        try:
+            from boss_alarm_client import BossAlarmClient
+            if not getattr(self, "_boss_alarm", None):
+                def _handle_boss_alarm(msg, items):
+                    if self.on_boss_alarm:
+                        try:
+                            self.on_boss_alarm(msg, items)
+                            return
+                        except Exception:
+                            pass
+                    self._emit_status(msg, "#d97706", False)
+
+                self._boss_alarm = BossAlarmClient(
+                    get_base_url=self.get_homepage_url,
+                    get_token=self.get_token,
+                    on_alarm=_handle_boss_alarm,
+                    get_refresh_interval_sec=self.get_sync_interval_sec,
+                    client_mode=self.client_mode,
+                    on_monitor_alert_log=self.on_monitor_alert_log,
+                )
+            self._boss_alarm.start()
+        except Exception:
+            pass
+
+    def set_external_alerts_paused(self, paused: bool):
+        ba = getattr(self, "_boss_alarm", None)
+        if ba and getattr(ba, "direct_alerts", None):
+            ba.direct_alerts.set_paused(bool(paused))
+
+    def report_monitor_alert(self, event_key: str, state_key: str, is_danger: bool, title: str, detail: str = "") -> bool:
+        ba = getattr(self, "_boss_alarm", None)
+        if ba and getattr(ba, "direct_alerts", None):
+            return ba.direct_alerts.report_state(event_key, state_key, is_danger, title, detail)
+        return False
 
     def stop(self):
         self.stop_evt.set()
         self.trigger_evt.set()
+        ba = getattr(self, "_boss_alarm", None)
+        if ba:
+            try:
+                ba.stop()
+            except Exception:
+                pass
         if self.thread:
             try:
                 self.thread.join(timeout=3.0)
@@ -1104,7 +1156,7 @@ class HomepageSyncService:
                 self._emit_status(f"● {msg}", "#b02a37", False)
                 return False, msg
 
-            self._emit_status("◐ 1·2계정 GameLog 데이터 조회 중...", "#b07820", True)
+            self._emit_status("◐ GameLog 데이터 조회 중...", "#b07820", True)
             payload, err = self.build_payload(force_sub=force_sub)
             if err or not payload:
                 msg = f"실패: {err}"
@@ -1164,6 +1216,9 @@ class HomepageSyncService:
                 skip_note = f" · 상한 초과 제외({','.join(str(x) for x in skipped)})" if isinstance(skipped, list) and skipped else ""
                 res = f"성공 ({now_hm}): {exp_txt + ' · ' if exp_txt else ''}{msg}{interval_note}{skip_note}"
                 self._emit_status(f"● {res}", "#198754", False)
+                ba = getattr(self, "_boss_alarm", None)
+                if ba:
+                    threading.Thread(target=ba.refresh_now, daemon=True, name="pc-boss-refresh").start()
             else:
                 res = f"실패 ({now_hm}): {msg}"
                 self._emit_status(f"● {res}", "#b02a37", False)

@@ -13,6 +13,6 @@ binding = "DB"
 database_name = "circus-db"
 database_id = "5714a084-c923-4d40-bc93-5cc33cc76b0b"
 
-# 매일 새벽 4시(KST, UTC 19:00) 자유게시판 30일 경과 글·댓글 자동 삭제
+# 매 1분 보스타임 외부 알림(Discord/Telegram ON 유저만) + 매일 새벽 4시(KST, UTC 19:00) 자동 정리
 [triggers]
-crons = ["0 19 * * *"]
+crons = ["* * * * *", "0 19 * * *"]

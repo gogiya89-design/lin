@@ -5,6 +5,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { createApiRouter } from './src/app.js';
+import { dispatchDueBossAlarms } from './src/boss_alarms.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -117,6 +118,20 @@ app.get('/phase2.js', (c) => {
   return c.body(phase2Js);
 });
 
+app.get('/boss.js', (c) => {
+  const bossJs = fs.readFileSync(path.join(__dirname, 'public', 'boss.js'), 'utf8');
+  c.header('Content-Type', 'application/javascript; charset=utf-8');
+  c.header('Cache-Control', 'no-store');
+  return c.body(bossJs);
+});
+
+app.get('/charcard.js', (c) => {
+  const ccJs = fs.readFileSync(path.join(__dirname, 'public', 'charcard.js'), 'utf8');
+  c.header('Content-Type', 'application/javascript; charset=utf-8');
+  c.header('Cache-Control', 'no-store');
+  return c.body(ccJs);
+});
+
 // Any path serves the private login gate SPA
 app.get('*', (c) => {
   c.header('X-Robots-Tag', 'noindex, nofollow');
@@ -131,3 +146,9 @@ serve({
 });
 
 console.log(`Circus Master Private Portal running on http://0.0.0.0:${PORT}`);
+
+// Local Node.js scheduler tick (checks every 60s; sends only if user enabled Discord/Telegram)
+const _bossTick = setInterval(() => {
+  dispatchDueBossAlarms(db, new Date()).catch(() => {});
+}, 60_000);
+if (typeof _bossTick.unref === 'function') _bossTick.unref();

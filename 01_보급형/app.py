@@ -250,7 +250,8 @@ class AppController:
 
     def _show_sync(self, text, color):
         self.win.set_sync_status(text, color or None)
-        self.win.say(text, 6000)
+        duration = 15000 if str(text or "").startswith("🔔") else 6000
+        self.win.say(text, duration)
 
     def _account_note(self, n, text):
         if not text:

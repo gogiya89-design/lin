@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import { cleanupExpiredData, createApiRouter } from './app.js';
+import { dispatchDueBossAlarms } from './boss_alarms.js';
 
 const worker = new Hono();
 
@@ -208,7 +209,11 @@ worker.all('*', async (c) => {
 
 export default {
   fetch: worker.fetch,
-  async scheduled(_event, env, ctx) {
-    ctx.waitUntil(cleanupExpiredData(env.DB, true, env));
+  async scheduled(event, env, ctx) {
+    const tasks = [dispatchDueBossAlarms(env.DB, new Date(event?.scheduledTime || Date.now()))];
+    if (!event?.cron || event.cron === '0 19 * * *') {
+      tasks.push(cleanupExpiredData(env.DB, true, env));
+    }
+    ctx.waitUntil(Promise.allSettled(tasks));
   },
 };

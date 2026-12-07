@@ -905,6 +905,7 @@
           <button id="navRankingsBtn" class="nav-link hidden" type="button" data-view="rankings">단원 랭킹</button>
           <button class="nav-link" type="button" data-view="records">내 연동 · 기록</button>
           <button class="nav-link" type="button" data-view="analysis">📊 상세 분석</button>
+          <button class="nav-link" type="button" data-view="boss">⏰ 보스타임</button>
           <button id="navAdminBtn" class="nav-link hidden" type="button" data-view="admin">마스터 관리</button>
         </nav>
         <div class="top-actions">
@@ -982,7 +983,7 @@
               <button class="seg-tab" type="button" data-rank-sort="today_surge" title="하루 동안 증가한 절대 EXP 1,000당 1점 + 아데나 100당 1점 합산">🔥 오늘 급상승</button>
               <button class="seg-tab" type="button" data-rank-sort="points" title="홈페이지 아이디 1개 기준 해골투구 · 활동 포인트">💀 해골투구 · 포인트</button>
               <button class="seg-tab" type="button" data-rank-sort="invites" title="30일 사냥 완료 초대 수 및 초대 포인트">🤝 초대 랭킹</button>
-              <button class="seg-tab" type="button" data-rank-sort="wallet" title="10분 내 전체 캐릭터(1·2계정+부캐) 합산 아데나 100만 이상 급증 시 100만당 100점 누적 (이동·감소 제외)">💳 지갑전사</button>
+              <button class="seg-tab" type="button" data-rank-sort="wallet" title="10분 내 전 계정·부캐 합산 아데나 100만 이상 급증 시 100만당 100점 누적 (이동·감소 제외)">💳 지갑전사</button>
               <button class="seg-tab" type="button" data-rank-sort="golden_goblin" title="스왑 장비(+4 이상 인벤 보유) 제외 착용 장비 강화합 × 2">💰 황금고블린</button>
             </div>
             <button id="refreshRankingsBtn" class="btn btn-secondary btn-sm" type="button">새로고침</button>
@@ -1115,7 +1116,7 @@
             <div class="section-head" style="margin-bottom: 10px;">
               <div>
                 <h3 style="margin: 0; font-size: 16px;">PC 통합 프로그램 연동 토큰</h3>
-                <p class="section-sub">GameLog + LinMonitor 통합 런처에서 이 토큰을 입력하면 계정1·계정2 요약이 자동 동기화됩니다.</p>
+                <p class="section-sub">GameLog + LinMonitor 통합 런처에서 이 토큰을 입력하면 연동된 계정(최대 6계정) 요약이 자동 동기화됩니다.</p>
               </div>
               <div class="inline-actions">
                 <button id="toggleTokenBtn" class="btn btn-secondary btn-sm" type="button">토큰 보기</button>
@@ -1510,7 +1511,10 @@
               <div class="field"><label for="discordWebhookInput">Discord Webhook URL</label><input id="discordWebhookInput" class="input" type="url" placeholder="https://discord.com/api/webhooks/..." autocomplete="off" /></div>
               <div class="field"><label for="telegramBotTokenInput">Telegram Bot Token</label><input id="telegramBotTokenInput" class="input" type="password" placeholder="BotFather 발급 토큰" autocomplete="off" /></div>
               <div class="field"><label for="telegramChatIdInput">Telegram Chat ID</label><input id="telegramChatIdInput" class="input" type="text" placeholder="개인 또는 그룹 Chat ID" autocomplete="off" /></div>
-              <button id="notificationConfigSave" class="btn btn-primary btn-sm" type="submit">연동 정보 저장</button>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                <button id="notificationConfigSave" class="btn btn-primary btn-sm" type="submit">연동 정보 저장</button>
+                <button id="openBossAlarmSettingsBtn" class="btn btn-secondary btn-sm" type="button">알림 수신·내용·보스타임 설정 →</button>
+              </div>
             </form>
             <div id="notificationConfigStatus" class="notice-banner info" style="margin-top:12px;">연동 정보 불러오는 중...</div>
           </div>
@@ -1537,6 +1541,11 @@
             </form>
           </div>
         </div>
+      </section>
+
+      <!-- Boss Timer & Notification Settings View -->
+      <section id="bossView" class="hidden">
+        <div id="bossViewRoot"></div>
       </section>
     </main>
   </div>
@@ -1859,7 +1868,16 @@
       box.textContent = message;
     }
 
+    const _inFlightMutations = new Map();
+
     async function apiFetch(path, options = {}) {
+      const method = String(options.method || 'GET').toUpperCase();
+      const isMutation = method !== 'GET' && method !== 'HEAD';
+      const dedupeKey = isMutation ? `${method} ${path}` : '';
+      if (dedupeKey && _inFlightMutations.has(dedupeKey)) {
+        return _inFlightMutations.get(dedupeKey);
+      }
+
       const headers = {
         'X-Requested-With': 'XMLHttpRequest',
         ...(options.headers || {}),
@@ -1868,19 +1886,27 @@
       if (options.body && !headers['Content-Type']) {
         headers['Content-Type'] = 'application/json';
       }
-      const res = await fetch(path, {
-        ...options,
-        headers,
-        credentials: 'same-origin',
-        cache: 'no-store',
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        const err = new Error(data.error || `요청 오류 (${res.status})`);
-        err.status = res.status;
-        throw err;
+      const reqPromise = (async () => {
+        const res = await fetch(path, {
+          ...options,
+          headers,
+          credentials: 'same-origin',
+          cache: 'no-store',
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          const err = new Error(data.error || `요청 오류 (${res.status})`);
+          err.status = res.status;
+          throw err;
+        }
+        return data;
+      })();
+
+      if (dedupeKey) {
+        _inFlightMutations.set(dedupeKey, reqPromise);
+        reqPromise.finally(() => _inFlightMutations.delete(dedupeKey)).catch(() => {});
       }
-      return data;
+      return reqPromise;
     }
 
     function openModal(title, contentNode, wide = false) {
@@ -2149,6 +2175,7 @@
       $('#rankingsView').classList.add('hidden');
       $('#recordsView').classList.add('hidden');
       $('#analysisView').classList.add('hidden');
+      $('#bossView')?.classList.add('hidden');
       $('#adminView').classList.add('hidden');
       $('#mypageView').classList.add('hidden');
 
@@ -2167,6 +2194,11 @@
         $('#analysisView').classList.remove('hidden');
         if (window.Phase2) {
           window.Phase2.init();
+        }
+      } else if (view === 'boss') {
+        $('#bossView')?.classList.remove('hidden');
+        if (window.BossTimerUI) {
+          window.BossTimerUI.init();
         }
       } else if (view === 'admin') {
         $('#adminView').classList.remove('hidden');
@@ -2298,6 +2330,7 @@
         statusEl.textContent=`저장 완료 · 다음 변경 가능: ${fmtDate(data.nextChangeAt)}`;
       } catch(err) { statusEl.textContent=err.message; btn.disabled=false; }
     });
+    document.getElementById('openBossAlarmSettingsBtn')?.addEventListener('click',()=>{ window.BossTimerUI?.openSettings(); });
 
     // ──────── Phase 3: 목표/배지/황금고블린/subtitle ────────
     async function loadGoals() {
@@ -3637,18 +3670,14 @@
         const cardsHtml = normalizedEquip.length
           ? `<div class="records-equip-grid">
               ${normalizedEquip.map((it) => {
-                const rawSlot = String(it._slotLabel || it.body_part || it.slot || '').trim();
-                const slot = rawSlot && rawSlot !== '장비' ? rawSlot : (it.swap ? '인벤 스왑' : '');
                 const bless = String(it.bless || '').trim();
                 const blessCls = bless === '축복' ? ' is-bless' : '';
                 const swapCls = it.swap ? ' is-swap' : '';
-                const sub = [slot, bless && bless !== '일반' ? bless : ''].filter(Boolean).join(' · ');
                 return `<div class="records-equip${swapCls}${blessCls}">
                   <div class="records-equip-name">
                     <span>${escHtml(it.name)}</span>
                     ${it.swap ? '<span style="color:var(--green-text);font-size:10px;flex:none">(스왑)</span>' : ''}
                   </div>
-                  ${sub ? `<span class="records-equip-slot">${escHtml(sub)}</span>` : ''}
                 </div>`;
               }).join('')}
             </div>`
@@ -5812,15 +5841,11 @@
       const combinedEquip = dedupeEquipAndSwap(equip, invArr);
       if (equipSumEl) equipSumEl.textContent = main.equip_enhance_sum ? `강화합 +${fmtNum(main.equip_enhance_sum)}` : '';
       $('#recordsMainEquipment').innerHTML = combinedEquip.length ? combinedEquip.slice(0, 18).map((it) => {
-        const rawSlot = String(it._slotLabel || it.body_part || it.slot || '').trim();
-        const slot = rawSlot && rawSlot !== '장비' ? rawSlot : (it.swap ? '인벤 스왑' : '');
         const bless = String(it.bless || '').trim();
         const blessCls = bless === '축복' ? ' is-bless' : '';
         const swapCls = it.swap ? ' is-swap' : '';
-        const sub = [slot, bless && bless !== '일반' ? bless : ''].filter(Boolean).join(' · ');
         return `<div class="records-equip${swapCls}${blessCls}">
           <div class="records-equip-name"><span>${esc(it.name)}</span>${it.swap ? '<span style="color:var(--green-text);font-size:10px;flex:none">(스왑)</span>' : ''}</div>
-          ${sub ? `<span class="records-equip-slot">${esc(sub)}</span>` : ''}
         </div>`;
       }).join('') : '<div class="empty-state">대표 캐릭터 착용 장비가 수집되지 않았습니다.</div>';
 
@@ -6527,5 +6552,6 @@
     initApp();
   </script>
   <script src="/phase2.js"></script>
+  <script src="/boss.js"></script>
 </body>
 </html>

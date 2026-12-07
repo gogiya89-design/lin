@@ -7,8 +7,17 @@ echo   LinMonitor v9 - Build EXE (GameLog Sync)
 echo ==========================================
 echo.
 
-set "PYCMD=py -3"
-where py >nul 2>nul || set "PYCMD=python"
+where py >nul 2>nul
+if errorlevel 1 (
+  where python >nul 2>nul
+  if errorlevel 1 (
+    echo [ERROR] Python 3 was not found. Install Python 3 first.
+    goto FAILED
+  )
+  set "PYCMD=python"
+) else (
+  set "PYCMD=py -3"
+)
 
 echo [1/3] Installing build dependencies...
 %PYCMD% -m pip install --upgrade pip
@@ -24,6 +33,7 @@ echo [2/3] Building EXE (1~3 min)...
   --hidden-import win32gui ^
   --hidden-import win32process ^
   --hidden-import win32api ^
+  --hidden-import win32com.client ^
   --hidden-import PIL.Image ^
   --hidden-import PIL.ImageTk ^
   --hidden-import numpy ^

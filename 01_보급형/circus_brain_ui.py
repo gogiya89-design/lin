@@ -541,7 +541,7 @@ class MainWindow(QMainWindow):
         if self.backend_autosync:
             self.backend_autosync(bool(on))
         else:
-            self.say("30분마다 자동 sync 켜짐" if on else "자동 sync 꺼짐")
+            self.say("자동 sync (원격 주기 적용) 켜짐" if on else "자동 sync 꺼짐")
         self._notify_prefs()
 
     def save_token(self):

@@ -11,15 +11,21 @@ echo   PC 사양에 따라 3~10분 정도 걸릴 수 있습니다.
 echo * 완료 후 dist_nuitka\서커스단_보급형.zip 이 생성됩니다.
 echo.
 
-where python >nul 2>&1
+where py >nul 2>&1
 if errorlevel 1 (
-  echo [오류] Python 3가 설치되어 있지 않습니다.
-  echo https://www.python.org 에서 설치 시 "Add python.exe to PATH" 를 체크하세요.
-  pause
-  exit /b 1
+  where python >nul 2>&1
+  if errorlevel 1 (
+    echo [오류] Python 3가 설치되어 있지 않습니다.
+    echo https://www.python.org 에서 설치 시 "Add python.exe to PATH" 를 체크하세요.
+    pause
+    exit /b 1
+  )
+  set "PYCMD=python"
+) else (
+  set "PYCMD=py -3"
 )
 
-python build_nuitka.py
+%PYCMD% build_nuitka.py
 if errorlevel 1 (
   echo.
   echo [오류] 빌드가 실패했습니다. 위 로그를 확인해 주세요.

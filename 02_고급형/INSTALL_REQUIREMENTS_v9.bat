@@ -1,10 +1,16 @@
 @echo off
 setlocal
 where py >nul 2>nul
-if not errorlevel 1 (
-  set "PYCMD=py -3"
-) else (
+if errorlevel 1 (
+  where python >nul 2>nul
+  if errorlevel 1 (
+    echo [ERROR] Python 3 was not found. Install Python 3 first.
+    pause
+    exit /b 1
+  )
   set "PYCMD=python"
+) else (
+  set "PYCMD=py -3"
 )
 
 echo Installing LinMonitor v9 dependencies...
@@ -15,7 +21,7 @@ if errorlevel 1 goto failed
 
 echo.
 echo LinMonitor dependencies installed.
-echo For GameLog, run GameLog\install.bat once to install Playwright Chromium.
+echo For GameLog, run ..\03_GameLog\GameLog\install.bat once to install Playwright Chromium.
 pause
 exit /b 0
 

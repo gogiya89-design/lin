@@ -9,6 +9,21 @@ import {
   fetchSupabaseLocationSamples,
   deleteExpiredSupabaseSamples,
 } from './supabase_samples.js';
+import {
+  DEFAULT_BOSS_CATALOG,
+  buildDefaultBossPresets,
+  sanitizeNotificationPrefs,
+  sanitizeBossTimers,
+  validateDiscordWebhookUrl,
+  validateTelegramConfig,
+  maskSecret,
+  formatBossAlarmMessage,
+  sendDiscordWebhook,
+  sendTelegramMessage,
+  loadUserBossState,
+  saveUserBossState,
+  dispatchUserEventAlert,
+} from './boss_alarms.js';
 
 const CONSENT_INFO_NOTICE = '가입은 서커스단장이 직접 승인해야 로그인이 가능하고 반려 처리될 수 있습니다. 한줄메모를 남겨 누구인지 혹은 요청사항을 기재하여 주시기 바랍니다.';
 
@@ -1539,6 +1554,8 @@ export function createApiRouter() {
     return c.json({ ok: true, theme });
   });
 
+  const notifyTestCooldown = new Map();
+
   api.get('/notifications/config', requireAuth, async (c) => {
     const db = c.get('db');
     const user = c.get('user');
@@ -1552,12 +1569,22 @@ export function createApiRouter() {
     } catch {
       if (row?.notification_config_enc) return c.json({ error: '연동 설정 데이터 읽기 실패.' }, 500);
     }
+    const bossState = await loadUserBossState(db, user.id);
+    const hasDiscord = Boolean(config.discordWebhook);
+    const hasTelegram = Boolean(config.telegramBotToken && config.telegramChatId);
     return c.json({
       config: {
         discordWebhook: config.discordWebhook || '',
         telegramBotToken: config.telegramBotToken || '',
         telegramChatId: config.telegramChatId || '',
       },
+      hasDiscord,
+      hasTelegram,
+      masked: {
+        discordWebhook: maskSecret(config.discordWebhook, 33, 6),
+        telegramBotToken: maskSecret(config.telegramBotToken, 6, 4),
+      },
+      prefs: bossState.prefs,
       changedAt: row?.notification_config_changed_at || null,
       nextChangeAt: row?.notification_config_changed_at
         ? new Date(new Date(row.notification_config_changed_at).getTime() + 86400000).toISOString()
@@ -1573,48 +1600,294 @@ export function createApiRouter() {
       .prepare('SELECT notification_config_enc, notification_config_changed_at FROM users WHERE id = ?')
       .bind(user.id)
       .first();
+
+    const clearAll = Boolean(body.clearAll);
+    if (clearAll) {
+      const now = nowIso();
+      await db
+        .prepare('UPDATE users SET notification_config_enc = NULL, updated_at = ? WHERE id = ?')
+        .bind(now, user.id)
+        .run();
+      const state = await loadUserBossState(db, user.id);
+      state.prefs.channels.discord = false;
+      state.prefs.channels.telegram = false;
+      await saveUserBossState(db, user.id, state.timers, state.prefs);
+      return c.json({ ok: true, cleared: true, prefs: state.prefs });
+    }
+
     if (
       row?.notification_config_changed_at &&
       Date.now() < new Date(row.notification_config_changed_at).getTime() + 86400000
     ) {
       return c.json(
         {
-          error: '연동 설정은 24시간에 1회 변경할 수 있습니다.',
+          error: '연동 주소는 24시간에 1회 변경할 수 있습니다. (알림 수신 ON/OFF 및 내용은 언제든 변경 가능)',
           nextChangeAt: new Date(new Date(row.notification_config_changed_at).getTime() + 86400000).toISOString(),
         },
         429
       );
     }
-    const config = {
-      discordWebhook: String(body.discordWebhook || '').trim(),
-      telegramBotToken: String(body.telegramBotToken || '').trim(),
-      telegramChatId: String(body.telegramChatId || '').trim(),
-    };
-    if (
-      config.discordWebhook &&
-      !/^https:\/\/(?:canary\.|ptb\.)?discord(?:app)?\.com\/api\/webhooks\/\d+\/[A-Za-z0-9_-]+/i.test(config.discordWebhook)
-    ) {
-      return c.json({ error: 'Discord Webhook URL 형식이 올바르지 않습니다.' }, 400);
+    const rawDiscord = String(body.discordWebhook || '').trim();
+    const rawTgToken = String(body.telegramBotToken || '').trim();
+    const rawTgChat = String(body.telegramChatId || '').trim();
+
+    let cleanDiscord = '';
+    if (rawDiscord) {
+      const check = validateDiscordWebhookUrl(rawDiscord);
+      if (!check.valid) {
+        return c.json({ error: 'Discord Webhook URL 형식이 올바르지 않습니다.' }, 400);
+      }
+      cleanDiscord = check.url;
     }
-    if (config.telegramBotToken && !/^\d+:[A-Za-z0-9_-]+$/.test(config.telegramBotToken)) {
-      return c.json({ error: 'Telegram Bot Token 형식이 올바르지 않습니다.' }, 400);
-    }
-    if (config.telegramChatId && config.telegramChatId.length > 120) {
-      return c.json({ error: 'Telegram Chat ID가 너무 깁니다.' }, 400);
-    }
-    if (!config.discordWebhook && !config.telegramBotToken && !config.telegramChatId) {
-      return c.json({ error: 'Discord 또는 Telegram 연동 정보를 입력해 주세요.' }, 400);
-    }
-    if (Boolean(config.telegramBotToken) !== Boolean(config.telegramChatId)) {
+    if (Boolean(rawTgToken) !== Boolean(rawTgChat)) {
       return c.json({ error: 'Telegram Bot Token과 Chat ID를 함께 입력해 주세요.' }, 400);
     }
+    let cleanTgToken = '';
+    let cleanTgChat = '';
+    if (rawTgToken && rawTgChat) {
+      const check = validateTelegramConfig(rawTgToken, rawTgChat);
+      if (!check.valid) {
+        return c.json({ error: 'Telegram Bot Token 또는 Chat ID 형식이 올바르지 않습니다.' }, 400);
+      }
+      cleanTgToken = check.token;
+      cleanTgChat = check.chatId;
+    }
+    if (!cleanDiscord && !cleanTgToken && !cleanTgChat) {
+      return c.json({ error: 'Discord 또는 Telegram 연동 정보를 입력해 주세요.' }, 400);
+    }
+    const config = {
+      discordWebhook: cleanDiscord,
+      telegramBotToken: cleanTgToken,
+      telegramChatId: cleanTgChat,
+    };
     const savedConfig = JSON.stringify(config);
     const now = nowIso();
     await db
       .prepare('UPDATE users SET notification_config_enc = ?, notification_config_changed_at = ?, updated_at = ? WHERE id = ?')
       .bind(savedConfig, now, now, user.id)
       .run();
-    return c.json({ ok: true, changedAt: now, nextChangeAt: new Date(Date.now() + 86400000).toISOString() });
+    return c.json({
+      ok: true,
+      hasDiscord: Boolean(cleanDiscord),
+      hasTelegram: Boolean(cleanTgToken && cleanTgChat),
+      changedAt: now,
+      nextChangeAt: new Date(Date.now() + 86400000).toISOString(),
+    });
+  });
+
+  // 알림 채널(Discord/Telegram/PC/Web)·이벤트 종류·메시지 내용 설정 (쿨다운 없음, 즉시 저장)
+  api.get('/notifications/prefs', requireAuth, async (c) => {
+    const db = c.get('db');
+    const user = c.get('user');
+    const state = await loadUserBossState(db, user.id);
+    const row = await db
+      .prepare('SELECT notification_config_enc FROM users WHERE id = ?')
+      .bind(user.id)
+      .first();
+    let cfg = {};
+    try { cfg = row?.notification_config_enc ? JSON.parse(row.notification_config_enc) : {}; } catch {}
+    return c.json({
+      prefs: state.prefs,
+      hasDiscord: Boolean(cfg.discordWebhook),
+      hasTelegram: Boolean(cfg.telegramBotToken && cfg.telegramChatId),
+      updatedAt: state.updatedAt,
+    });
+  });
+
+  const userWriteCooldown = new Map();
+  function checkWriteCooldown(userId, actionKey, cooldownMs = 2000) {
+    const nowMs = Date.now();
+    const k = `${userId}:${actionKey}`;
+    const last = userWriteCooldown.get(k) || 0;
+    if (nowMs - last < cooldownMs) {
+      return Math.ceil((cooldownMs - (nowMs - last)) / 1000);
+    }
+    userWriteCooldown.set(k, nowMs);
+    if (userWriteCooldown.size > 1000) {
+      for (const [entryKey, ts] of userWriteCooldown.entries()) {
+        if (nowMs - ts > 60_000) userWriteCooldown.delete(entryKey);
+      }
+    }
+    return 0;
+  }
+
+  api.put('/notifications/prefs', requireAuth, async (c) => {
+    const db = c.get('db');
+    const user = c.get('user');
+    const waitSec = checkWriteCooldown(user.id, 'notify_prefs', 2000);
+    if (waitSec > 0) {
+      return c.json({ error: `너무 빠르게 요청했습니다. ${waitSec}초 후 다시 저장해 주세요.` }, 429);
+    }
+    const body = await c.req.json().catch(() => ({}));
+    const row = await db
+      .prepare('SELECT notification_config_enc FROM users WHERE id = ?')
+      .bind(user.id)
+      .first();
+    let cfg = {};
+    try { cfg = row?.notification_config_enc ? JSON.parse(row.notification_config_enc) : {}; } catch {}
+    const nextPrefs = sanitizeNotificationPrefs(body.prefs ?? body);
+    if (nextPrefs.channels.discord && !cfg.discordWebhook) {
+      return c.json({ error: 'Discord 알림을 켜려면 먼저 Discord Webhook URL을 저장해 주세요.' }, 400);
+    }
+    if (nextPrefs.channels.telegram && (!cfg.telegramBotToken || !cfg.telegramChatId)) {
+      return c.json({ error: 'Telegram 알림을 켜려면 먼저 Bot Token과 Chat ID를 저장해 주세요.' }, 400);
+    }
+    const state = await loadUserBossState(db, user.id);
+    const updatedAt = await saveUserBossState(db, user.id, state.timers, nextPrefs);
+    return c.json({ ok: true, prefs: nextPrefs, updatedAt });
+  });
+
+  // 테스트 알림 발송 (유저당 10초 쿨다운)
+  api.post('/notifications/test', requireAuth, async (c) => {
+    const db = c.get('db');
+    const user = c.get('user');
+    const nowMs = Date.now();
+    const lastMs = notifyTestCooldown.get(user.id) || 0;
+    if (nowMs - lastMs < 10_000) {
+      const waitSec = Math.ceil((10_000 - (nowMs - lastMs)) / 1000);
+      return c.json({ error: `테스트 발송은 ${waitSec}초 후 다시 시도해 주세요.` }, 429);
+    }
+    const body = await c.req.json().catch(() => ({}));
+    const target = String(body.channel || 'both').toLowerCase();
+    const row = await db
+      .prepare('SELECT notification_config_enc FROM users WHERE id = ?')
+      .bind(user.id)
+      .first();
+    let cfg = {};
+    try { cfg = row?.notification_config_enc ? JSON.parse(row.notification_config_enc) : {}; } catch {}
+    const state = await loadUserBossState(db, user.id);
+    const previewPrefs = body.format ? sanitizeNotificationPrefs({ ...state.prefs, format: body.format }) : state.prefs;
+    const sampleItems = [
+      { boss: '카스파', group: '카파탐', hour: 21, minute: 0, leadMin: 5, note: '' },
+      { boss: '네크로맨서', group: '카파탐', hour: 21, minute: 0, leadMin: 5, note: '본던 6층 법진' },
+    ];
+    const message = `${formatBossAlarmMessage(sampleItems, previewPrefs)}\n(테스트 발송 · ${user.nickname})`;
+
+    const results = {};
+    let attempted = 0;
+    if ((target === 'discord' || target === 'both') && cfg.discordWebhook) {
+      attempted++;
+      results.discord = await sendDiscordWebhook(cfg.discordWebhook, message);
+    }
+    if ((target === 'telegram' || target === 'both') && cfg.telegramBotToken && cfg.telegramChatId) {
+      attempted++;
+      results.telegram = await sendTelegramMessage(cfg.telegramBotToken, cfg.telegramChatId, message);
+    }
+    if (!attempted) {
+      return c.json({ error: '저장된 Discord 또는 Telegram 연동 정보가 없습니다.' }, 400);
+    }
+    notifyTestCooldown.set(user.id, nowMs);
+    if (notifyTestCooldown.size > 500) {
+      for (const [k, v] of notifyTestCooldown.entries()) {
+        if (nowMs - v > 60_000) notifyTestCooldown.delete(k);
+      }
+    }
+    const allOk = Object.values(results).every((r) => r.ok);
+    return c.json({ ok: allOk, results, message }, allOk ? 200 : 502);
+  });
+
+  // ─────────── 보스타임 일정 관리 API ───────────
+  api.get('/boss-timers', requireAuth, async (c) => {
+    const db = c.get('db');
+    const user = c.get('user');
+    const state = await loadUserBossState(db, user.id);
+    const row = await db
+      .prepare('SELECT notification_config_enc FROM users WHERE id = ?')
+      .bind(user.id)
+      .first();
+    let cfg = {};
+    try { cfg = row?.notification_config_enc ? JSON.parse(row.notification_config_enc) : {}; } catch {}
+    return c.json({
+      timers: state.timers,
+      prefs: state.prefs,
+      updatedAt: state.updatedAt,
+      isDefault: state.isDefault,
+      hasDiscord: Boolean(cfg.discordWebhook),
+      hasTelegram: Boolean(cfg.telegramBotToken && cfg.telegramChatId),
+      catalog: DEFAULT_BOSS_CATALOG,
+      presetCount: 94,
+    });
+  });
+
+  api.put('/boss-timers', requireAuth, async (c) => {
+    const db = c.get('db');
+    const user = c.get('user');
+    const waitSec = checkWriteCooldown(user.id, 'boss_timers', 2000);
+    if (waitSec > 0) {
+      return c.json({ error: `너무 빠르게 저장했습니다. ${waitSec}초 후 다시 시도해 주세요.` }, 429);
+    }
+    const body = await c.req.json().catch(() => ({}));
+    const check = sanitizeBossTimers(body.timers);
+    if (!check.ok) return c.json({ error: check.error }, 400);
+    const prev = await loadUserBossState(db, user.id);
+    const nextPrefs = body.prefs ? sanitizeNotificationPrefs(body.prefs) : prev.prefs;
+    const updatedAt = await saveUserBossState(db, user.id, check.items, nextPrefs);
+    return c.json({ ok: true, count: check.items.length, timers: check.items, prefs: nextPrefs, updatedAt });
+  });
+
+  api.post('/boss-timers/reset', requireAuth, async (c) => {
+    const db = c.get('db');
+    const user = c.get('user');
+    const waitSec = checkWriteCooldown(user.id, 'boss_reset', 3000);
+    if (waitSec > 0) {
+      return c.json({ error: `잠시 후(${waitSec}초) 다시 시도해 주세요.` }, 429);
+    }
+    const prev = await loadUserBossState(db, user.id);
+    const presets = buildDefaultBossPresets();
+    const updatedAt = await saveUserBossState(db, user.id, presets, prev.prefs);
+    return c.json({ ok: true, count: presets.length, timers: presets, prefs: prev.prefs, updatedAt });
+  });
+
+  // PC 프로그램(보급형/고급형) 전용 보스 알람 (+ 고급형 전용 실시간 감시 외부 알림) 동기화
+  api.get('/pc/boss-alarms', async (c) => {
+    const db = c.get('db');
+    const authHeader = String(c.req.header('authorization') || '');
+    const bearer = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
+    const token = String(c.req.header('x-upload-token') || bearer || '').trim();
+    if (!token || token.length < 16) {
+      return c.json({ error: '유효한 업로드 토큰이 필요합니다.' }, 401);
+    }
+    const user = await db
+      .prepare('SELECT id, nickname, status, notification_config_enc FROM users WHERE upload_token = ?')
+      .bind(token)
+      .first();
+    if (!user || user.status !== 'active') {
+      return c.json({ error: '인증 실패 또는 비활성 계정입니다.' }, 401);
+    }
+    const state = await loadUserBossState(db, user.id);
+    const pcEnabled = Boolean(state.prefs.channels.pc && state.prefs.events.boss_alarm);
+    const resBody = {
+      ok: true,
+      enabled: pcEnabled,
+      updatedAt: state.updatedAt,
+      format: state.prefs.format,
+      timers: pcEnabled ? state.timers.filter((t) => t.enabled) : [],
+    };
+
+    // 고급형(LinMonitor)만 실시간 감시 직접 발송(A안) 설정 수신 (보급형은 미수신)
+    if (String(c.req.query('client') || '').toLowerCase() === 'advanced') {
+      const monEvents = state.prefs.monitor_events || {};
+      const anyMonOn = Object.values(monEvents).some((ev) => Boolean(ev?.enabled));
+      let cfg = {};
+      if (anyMonOn && user.notification_config_enc) {
+        try { cfg = JSON.parse(user.notification_config_enc); } catch {}
+      }
+      const discordOn = Boolean(anyMonOn && state.prefs.channels.discord && cfg.discordWebhook);
+      const telegramOn = Boolean(anyMonOn && state.prefs.channels.telegram && cfg.telegramBotToken && cfg.telegramChatId);
+      resBody.monitor_alerts = {
+        enabled: discordOn || telegramOn,
+        events: monEvents,
+        channels: { discord: discordOn, telegram: telegramOn },
+        targets: {
+          discordWebhook: discordOn ? cfg.discordWebhook : '',
+          telegramBotToken: telegramOn ? cfg.telegramBotToken : '',
+          telegramChatId: telegramOn ? cfg.telegramChatId : '',
+        },
+      };
+    }
+
+    c.header('Cache-Control', 'no-store');
+    return c.json(resBody);
   });
 
   api.patch('/auth/profile', requireAuth, async (c) => {
@@ -2805,7 +3078,16 @@ export function createApiRouter() {
         toIntOrNull(ev.previous_enchant), toIntOrNull(ev.current_enchant), capturedAt,
         String(ev.detail || '').slice(0, 240)
       ).run();
-      saved += Number(result?.meta?.changes ?? result?.changes ?? 0);
+      const inserted = Number(result?.meta?.changes ?? result?.changes ?? 0);
+      saved += inserted;
+      if (inserted > 0 && saved <= 5) {
+        try {
+          await dispatchUserEventAlert(db, userId, 'equip_change', '착용 장비 변경 감지', [
+            `• 캐릭터: ${characterName} (${accountLabel}${serverName ? ` · ${serverName}` : ''})`,
+            `• 아이템: ${itemName}${ev.detail ? ` (${String(ev.detail).slice(0, 80)})` : ''}`,
+          ]);
+        } catch {}
+      }
     }
     return saved;
   }
@@ -3397,7 +3679,7 @@ export function createApiRouter() {
           if (scoreAdded > 0) {
             const intervalMinutes = Number((intervalMs / 60_000).toFixed(2));
             const eventKey = `${userId}|${prev.captured_at}|${currIso}|${delta}`;
-            await db
+            const wRes = await db
               .prepare(
                 `INSERT OR IGNORE INTO wallet_score_events(
                   user_id, prev_total_adena, curr_total_adena, delta_adena, score_added,
@@ -3406,6 +3688,14 @@ export function createApiRouter() {
               )
               .bind(userId, effectivePrev, currTotal, delta, scoreAdded, intervalMinutes, prev.captured_at, currIso, eventKey)
               .run();
+            if (Number(wRes?.meta?.changes ?? wRes?.changes ?? 0) > 0) {
+              try {
+                await dispatchUserEventAlert(db, userId, 'wallet_surge', '아데나 급증 감지', [
+                  `• 증가량: +${Number(delta).toLocaleString('ko-KR')} 아데나 (${intervalMinutes}분 내)`,
+                  `• 합산 아데나: ${Number(currTotal).toLocaleString('ko-KR')}`,
+                ]);
+              } catch {}
+            }
           }
           nextBaseline = currTotal;
           nextBaselineAt = currIso;
@@ -3493,8 +3783,21 @@ export function createApiRouter() {
       for (const ch of body.characters.slice(0, 20)) {
         if (ch && typeof ch === 'object') {
           if (!allowAcct(ch.account_label, '계정1')) continue;
+          const prevLvRow = ch.character_name && toIntOrNull(ch.level) !== null
+            ? await db.prepare('SELECT level FROM character_records WHERE user_id = ? AND account_label = ? AND character_name = ? LIMIT 1')
+              .bind(user.id, String(ch.account_label || '계정1').trim() || '계정1', String(ch.character_name).trim()).first()
+            : null;
           await upsertCharacterIdentity(db, user.id, ch);
           await upsertCharacterRecord(db, user.id, ch);
+          const newLv = toIntOrNull(ch.level);
+          if (prevLvRow && Number.isInteger(prevLvRow.level) && newLv !== null && newLv > prevLvRow.level) {
+            try {
+              await dispatchUserEventAlert(db, user.id, 'level_up', '레벨업 달성!', [
+                `• 캐릭터: ${String(ch.character_name).trim()} (${String(ch.account_label || '계정1').trim()})`,
+                `• 레벨: Lv.${prevLvRow.level} → Lv.${newLv}`,
+              ]);
+            } catch {}
+          }
           charCount += 1;
         }
       }

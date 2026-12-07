@@ -2542,13 +2542,133 @@ class LineageMonitorApp:
                 except Exception:
                     pass
 
+            def _boss_alarm(msg, _items=None):
+                try:
+                    self.root.after(0, lambda m=msg: self._show_boss_alarm_status(m))
+                except Exception:
+                    pass
+
+            def _mon_alert_log(msg):
+                _log(f"[EXT ALERT] {msg}")
+                try:
+                    self.root.after(0, lambda m=msg: self._update_ext_alert_label(m))
+                except Exception:
+                    pass
+
             self.homepage_sync = HomepageSyncService(
-                self.config, on_status=_status, extra_payload_provider=self._homepage_extra_payload
+                self.config,
+                on_status=_status,
+                extra_payload_provider=self._homepage_extra_payload,
+                on_boss_alarm=_boss_alarm,
+                client_mode="advanced",
+                on_monitor_alert_log=_mon_alert_log,
             )
             self.homepage_sync.start()
-            _log("공통 HomepageSyncService 시작 (고급 감시 통계 확장 연결)")
+            paused_var = getattr(self, "ext_alert_paused_var", None)
+            if paused_var is not None:
+                self.homepage_sync.set_external_alerts_paused(bool(paused_var.get()))
+            _log("공통 HomepageSyncService 시작 (고급 감시 통계 + PC 직접 외부 알림 연결)")
         except Exception as exc:
             _log(f"HomepageSyncService init: {exc!r}")
+
+    def _toggle_ext_alert_pause(self):
+        paused = bool(self.ext_alert_paused_var.get()) if getattr(self, "ext_alert_paused_var", None) else False
+        if self.homepage_sync:
+            self.homepage_sync.set_external_alerts_paused(paused)
+        self._update_ext_alert_label("외부 알림 일시정지 (PC 알림만 동작)" if paused else "외부 알림: 홈페이지 설정 연동")
+
+    def _update_ext_alert_label(self, text: str):
+        lbl = getattr(self, "ext_alert_log_label", None)
+        if not lbl:
+            return
+        try:
+            now_hms = time.strftime("%H:%M:%S")
+            lbl.config(text=f"외부알림({now_hms}): {text}", fg="#b45309" if "429" in text else "#4b5563")
+        except Exception:
+            pass
+
+    def _dispatch_direct_monitor_alerts(self, sampled, candidates, values, errors, thresholds):
+        """고급형 실시간 감시 결과를 PC 직접 발송기(3중 도배 방지 내장)로 전달한다."""
+        svc = self.homepage_sync
+        if not svc:
+            return
+        def _is_ready(key):
+            if not sampled.get(key):
+                return None
+            if not candidates.get(key):
+                return False
+            req = max(1, min(20, self._int_var(self.consecutive_vars[key], 1)))
+            return self.consecutive_hits.get(key, 0) >= req
+
+        r_red = _is_ready("redblood")
+        if r_red is not None:
+            cnt = values.get("redblood")
+            svc.report_monitor_alert("redblood", "redblood", r_red, "적혈 감지!", f"감지: {cnt}개 (기준 {thresholds['red']})")
+
+        r_mon = _is_ready("monster")
+        if r_mon is not None:
+            cnt = values.get("monster")
+            svc.report_monitor_alert("monster", "monster", r_mon, "선공몹 감지!", f"감지: {cnt}마리 (기준 {thresholds['monster']})")
+
+        r_hp1 = _is_ready("hp1")
+        if r_hp1 is not None:
+            pct = values.get("hp1")
+            lbl = svc.get_slot_account_label("1")
+            svc.report_monitor_alert("hp", "hp1", r_hp1, f"{lbl} HP 위험!", f"현재 HP: {pct}% (기준 {thresholds['hp1']}% 이하)")
+
+        r_hp2 = _is_ready("hp2")
+        if r_hp2 is not None:
+            pct = values.get("hp2")
+            lbl = svc.get_slot_account_label("2")
+            svc.report_monitor_alert("hp", "hp2", r_hp2, f"{lbl} HP 위험!", f"현재 HP: {pct}% (기준 {thresholds['hp2']}% 이하)")
+
+        r_mp1 = _is_ready("mp1")
+        if r_mp1 is not None:
+            pct = values.get("mp1")
+            lbl = svc.get_slot_account_label("1")
+            svc.report_monitor_alert("mp", "mp1", r_mp1, f"{lbl} MP 가득 참", f"현재 MP: {pct}% (기준 {thresholds['mp1']}% 이상)")
+
+        r_mp2 = _is_ready("mp")
+        if r_mp2 is not None:
+            pct = values.get("mp")
+            lbl = svc.get_slot_account_label("2")
+            svc.report_monitor_alert("mp", "mp2", r_mp2, f"{lbl} MP 가득 참", f"현재 MP: {pct}% (기준 {thresholds['mp']}% 이상)")
+
+        r_pet = _is_ready("pet")
+        if r_pet is not None:
+            pet_pcts = values.get("pet") or []
+            pet_str = " / ".join(f"{p}%" for p in pet_pcts) if pet_pcts else "-"
+            svc.report_monitor_alert("pet", "pet", r_pet, "펫 HP 위험!", f"펫 HP: {pet_str} (기준 {thresholds['pet']}% 이하)")
+
+        has_err = bool(errors)
+        err_keys = ", ".join(str(k) for k in list((errors or {}).keys())[:4])
+        svc.report_monitor_alert("disconnect", "disconnect", has_err, "감시 연결 끊김", f"감시 불가 항목: {err_keys}" if err_keys else "화면 캡처 불가")
+
+    def _show_boss_alarm_status(self, msg: str, hold_ms: int = 300_000):
+        """실시간 감시 상태 박스에 보스타임 알람을 강조 표시하고 일정 시간 후 복귀한다."""
+        lbl = getattr(self, "boss_alarm_label", None)
+        if not lbl:
+            return
+        try:
+            prev_after = getattr(self, "_boss_alarm_reset_id", None)
+            if prev_after:
+                try:
+                    self.root.after_cancel(prev_after)
+                except Exception:
+                    pass
+            lbl.config(text=f"보스타임: {msg}", fg="#b45309", bg="#fef3c7")
+            _log(f"[BOSS ALARM] {msg}")
+
+            def _reset():
+                try:
+                    lbl.config(text="보스타임: 대기 중", fg="gray", bg=self.monitor_win.cget("bg"))
+                except Exception:
+                    pass
+                self._boss_alarm_reset_id = None
+
+            self._boss_alarm_reset_id = self.root.after(hold_ms, _reset)
+        except Exception:
+            pass
 
     def _persist_monitor_stats(self, force=False):
         """현재 날짜의 요약만 로컬 SQLite에 주기적으로 영구 저장한다."""
@@ -2936,6 +3056,21 @@ class LineageMonitorApp:
         self.red_status_label = tk.Label(status_frame, text="적혈 감지: 대기 중", font=("맑은 고딕", 9, "bold"), fg="gray",
                                           anchor="w", justify="left", wraplength=340)
         self.red_status_label.pack(fill="x")
+        self.boss_alarm_label = tk.Label(status_frame, text="보스타임: 대기 중", font=("맑은 고딕", 9, "bold"), fg="gray",
+                                         anchor="w", justify="left", wraplength=340)
+        self.boss_alarm_label.pack(fill="x", pady=(2, 0))
+        self.ext_alert_paused_var = tk.BooleanVar(value=False)
+        tk.Checkbutton(
+            status_frame,
+            text="외부 알림(디코/텔레) 일시정지 (PC 알림만 유지)",
+            variable=self.ext_alert_paused_var,
+            command=self._toggle_ext_alert_pause,
+            font=("맑은 고딕", 8),
+            anchor="w",
+        ).pack(fill="x", pady=(2, 0))
+        self.ext_alert_log_label = tk.Label(status_frame, text="", font=("맑은 고딕", 8), fg="#4b5563",
+                                            anchor="w", justify="left", wraplength=340)
+        self.ext_alert_log_label.pack(fill="x")
 
         # 감시 창 연결 상태: 등록한 창마다 한 줄씩, 서로 독립적으로 표시
         self.src_status_frame = tk.LabelFrame(self.monitor_win, text="감시 창 연결 상태", font=("맑은 고딕", 9, "bold"), padx=8, pady=4)
@@ -4276,6 +4411,24 @@ class LineageMonitorApp:
             if any(x is not None for x in (acc_hp1, acc_mp1, acc_hp2, acc_mp, acc_mon, acc_red)) or acc_pet:
                 self._record_character_sample(target_acc, acc_hp1, acc_hp2, acc_mp, acc_pet, acc_mon, acc_red, mp1_pct=acc_mp1)
         self._persist_monitor_stats()
+        try:
+            self._dispatch_direct_monitor_alerts(
+                sampled,
+                candidates,
+                values,
+                errors,
+                {
+                    "hp1": hp1_thresh,
+                    "mp1": mp1_thresh,
+                    "hp2": hp2_thresh,
+                    "mp": mp_thresh,
+                    "pet": pet_thresh,
+                    "monster": self._int_var(self.monster_count_var, 3),
+                    "red": max(1, self._int_var(self.red_count_var, 1)),
+                },
+            )
+        except Exception:
+            pass
         if alarm_ready and (time.time() - self.last_alarm_time > 1.5):
             self.play_tone(1800, 0.35)
             self.last_alarm_time = time.time()
