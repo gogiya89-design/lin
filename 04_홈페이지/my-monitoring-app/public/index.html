@@ -315,7 +315,7 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 32px;
+      gap: 20px;
     }
     .brand {
       font-size: 17px;
@@ -327,9 +327,12 @@
     .nav-links {
       display: flex;
       align-items: center;
-      gap: 24px;
+      gap: 18px;
       overflow-x: auto;
+      scrollbar-width: none;
+      -ms-overflow-style: none;
     }
+    .nav-links::-webkit-scrollbar { display: none; }
     .nav-link {
       background: transparent;
       border: 0;
@@ -903,9 +906,10 @@
           <button class="nav-link active" type="button" data-view="notice">공지사항</button>
           <button class="nav-link" type="button" data-view="free">자유게시판</button>
           <button id="navRankingsBtn" class="nav-link hidden" type="button" data-view="rankings">단원 랭킹</button>
-          <button class="nav-link" type="button" data-view="records">내 연동 · 기록</button>
+          <button class="nav-link" type="button" data-view="records">핵심 노트</button>
           <button class="nav-link" type="button" data-view="analysis">📊 상세 분석</button>
           <button class="nav-link" type="button" data-view="boss">⏰ 보스타임</button>
+          <button class="nav-link" type="button" data-view="skin">스킨</button>
           <button id="navAdminBtn" class="nav-link hidden" type="button" data-view="admin">마스터 관리</button>
         </nav>
         <div class="top-actions">
@@ -1016,14 +1020,15 @@
       <section id="recordsView" class="hidden">
         <div class="section-head">
           <div>
-            <h2 class="section-title">내 연동 · 다계정 요약 대시보드</h2>
+            <h2 class="section-title">내 연동 · 다계정 요약 핵심 노트</h2>
             <p id="recordsSubtitle" class="section-sub">대표 캐릭터 상태와 최근 활동, 계정별 성장 및 통합 아데나를 한곳에서 확인합니다.</p>
           </div>
-          <div class="inline-actions">
+          <div class="inline-actions" style="flex-wrap:wrap;justify-content:flex-end;gap:8px">
             <div id="recordsAccountSwitcher" class="seg-bar" role="group" aria-label="대표 계정 전환">
               <button class="seg-tab active" type="button" data-records-acct="계정1">계정1</button>
               <button class="seg-tab" type="button" data-records-acct="계정2">계정2</button>
             </div>
+            <div id="recordsCharSwitcher" class="seg-bar hidden" role="group" aria-label="계정 내 캐릭터 전환" style="flex-wrap:wrap"></div>
           </div>
         </div>
 
@@ -1401,7 +1406,7 @@
             <p class="section-sub">해골투구 등급, 프로그램 자동 출석, 초대 진행 현황, 닉네임·비밀번호를 한곳에서 확인할 수 있습니다.</p>
           </div>
           <div class="inline-actions">
-            <button id="mypageToRecordsBtn" class="btn btn-secondary btn-sm" type="button">내 연동 · 기록 보기</button>
+            <button id="mypageToRecordsBtn" class="btn btn-secondary btn-sm" type="button">핵심 노트 보기</button>
           </div>
         </div>
 
@@ -1547,6 +1552,18 @@
       <section id="bossView" class="hidden">
         <div id="bossViewRoot"></div>
       </section>
+
+      <!-- Skin Placeholder View -->
+      <section id="skinView" class="hidden">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">스킨</h2>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="empty-state" style="padding: 48px 16px; font-size: 15px;">구현중...</div>
+        </div>
+      </section>
     </main>
   </div>
 
@@ -1583,6 +1600,8 @@
     let cachedMainAnalytics = null;
     const cachedMainAnalyticsByKey = new Map();
     let recordsSelectedAccount = '계정1';
+    const recordsSelectedCharByAccount = {};
+    const recordsCharKeyOf = (r) => `${r?.server_name || ''}|${r?.character_name || ''}`;
     let cachedRankings = [];
     let cachedRecordsRankings = { level: [], today_surge: [], points: [], invites: [], wallet: [], golden_goblin: [] };
     let cachedClassAverages = [];
@@ -2176,6 +2195,7 @@
       $('#recordsView').classList.add('hidden');
       $('#analysisView').classList.add('hidden');
       $('#bossView')?.classList.add('hidden');
+      $('#skinView')?.classList.add('hidden');
       $('#adminView').classList.add('hidden');
       $('#mypageView').classList.add('hidden');
 
@@ -2200,6 +2220,8 @@
         if (window.BossTimerUI) {
           window.BossTimerUI.init();
         }
+      } else if (view === 'skin') {
+        $('#skinView')?.classList.remove('hidden');
       } else if (view === 'admin') {
         $('#adminView').classList.remove('hidden');
         loadAdminPanel();
@@ -5649,6 +5671,52 @@
       }
     }
 
+    function getAccountRecords(records, acct) {
+      return (records || [])
+        .filter((r) => (r.account_label || '계정1') === acct)
+        .slice()
+        .sort((a, b) => {
+          const dm = (Number(b.is_main) === 1 ? 1 : 0) - (Number(a.is_main) === 1 ? 1 : 0);
+          if (dm !== 0) return dm;
+          const don = (Number(b.is_online) === 1 ? 1 : 0) - (Number(a.is_online) === 1 ? 1 : 0);
+          if (don !== 0) return don;
+          return String(b.updated_at || '').localeCompare(String(a.updated_at || ''));
+        });
+    }
+
+    function pickSelectedAccountChar(records, acct) {
+      const list = getAccountRecords(records, acct);
+      if (!list.length) return null;
+      const savedKey = recordsSelectedCharByAccount[acct];
+      if (savedKey) {
+        const hit = list.find((r) => recordsCharKeyOf(r) === savedKey);
+        if (hit) return hit;
+        delete recordsSelectedCharByAccount[acct];
+      }
+      return list[0];
+    }
+
+    function renderRecordsCharSwitcher(records, acct, activeRec) {
+      const bar = $('#recordsCharSwitcher');
+      if (!bar) return;
+      const list = getAccountRecords(records, acct);
+      if (list.length <= 1) {
+        bar.classList.add('hidden');
+        bar.innerHTML = '';
+        return;
+      }
+      bar.classList.remove('hidden');
+      const activeKey = activeRec ? recordsCharKeyOf(activeRec) : recordsCharKeyOf(list[0]);
+      bar.innerHTML = list.map((r) => {
+        const key = recordsCharKeyOf(r);
+        const isSel = key === activeKey;
+        const onDot = Number(r.is_online) === 1 ? '<span class="online-dot is-online" style="margin-right:4px" title="접속 중"></span>' : '';
+        const lvTxt = r.level != null ? ` Lv.${escHtml(r.level)}` : '';
+        const title = `${r.character_name}${r.server_name ? ` (${r.server_name})` : ''}${Number(r.is_main) === 1 ? ' · 최근 대표' : ''}`;
+        return `<button class="seg-tab${isSel ? ' active' : ''}" type="button" data-records-char="${escHtml(key)}" title="${escHtml(title)}">${onDot}${escHtml(r.character_name)}<small style="opacity:0.75;margin-left:3px">${lvTxt}</small></button>`;
+      }).join('');
+    }
+
     $('#recordsAccountSwitcher')?.addEventListener('click', (e) => {
       const btn = e.target.closest('button[data-records-acct]');
       if (!btn) return;
@@ -5656,8 +5724,32 @@
       if (nextAcct === recordsSelectedAccount) return;
       recordsSelectedAccount = nextAcct;
       const records = cachedMyRecords || [];
-      const target = records.find((r) => (r.account_label || '계정1') === nextAcct && Number(r.is_main) === 1)
-        || records.find((r) => (r.account_label || '계정1') === nextAcct);
+      const target = pickSelectedAccountChar(records, nextAcct);
+      if (target) ensureAccountAnalyticsLoaded(target);
+      renderRecordsOverview();
+    });
+
+    $('#recordsCharSwitcher')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-records-char]');
+      if (!btn) return;
+      const nextKey = btn.dataset.recordsChar || '';
+      if (!nextKey) return;
+      const acct = recordsSelectedAccount || '계정1';
+      recordsSelectedCharByAccount[acct] = nextKey;
+      const target = pickSelectedAccountChar(cachedMyRecords || [], acct);
+      if (target) ensureAccountAnalyticsLoaded(target);
+      renderRecordsOverview();
+    });
+
+    $('#recordsOtherCharacters')?.addEventListener('click', (e) => {
+      const card = e.target.closest('[data-switch-acct][data-switch-char]');
+      if (!card) return;
+      const nextAcct = card.dataset.switchAcct || '계정1';
+      const nextKey = card.dataset.switchChar || '';
+      if (!nextKey) return;
+      recordsSelectedAccount = nextAcct;
+      recordsSelectedCharByAccount[nextAcct] = nextKey;
+      const target = pickSelectedAccountChar(cachedMyRecords || [], nextAcct);
       if (target) ensureAccountAnalyticsLoaded(target);
       renderRecordsOverview();
     });
@@ -5667,18 +5759,25 @@
       const subs = cachedMySubChars || [];
       renderRecordsAccountSwitcher(records);
       const accountKeys = [...new Set(['계정1', '계정2', ...records.map((r) => r.account_label || '계정1')])];
-      const mains = accountKeys.map((account) => records.find((r) => (r.account_label || '계정1') === account && Number(r.is_main) === 1) || records.find((r) => (r.account_label || '계정1') === account)).filter(Boolean);
-      const selectedMain = mains.find((r) => (r.account_label || '계정1') === recordsSelectedAccount) || null;
+      const mains = accountKeys.map((account) => pickSelectedAccountChar(records, account)).filter(Boolean);
+      const selectedMain = pickSelectedAccountChar(records, recordsSelectedAccount);
       const main = selectedMain || mains.find((r) => (r.account_label || '계정1') === '계정1') || mains[0] || records[0];
       const activeAccountLabel = selectedMain ? recordsSelectedAccount : (main?.account_label || recordsSelectedAccount || '계정1');
+      const activeAcctRecords = getAccountRecords(records, activeAccountLabel);
+      renderRecordsCharSwitcher(records, activeAccountLabel, selectedMain || main);
       const equipTitleEl = $('#recordsEquipTitle');
-      if (equipTitleEl) equipTitleEl.textContent = `⚔ ${activeAccountLabel} 대표 착용 장비`;
+      if (equipTitleEl) {
+        equipTitleEl.textContent = (activeAcctRecords.length > 1 && main?.character_name)
+          ? `⚔ ${activeAccountLabel} · ${main.character_name} 착용 장비`
+          : `⚔ ${activeAccountLabel} 대표 착용 장비`;
+      }
       const idBar = $('#recordsIdentityBar');
       const profile = $('#recordsProfileContent');
       const rankList = $('#recordsRankList');
       const equipSumEl = $('#recordsEquipSum');
       const esc = (v) => escHtml(v == null ? '-' : String(v));
       if (!selectedMain && records.length > 0 && recordsSelectedAccount !== (main?.account_label || '계정1')) {
+        renderRecordsCharSwitcher(records, recordsSelectedAccount, null);
         if (equipTitleEl) equipTitleEl.textContent = `⚔ ${recordsSelectedAccount} 대표 착용 장비`;
         if (idBar) idBar.innerHTML = `<div class="empty-state">${esc(recordsSelectedAccount)}에 연동된 대표 캐릭터가 없습니다.</div>`;
         profile.innerHTML = `<div class="empty-state">${esc(recordsSelectedAccount)} 캐릭터 기록이 없습니다.</div>`;
@@ -5879,8 +5978,18 @@
       $('#recordsOtherCharacters').innerHTML = uniqueOthers.length ? uniqueOthers.slice(0, 14).map((x) => {
         const subSt = evaluateCharacterActivityState(x);
         const dot = subSt.kind !== 'unknown' ? `<span class="online-dot ${subSt.dotClass}" title="${esc(subSt.onlineLabel)}"></span>` : '';
-        return `<div class="records-subchar">
-          <div class="records-subchar-top"><span>${dot}${esc(x.character_name)} <span class="loc-pill" style="padding:1px 5px;font-size:10px">${esc(x.account_label||'계정1')}</span></span><span class="mono" style="color:var(--accent-text)">Lv.${esc(x.level)}</span></div>
+        const xAcct = x.account_label || '계정1';
+        const matchedRec = records.find((r) =>
+          (r.account_label || '계정1') === xAcct
+          && String(r.character_name || '') === String(x.character_name || '')
+          && (!r.server_name || !x.server_name || r.server_name === x.server_name)
+        );
+        const switchAttrs = matchedRec
+          ? ` data-switch-acct="${esc(xAcct)}" data-switch-char="${esc(recordsCharKeyOf(matchedRec))}" style="cursor:pointer" title="클릭하여 이 캐릭터 요약으로 전환"`
+          : '';
+        const switchHint = matchedRec ? ' <span style="font-size:10px;color:var(--accent-text)">전환</span>' : '';
+        return `<div class="records-subchar"${switchAttrs}>
+          <div class="records-subchar-top"><span>${dot}${esc(x.character_name)} <span class="loc-pill" style="padding:1px 5px;font-size:10px">${esc(xAcct)}</span>${switchHint}</span><span class="mono" style="color:var(--accent-text)">Lv.${esc(x.level)}</span></div>
           <small>${esc(x.server_name)} · ${esc(x.guild_name||'무소속')} · ${esc(x.character_class)}</small>
         </div>`;
       }).join('') : '<div class="empty-state">대표 캐릭터 외 등록된 캐릭터가 없습니다.</div>';

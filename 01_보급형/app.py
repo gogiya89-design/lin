@@ -284,8 +284,21 @@ class AppController:
             elif not err:
                 card.last_err = ""
             if snap.get("analytics"):
+                analytics_obj = snap.get("analytics") or {}
+                lat = analytics_obj.get("latest") or {}
+                cs = analytics_obj.get("character_summary") or {}
+                cur_cname = str(lat.get("character_name") or cs.get("character_name") or "").strip()
+                cur_csrv = str(lat.get("server_name") or cs.get("server_name") or "").strip()
+                cur_ckey = str(lat.get("character_key") or f"{cur_csrv}:{cur_cname}").strip()
+                prev_ckey = getattr(card, "last_char_key", "")
+                prev_cname = getattr(card, "last_char_name", "")
+                if cur_cname:
+                    if prev_ckey and cur_ckey != prev_ckey and prev_cname:
+                        card.push_event(f"🔄 캐릭터 전환 감지: {prev_cname} → {cur_cname}")
+                    card.last_char_key = cur_ckey
+                    card.last_char_name = cur_cname
                 try:
-                    summary = format_account_summary(snap.get("analytics")).replace("\n", " · ")
+                    summary = format_account_summary(analytics_obj).replace("\n", " · ")
                 except Exception:
                     summary = ""
                 if summary and summary != card.last_summary:

@@ -2439,6 +2439,19 @@ export function createApiRouter() {
         .prepare('UPDATE character_records SET is_main = 0 WHERE user_id = ? AND account_label = ? AND character_name != ? AND is_main != 0')
         .bind(userId, accountLabel, characterName)
         .run();
+      if (serverName !== '') {
+        await db
+          .prepare('UPDATE character_records SET is_main = 0 WHERE user_id = ? AND account_label = ? AND character_name = ? AND server_name != ? AND is_main != 0')
+          .bind(userId, accountLabel, characterName, serverName)
+          .run();
+      }
+    }
+    // 한 계정에서는 동시에 한 캐릭터만 접속하므로, 새 캐릭터가 접속 중이면 같은 계정의 다른 캐릭터를 오프라인으로 정리한다.
+    if (isOnline === 1) {
+      await db
+        .prepare('UPDATE character_records SET is_online = 0 WHERE user_id = ? AND account_label = ? AND NOT (character_name = ? AND server_name = ?) AND is_online = 1')
+        .bind(userId, accountLabel, characterName, serverName)
+        .run();
     }
 
     await db

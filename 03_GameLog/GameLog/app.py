@@ -1707,6 +1707,25 @@ def record_progress(page_text=''):
                 "ORDER BY p.id DESC LIMIT 1)=?)",
                 (char_key, char_key),
             )
+        # 다른 캐릭터로 전환된 경우, 직전 캐릭터의 미종료 사냥 세션을 마지막 경험치 상승 시각 기준으로 자동 마감한다.
+        if char_key:
+            dangling_rows = c.execute(
+                "SELECT id,started_at,last_gain_at,start_level,start_exp,start_percent,end_level,end_exp,end_percent "
+                "FROM hunt_sessions WHERE ended_at IS NULL AND character_key != '' AND character_key != ?",
+                (char_key,),
+            ).fetchall()
+            for drow in dangling_rows:
+                close_iso = drow[2] or drow[1] or now
+                end_dt = _parse_iso_dt(close_iso) or datetime.fromisoformat(now)
+                start_dt = _parse_iso_dt(drow[1]) or end_dt
+                duration = max(1, (end_dt - start_dt).total_seconds() / 60)
+                gained = max(0, (drow[7] if drow[7] is not None else drow[4] or 0) - (drow[4] or 0))
+                pg = (drow[8] - drow[5]) if drow[8] is not None and drow[5] is not None and drow[6] == drow[3] else None
+                pph = (pg / (duration / 60)) if pg is not None else None
+                c.execute(
+                    "UPDATE hunt_sessions SET ended_at=?,duration_minutes=?,exp_gained=?,exp_per_hour=?,status='종료',percent_gained=?,percent_per_hour=? WHERE id=?",
+                    (close_iso, duration, gained, gained / (duration / 60), pg, pph, drow[0]),
+                )
         prev = c.execute("SELECT captured_at,level,exp_total,exp_percent FROM progress_samples WHERE character_key=? AND id < (SELECT MAX(id) FROM progress_samples WHERE character_key=?) ORDER BY id DESC LIMIT 1", (char_key, char_key)).fetchone()
         if prev and m['exp_total'] is not None and prev[2] is not None:
             delta = m['exp_total'] - prev[2]
@@ -1981,17 +2000,98 @@ def record_item_totals(character_info=None):
     notify_dashboard_data_changed(analytics=True)
 
 
-def analytics_payload():
+def _list_tracked_characters(c, latest_key=""):
+    """이 계정 DB에 progress_samples가 실제로 누적된 모든 캐릭터 목록을 최신순으로 반환."""
+    try:
+        rows = c.execute(
+            """SELECT p.character_key, p.character_id, p.character_name, p.server_name,
+                      p.character_class, p.level, p.exp_percent, p.total_adena,
+                      p.location, p.is_online, p.captured_at, g.sample_count
+               FROM progress_samples p
+               JOIN (
+                   SELECT character_key, MAX(id) AS max_id, COUNT(*) AS sample_count
+                   FROM progress_samples
+                   WHERE COALESCE(character_key, '') != '' AND COALESCE(character_name, '') != ''
+                   GROUP BY character_key
+               ) g ON p.id = g.max_id
+               ORDER BY p.id DESC"""
+        ).fetchall()
+    except Exception:
+        return []
+    out = []
+    for r in rows:
+        ck = r["character_key"] or ""
+        out.append({
+            "character_key": ck,
+            "character_id": r["character_id"] or "",
+            "character_name": r["character_name"] or "",
+            "server_name": r["server_name"] or "",
+            "character_class": r["character_class"] or "",
+            "level": r["level"],
+            "exp_percent": r["exp_percent"],
+            "total_adena": r["total_adena"],
+            "location": r["location"] or "",
+            "is_online": r["is_online"],
+            "last_captured_at": r["captured_at"] or "",
+            "sample_count": int(r["sample_count"] or 0),
+            "is_latest": bool(latest_key and ck == latest_key),
+        })
+    return out
+
+
+def _lookup_extended_row(c, latest_row):
+    """현재 선택된 캐릭터의 character_extended 행만 조회(타 캐릭터 스탯 혼입 방지)."""
+    if not latest_row:
+        return c.execute("SELECT * FROM character_extended ORDER BY rowid DESC LIMIT 1").fetchone()
+    keys = latest_row.keys()
+    cur_cid = (latest_row["character_id"] if "character_id" in keys else "") or ""
+    cur_cname = (latest_row["character_name"] if "character_name" in keys else "") or ""
+    erow = None
+    if cur_cid:
+        erow = c.execute(
+            "SELECT * FROM character_extended WHERE character_id=? ORDER BY rowid DESC LIMIT 1",
+            (cur_cid,),
+        ).fetchone()
+    if not erow and cur_cname:
+        erow = c.execute(
+            "SELECT * FROM character_extended WHERE character_name=? ORDER BY rowid DESC LIMIT 1",
+            (cur_cname,),
+        ).fetchone()
+    # 캐릭터 이름이 확인됐는데 확장 정보가 아직 없으면(신규 생성/최초 전환) 다른 캐릭터 행을 빌려오지 않는다.
+    if not erow and not cur_cname and not cur_cid:
+        erow = c.execute("SELECT * FROM character_extended ORDER BY rowid DESC LIMIT 1").fetchone()
+    return erow
+
+
+def _resolve_target_latest(c, target_character_key=None):
+    """(selected_latest_row, latest_overall_key) 반환."""
+    newest = c.execute("SELECT * FROM progress_samples ORDER BY id DESC LIMIT 1").fetchone()
+    newest_key = (newest["character_key"] if newest and "character_key" in newest.keys() else "") or ""
+    req_key = str(target_character_key or "").strip()
+    if req_key and req_key != newest_key:
+        picked = c.execute(
+            "SELECT * FROM progress_samples WHERE character_key=? ORDER BY id DESC LIMIT 1",
+            (req_key,),
+        ).fetchone()
+        if picked is not None:
+            return picked, newest_key
+    return newest, newest_key
+
+
+def analytics_payload(target_character_key=None):
     with db_connect(timeout=30) as c:
         c.row_factory=sqlite3.Row
-        samples=[dict(x) for x in c.execute("SELECT * FROM progress_samples ORDER BY id DESC LIMIT 12000").fetchall()][::-1]
-        sessions=[dict(x) for x in c.execute("SELECT * FROM hunt_sessions ORDER BY id DESC LIMIT 100").fetchall()]
-        latest=c.execute("SELECT * FROM progress_samples ORDER BY id DESC LIMIT 1").fetchone()
+        latest, latest_overall_key = _resolve_target_latest(c, target_character_key)
+        tracked_characters = _list_tracked_characters(c, latest_overall_key)
         current_key = (latest["character_key"] if latest and "character_key" in latest.keys() else "") or ""
         if current_key:
+            samples=[dict(x) for x in c.execute("SELECT * FROM progress_samples WHERE character_key=? ORDER BY id DESC LIMIT 12000", (current_key,)).fetchall()][::-1]
+            sessions=[dict(x) for x in c.execute("SELECT * FROM hunt_sessions WHERE character_key=? ORDER BY id DESC LIMIT 100", (current_key,)).fetchall()]
             itemrows=c.execute("SELECT item_type,items_json FROM item_scans WHERE character_key=? AND id IN (SELECT MAX(id) FROM item_scans WHERE character_key=? GROUP BY item_type)", (current_key,current_key)).fetchall()
             itemhist=[dict(x) for x in c.execute("SELECT captured_at,items_json FROM item_total_samples WHERE character_key=? ORDER BY id DESC LIMIT 12000", (current_key,)).fetchall()][::-1]
         else:
+            samples=[dict(x) for x in c.execute("SELECT * FROM progress_samples ORDER BY id DESC LIMIT 12000").fetchall()][::-1]
+            sessions=[dict(x) for x in c.execute("SELECT * FROM hunt_sessions ORDER BY id DESC LIMIT 100").fetchall()]
             itemrows=c.execute("SELECT item_type,items_json FROM item_scans WHERE id IN (SELECT MAX(id) FROM item_scans GROUP BY item_type)").fetchall()
             itemhist=[dict(x) for x in c.execute("SELECT captured_at,items_json FROM item_total_samples ORDER BY id DESC LIMIT 12000").fetchall()][::-1]
     maps={}
@@ -2121,14 +2221,7 @@ def analytics_payload():
         with db_connect(timeout=5) as c:
             c.row_factory = sqlite3.Row
             cur_cname_full = (latest["character_name"] if latest and "character_name" in latest.keys() else "") or ""
-            erow = None
-            if cur_cname_full:
-                erow = c.execute(
-                    "SELECT * FROM character_extended WHERE character_name=? ORDER BY rowid DESC LIMIT 1",
-                    (cur_cname_full,),
-                ).fetchone()
-            if not erow:
-                erow = c.execute("SELECT * FROM character_extended ORDER BY rowid DESC LIMIT 1").fetchone()
+            erow = _lookup_extended_row(c, latest)
             if erow:
                 extended_row = dict(erow)
                 stat_cols = (
@@ -2169,6 +2262,7 @@ def analytics_payload():
     return {'samples':samples,'sessions':sessions,'hunt_groups':list(groups.values()),'latest':latest_dict,
             'items':combined,'item_changes':deltas,'item_change_session':item_change_session,'ledger':ledger[:1200],
             'extended':extended_row,'sub_characters':sub_chars,'sub_characters_raw':sub_chars_raw,'character_summary':char_summary,
+            'tracked_characters':tracked_characters,'active_character_key':current_key,'latest_character_key':latest_overall_key,
             'enchant_events':enchant_events,'network_signals':network_signals}
 
 
@@ -2499,14 +2593,13 @@ def advanced_monitor_dashboard_summary():
         return {"available": False, "scope": "error", "account_label": ACCOUNT_LABEL, "summary_date": day, "stats": empty, "error": type(exc).__name__}
 
 
-def fast_analytics_payload():
+def fast_analytics_payload(target_character_key=None):
     """Return dashboard essentials straight from indexed local tables; never wait for the heavy analytics worker."""
     with db_connect(timeout=3) as c:
         c.row_factory = sqlite3.Row
-        latest_row = c.execute(
-            "SELECT * FROM progress_samples ORDER BY id DESC LIMIT 1"
-        ).fetchone()
-        current_character_key = (latest_row["character_key"] if latest_row and "character_key" in latest_row.keys() else "")
+        latest_row, latest_overall_key = _resolve_target_latest(c, target_character_key)
+        tracked_characters = _list_tracked_characters(c, latest_overall_key)
+        current_character_key = (latest_row["character_key"] if latest_row and "character_key" in latest_row.keys() else "") or ""
         if current_character_key:
             samples = [dict(x) for x in c.execute(
                 "SELECT * FROM progress_samples WHERE character_key=? ORDER BY id DESC LIMIT 12000",
@@ -2573,14 +2666,7 @@ def fast_analytics_payload():
         with db_connect(timeout=3) as c:
             c.row_factory = sqlite3.Row
             cur_cname = (latest_row["character_name"] if latest_row and "character_name" in latest_row.keys() else "") or ""
-            row = None
-            if cur_cname:
-                row = c.execute(
-                    "SELECT * FROM character_extended WHERE character_name=? ORDER BY rowid DESC LIMIT 1",
-                    (cur_cname,),
-                ).fetchone()
-            if not row:
-                row = c.execute("SELECT * FROM character_extended ORDER BY rowid DESC LIMIT 1").fetchone()
+            row = _lookup_extended_row(c, latest_row)
             if row:
                 extended = dict(row)
                 stat_cols = (
@@ -2620,11 +2706,22 @@ def fast_analytics_payload():
     equipment_events = []
     try:
         with db_connect(timeout=3) as c:
-            rows = c.execute(
-                "SELECT weekday, hour, SUM(exp_delta) AS exp, "
-                "SUM(adena_delta) AS adena, SUM(sample_count) AS cnt "
-                "FROM progress_heatmap GROUP BY weekday, hour"
-            ).fetchall()
+            hm_cname = (latest_row["character_name"] if latest_row and "character_name" in latest_row.keys() else "") or ""
+            hm_srv = (latest_row["server_name"] if latest_row and "server_name" in latest_row.keys() else "") or ""
+            if hm_cname:
+                rows = c.execute(
+                    "SELECT weekday, hour, SUM(exp_delta) AS exp, "
+                    "SUM(adena_delta) AS adena, SUM(sample_count) AS cnt "
+                    "FROM progress_heatmap WHERE character_name=? AND COALESCE(server_name,'')=? "
+                    "GROUP BY weekday, hour",
+                    (hm_cname, hm_srv),
+                ).fetchall()
+            else:
+                rows = c.execute(
+                    "SELECT weekday, hour, SUM(exp_delta) AS exp, "
+                    "SUM(adena_delta) AS adena, SUM(sample_count) AS cnt "
+                    "FROM progress_heatmap GROUP BY weekday, hour"
+                ).fetchall()
             heatmap = [
                 {"weekday": int(r[0]), "hour": int(r[1]),
                  "exp": float(r[2] or 0), "adena": int(r[3] or 0), "count": int(r[4] or 0)}
@@ -2658,17 +2755,22 @@ def fast_analytics_payload():
     latest_dict = dict(latest_row) if latest_row else None
     character_summary = _build_character_summary(latest_dict, extended)
     annotate_hunt_sessions_editability(sessions, samples)
+    rich_key = str((rich.get('latest') or {}).get('character_key') or '') if isinstance(rich, dict) else ''
+    rich_matches = bool(rich and (not current_character_key or rich_key == current_character_key))
     return {
         'samples': samples, 'sessions': sessions,
         'hunt_groups': fast_hunt_groups(sessions),
         'latest': latest_dict,
-        'items': rich.get('items', {}),
-        'item_changes': rich.get('item_changes', []),
-        'item_change_session': rich.get('item_change_session'),
+        'items': rich.get('items', {}) if rich_matches else {},
+        'item_changes': rich.get('item_changes', []) if rich_matches else [],
+        'item_change_session': rich.get('item_change_session') if rich_matches else None,
         'ledger': list(reversed(merge_nearby_ledger_rows(ledger, 15)))[:1200],
         'extended': extended,
         'sub_characters': sub_characters,
         'sub_characters_raw': sub_characters_raw,
+        'tracked_characters': tracked_characters,
+        'active_character_key': current_character_key,
+        'latest_character_key': latest_overall_key,
         'character_summary': character_summary,
         'heatmap': heatmap,
         'equip_history': equip_history, 'equipment_events': equipment_events,
@@ -2679,14 +2781,18 @@ def fast_analytics_payload():
     }
 
 
-def fast_items_payload():
+def fast_items_payload(target_character_key=None):
     """Use the latest already-normalized scans; do not parse historical PLAYNC response JSON."""
     groups = {'인벤토리': [], '일반창고': [], '장비': []}
     adena = {'인벤토리': None, '일반창고': None}
     with db_connect(timeout=3) as c:
         c.row_factory = sqlite3.Row
-        latest = c.execute("SELECT character_key FROM progress_samples ORDER BY id DESC LIMIT 1").fetchone()
-        current_key = (latest[0] if latest else "") or ""
+        req_key = str(target_character_key or "").strip()
+        if req_key:
+            current_key = req_key
+        else:
+            latest = c.execute("SELECT character_key FROM progress_samples ORDER BY id DESC LIMIT 1").fetchone()
+            current_key = (latest[0] if latest else "") or ""
         rows = c.execute(
             "SELECT s.item_type,s.items_json,s.adena FROM item_scans s "
             "JOIN (SELECT item_type,MAX(id) AS mid FROM item_scans WHERE character_key=? GROUP BY item_type) x "
@@ -2707,6 +2813,7 @@ def fast_items_payload():
             adena[typ] = r['adena']
     groups['장비'] = merge_swap_equipment(groups.get('장비', []), groups.get('인벤토리', []))
     groups['아데나'] = adena
+    groups['character_key'] = current_key
     groups['fast_path'] = True
     return groups
 
@@ -2750,7 +2857,7 @@ def items_fingerprint():
         return tuple(vals)
 
 
-def build_items_payload():
+def build_items_payload(target_character_key=None):
     """Return the latest complete local item snapshots.
 
     automatic_inventory_scan stores the fully paginated result in item_scans.
@@ -2759,10 +2866,19 @@ def build_items_payload():
     """
     groups = {"인벤토리": [], "일반창고": [], "장비": []}
     adena = {"인벤토리": None, "일반창고": None}
+    has_any_scans = False
     with db_connect(timeout=10) as c:
         c.row_factory = sqlite3.Row
-        latest = c.execute("SELECT character_key FROM progress_samples ORDER BY id DESC LIMIT 1").fetchone()
-        current_key = (latest[0] if latest else "") or ""
+        req_key = str(target_character_key or "").strip()
+        if req_key:
+            current_key = req_key
+        else:
+            latest = c.execute("SELECT character_key FROM progress_samples ORDER BY id DESC LIMIT 1").fetchone()
+            current_key = (latest[0] if latest else "") or ""
+        try:
+            has_any_scans = bool(c.execute("SELECT 1 FROM item_scans LIMIT 1").fetchone())
+        except Exception:
+            has_any_scans = False
         rows = c.execute(
             "SELECT item_type, items_json, adena FROM item_scans "
             "WHERE character_key=? AND id IN (SELECT MAX(id) FROM item_scans WHERE character_key=? GROUP BY item_type)",
@@ -2786,9 +2902,10 @@ def build_items_payload():
             continue
 
     # Backward compatibility for installations that have raw API responses but
-    # no completed item_scans snapshot yet. This only reads local SQLite data.
+    # no completed item_scans snapshot yet. Skip if another character already has
+    # item_scans, so a brand-new/switched character never borrows old raw items.
     missing = [k for k in groups if k not in snapshot_types]
-    if missing:
+    if missing and (not has_any_scans or not current_key):
         with db_connect(timeout=10) as c:
             c.row_factory = sqlite3.Row
             raw_rows = c.execute(
@@ -3055,12 +3172,16 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json({"items": data})
         if self.path == "/api/advanced-monitor":
             return self.send_json(advanced_monitor_dashboard_summary())
-        if self.path == "/api/analytics":
+        req_parts = urlsplit(self.path)
+        req_path = req_parts.path
+        req_qs = parse_qs(req_parts.query)
+        req_char_key = (req_qs.get("character_key") or [""])[0].strip()[:120]
+        if req_path == "/api/analytics":
             # Fast path: read stored progress samples immediately. Include timings so a
             # slow DB read can be distinguished from a browser-side render failure.
             started = time.perf_counter()
             try:
-                payload = fast_analytics_payload()
+                payload = fast_analytics_payload(req_char_key or None)
                 payload["_diagnostics"] = {
                     "server_ms": round((time.perf_counter() - started) * 1000, 1),
                     "sample_count": len(payload.get("samples", [])),
@@ -3069,7 +3190,7 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json(payload)
             except Exception as e:
                 diag_log(f"ANALYTICS_ERROR type={type(e).__name__} message={str(e)[:300]}")
-                fallback = cached_analytics_payload()
+                fallback = cached_analytics_payload() if not req_char_key else None
                 if fallback is not None:
                     payload = dict(fallback)
                     payload["_stale_fallback"] = True
@@ -3077,15 +3198,15 @@ class Handler(SimpleHTTPRequestHandler):
                     return self.send_json(payload, 200)
                 status['error'] = f"빠른 분석 조회 오류: {type(e).__name__}: {e}"
                 return self.send_json({"error": status['error'], "server_ms": round((time.perf_counter() - started) * 1000, 1)}, 503)
-        if self.path == "/api/items":
+        if req_path == "/api/items":
             # 응답 생성과 소켓 전송을 분리한다. 새로고침으로 전송만 중단된
             # 상황을 아이템 DB 조회 실패로 오인하지 않는다.
             started = time.perf_counter()
             try:
-                payload = fast_items_payload()
+                payload = fast_items_payload(req_char_key or None)
             except Exception as e:
                 diag_log(f"ITEMS_ERROR type={type(e).__name__} message={str(e)[:300]}")
-                fallback = cached_items_payload()
+                fallback = cached_items_payload() if not req_char_key else None
                 if fallback is not None:
                     payload = dict(fallback)
                     payload["_stale_fallback"] = True

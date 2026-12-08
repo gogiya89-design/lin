@@ -185,8 +185,6 @@ class AccountWorkerManager:
                 snap = self.probe_account(key, include_analytics=False)
                 with self.state_lock:
                     self.snapshots[key] = snap
-                if open_dashboard:
-                    self.open_dashboard(key)
         except Exception as exc:
             err_msg = f"{self.accounts[key]['label']} 실행 오류: {exc}"
         finally:

@@ -684,7 +684,12 @@ class HomepageSyncService:
             hunt_location = (session_location or current_location)[:80]
             is_online = self._bool_or_none(self._pick(latest.get("is_online"), cs.get("is_online"), ext.get("is_online")))
 
-            samples = data.get("samples") or []
+            raw_samples = data.get("samples") or []
+            cur_sample_ck = str(latest.get("character_key") or "").strip()
+            samples = [
+                smp for smp in raw_samples
+                if not (cur_sample_ck and isinstance(smp, dict) and smp.get("character_key") and smp.get("character_key") != cur_sample_ck)
+            ]
             today_exp, today_adena = self._calc_today_delta(samples)
             today_exp_abs = self._calc_today_exp_abs_delta(samples)
             enh_sum, equip_snap = self._summarize_equipment(items_data, data)
@@ -1258,9 +1263,12 @@ def format_account_summary(analytics: dict | None) -> str:
     wh_ad = latest.get("warehouse_adena")
     today_exp, today_ad = HomepageSyncService._calc_today_delta(samples)
 
+    tracked = analytics.get("tracked_characters") or []
     head = f"{name}"
     if server or cls:
         head += f" ({' · '.join([x for x in (server, cls) if x])})"
+    if len(tracked) > 1:
+        head += f" [외 {len(tracked) - 1}캐릭]"
     lv_line = f"Lv.{lv} · {float(exp_pct):.4f}%" if (lv is not None and exp_pct is not None) else "레벨 정보 대기"
     if today_exp is not None:
         lv_line += f"  (오늘 {today_exp:+.4f}%)"

@@ -1515,7 +1515,6 @@ class GameLogManager:
             # 기존 서버에 연결한 경우도 이 UI의 상태 감시 대상에 포함한다.
             self.attached_accounts.add(key)
             self.poll_wake_evt.set()
-            self.open_dashboard(key)
         except Exception as exc:
             msg = '%s: %s' % (type(exc).__name__, exc)
             self.app.root.after(0, lambda m=msg: messagebox.showerror('GameLog 실행 오류', m))
@@ -2564,18 +2563,23 @@ class LineageMonitorApp:
                 on_monitor_alert_log=_mon_alert_log,
             )
             self.homepage_sync.start()
-            paused_var = getattr(self, "ext_alert_paused_var", None)
-            if paused_var is not None:
-                self.homepage_sync.set_external_alerts_paused(bool(paused_var.get()))
+            enabled_var = getattr(self, "ext_alert_enabled_var", None)
+            ext_enabled = bool(enabled_var.get()) if enabled_var is not None else bool(self.config.get("enable_ext_alert", False))
+            self.homepage_sync.set_external_alerts_paused(not ext_enabled)
             _log("공통 HomepageSyncService 시작 (고급 감시 통계 + PC 직접 외부 알림 연결)")
         except Exception as exc:
             _log(f"HomepageSyncService init: {exc!r}")
 
-    def _toggle_ext_alert_pause(self):
-        paused = bool(self.ext_alert_paused_var.get()) if getattr(self, "ext_alert_paused_var", None) else False
+    def _toggle_ext_alert_enabled(self):
+        enabled = bool(self.ext_alert_enabled_var.get()) if getattr(self, "ext_alert_enabled_var", None) else False
+        self.config["enable_ext_alert"] = enabled
+        try:
+            self.save_config()
+        except Exception:
+            pass
         if self.homepage_sync:
-            self.homepage_sync.set_external_alerts_paused(paused)
-        self._update_ext_alert_label("외부 알림 일시정지 (PC 알림만 동작)" if paused else "외부 알림: 홈페이지 설정 연동")
+            self.homepage_sync.set_external_alerts_paused(not enabled)
+        self._update_ext_alert_label("외부 알림(디코/텔레) 보내기 ON" if enabled else "외부 알림 꺼짐 (PC 알림만 동작)")
 
     def _update_ext_alert_label(self, text: str):
         lbl = getattr(self, "ext_alert_log_label", None)
@@ -3059,15 +3063,6 @@ class LineageMonitorApp:
         self.boss_alarm_label = tk.Label(status_frame, text="보스타임: 대기 중", font=("맑은 고딕", 9, "bold"), fg="gray",
                                          anchor="w", justify="left", wraplength=340)
         self.boss_alarm_label.pack(fill="x", pady=(2, 0))
-        self.ext_alert_paused_var = tk.BooleanVar(value=False)
-        tk.Checkbutton(
-            status_frame,
-            text="외부 알림(디코/텔레) 일시정지 (PC 알림만 유지)",
-            variable=self.ext_alert_paused_var,
-            command=self._toggle_ext_alert_pause,
-            font=("맑은 고딕", 8),
-            anchor="w",
-        ).pack(fill="x", pady=(2, 0))
         self.ext_alert_log_label = tk.Label(status_frame, text="", font=("맑은 고딕", 8), fg="#4b5563",
                                             anchor="w", justify="left", wraplength=340)
         self.ext_alert_log_label.pack(fill="x")
@@ -3370,6 +3365,15 @@ class LineageMonitorApp:
                                font=("맑은 고딕", 8), anchor="w")
             row, col = divmod(i, 2)
             cb.grid(row=row, column=col, sticky="w", padx=5, pady=1)
+        self.ext_alert_enabled_var = tk.BooleanVar(value=bool(self.config.get("enable_ext_alert", False)))
+        tk.Checkbutton(
+            feature_frame,
+            text="외부 알림 (디코/텔레) 보내기",
+            variable=self.ext_alert_enabled_var,
+            command=self._toggle_ext_alert_enabled,
+            font=("맑은 고딕", 8),
+            anchor="w",
+        ).grid(row=(len(feature_items) + 1) // 2, column=0, columnspan=2, sticky="w", padx=5, pady=(3, 1))
         feature_frame.grid_columnconfigure(0, weight=1)
         feature_frame.grid_columnconfigure(1, weight=1)
 
@@ -3473,10 +3477,17 @@ class LineageMonitorApp:
                     data=json.loads(r.read().decode("utf-8"))
                 samples=data.get("samples") or []
                 latest=data.get("latest") or (samples[-1] if samples else {})
+                cs=data.get("character_summary") or {}
+                char_name=(latest.get("character_name") or cs.get("character_name") or "").strip()
+                server_name=(latest.get("server_name") or cs.get("server_name") or "").strip()
+                char_key=(latest.get("character_key") or "").strip()
+                tracked_list=data.get("tracked_characters") or []
                 level=latest.get("level"); percent=latest.get("exp_percent",latest.get("percent")); total=latest.get("total_adena",latest.get("adena_total"))
-                # Daily exp change is calculated from same-day samples, avoiding a level rollover percentage subtraction.
+                # Daily exp change is calculated from same-day samples (supports level-ups up to +5).
                 today=datetime.now().date(); day_samples=[]
                 for x in samples:
+                    if char_key and x.get("character_key") and x.get("character_key") != char_key:
+                        continue
                     stamp=x.get("captured_at") or x.get("time")
                     if stamp:
                         try:
@@ -3484,23 +3495,47 @@ class LineageMonitorApp:
                             if dt.date()==today: day_samples.append(x)
                         except Exception: pass
                 today_delta=None; today_adena_delta=None
+                pct_rows=[s for s in day_samples if s.get("level") is not None and s.get("exp_percent") is not None]
+                if len(pct_rows)>=2:
+                    total_pct=0.0; valid_segs=0
+                    for p_s, c_s in zip(pct_rows, pct_rows[1:]):
+                        try:
+                            lv0, lv1 = int(p_s["level"]), int(c_s["level"])
+                            p0, p1 = float(p_s["exp_percent"]), float(c_s["exp_percent"])
+                            if lv1 == lv0:
+                                total_pct += (p1 - p0); valid_segs += 1
+                            elif lv1 > lv0 and (lv1 - lv0) <= 5:
+                                total_pct += (100.0 - p0) + ((lv1 - lv0 - 1) * 100.0) + p1; valid_segs += 1
+                        except Exception: pass
+                    if valid_segs > 0:
+                        today_delta = total_pct
                 if len(day_samples)>=2:
-                    first,last=day_samples[0],day_samples[-1]
-                    if first.get("level")==last.get("level") and first.get("exp_percent") is not None and last.get("exp_percent") is not None:
-                        today_delta=float(last["exp_percent"])-float(first["exp_percent"])
-                    if first.get("total_adena") is not None and last.get("total_adena") is not None:
-                        today_adena_delta=int(last["total_adena"])-int(first["total_adena"])
-                inv=wh=None
-                try:
-                    if os.path.exists(dbpath):
-                        c=sqlite3.connect(dbpath,timeout=1)
-                        rows=c.execute("SELECT item_type,adena FROM item_scans WHERE id IN (SELECT MAX(id) FROM item_scans WHERE item_type IN ('인벤토리','일반창고') GROUP BY item_type)").fetchall();c.close()
-                        for typ,val in rows:
-                            if typ=="인벤토리":inv=val
-                            elif typ=="일반창고":wh=val
-                except Exception: pass
+                    ad_rows=[s for s in day_samples if s.get("total_adena") is not None]
+                    if len(ad_rows)>=2:
+                        today_adena_delta=int(ad_rows[-1]["total_adena"])-int(ad_rows[0]["total_adena"])
+                inv=latest.get("inventory_adena")
+                wh=latest.get("warehouse_adena")
+                if inv is None and wh is None:
+                    try:
+                        if os.path.exists(dbpath):
+                            c=sqlite3.connect(dbpath,timeout=1)
+                            if char_key:
+                                rows=c.execute("SELECT item_type,adena FROM item_scans WHERE character_key=? AND id IN (SELECT MAX(id) FROM item_scans WHERE character_key=? AND item_type IN ('인벤토리','일반창고') GROUP BY item_type)", (char_key, char_key)).fetchall()
+                            else:
+                                rows=c.execute("SELECT item_type,adena FROM item_scans WHERE id IN (SELECT MAX(id) FROM item_scans WHERE item_type IN ('인벤토리','일반창고') GROUP BY item_type)").fetchall()
+                            c.close()
+                            for typ,val in rows:
+                                if typ=="인벤토리":inv=val
+                                elif typ=="일반창고":wh=val
+                    except Exception: pass
                 total=int(total) if total is not None else ((int(inv or 0)+int(wh or 0)) if inv is not None or wh is not None else None)
-                text=f"{level} Lv · {float(percent):.4f}%" if level is not None and percent is not None else "레벨 정보 없음"
+                head=""
+                if char_name:
+                    extra_cnt = max(0, len(tracked_list) - 1)
+                    srv_part = f" ({server_name})" if server_name else ""
+                    multi_part = f" · 외 {extra_cnt}캐릭" if extra_cnt > 0 else ""
+                    head = f"{char_name}{srv_part}{multi_part}\n"
+                text=head + (f"{level} Lv · {float(percent):.4f}%" if level is not None and percent is not None else "레벨 정보 없음")
                 text+=f"\n오늘 {today_delta:+.4f}% 증가" if today_delta is not None else "\n오늘 경험치 변동: 데이터 부족"
                 text+=f"\n총 아데나 {total:,}" if total is not None else "\n아데나 정보 없음"
                 if inv is not None or wh is not None:text+=f"\n인벤토리 {int(inv or 0):,} · 창고 {int(wh or 0):,}"
