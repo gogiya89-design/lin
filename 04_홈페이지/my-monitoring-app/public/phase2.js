@@ -1714,6 +1714,73 @@
     return `${c.user_id ?? ''}||${c.account_label || '계정1'}||${c.server_name || ''}||${c.character_name || ''}`;
   }
 
+  function formatMemberAccountCharLabelP2(c) {
+    const nick = String(c?.nickname || '').trim() || '단원';
+    const acct = String(c?.account_label || '계정1').trim() || '계정1';
+    return `${nick} ${acct}`;
+  }
+
+  function isMaskedBattleChar(c, isMasterEff, curUid, forceOwn = false) {
+    if (!c?.character_name) return false;
+    if (forceOwn || isMasterEff) return false;
+    if (!c?.character_name_masked && curUid != null && c?.user_id != null && Number(c.user_id) === Number(curUid)) {
+      return false;
+    }
+    return true;
+  }
+
+  function visibleBattleCharName(c, isMasterEff, curUid, forceOwn = false) {
+    const raw = String(c?.character_name || '');
+    if (!raw) return '';
+    if (!isMaskedBattleChar(c, isMasterEff, curUid, forceOwn)) return raw;
+    return formatMemberAccountCharLabelP2(c);
+  }
+
+  const SAFE_P2_ITEM_PREFIXES = new Set([
+    '사냥꾼', '마법사', '기사', '요정', '군주', '전사', '다크엘프', '용기사', '환술사',
+    '오크', '엘프', '거인', '난쟁이', '고대', '축복', '저주', '신성', '신성한', '빛나는',
+    '수호', '지혜', '민첩', '완력', '체력', '마력', '영혼', '생명', '파멸', '죽음', '어둠',
+    '빛', '용', '드래곤', '해골', '악마', '천사', '왕', '여왕', '황제', '진명황',
+    '데스나이트', '커츠', '바포메트', '베레스', '케레니스', '발라카스', '안타라스', '파푸리온', '린드비오르',
+    '그랑카인', '아인하사드', '실렌', '에바', '파아그리오', '마프르', '사이하', '테베', '쿠쿨칸',
+    '마족', '악마왕', '강철', '황금', '은', '태풍', '바람', '불', '물', '땅',
+    '화령', '수령', '풍령', '지령', '지옥', '혼돈', '심연', '영원', '불멸', '붉은', '푸른', '검은', '하얀',
+  ]);
+
+  function stripCrafterNamePrefixP2(rawName, row = null) {
+    const original = String(rawName || '').trim();
+    if (!original) return '';
+    let lead = '';
+    let rest = original;
+    let changed = true;
+    while (changed) {
+      changed = false;
+      const m = rest.match(/^(\+\d+\s+|\[[^\]]+\]\s+|(?:축복받은|저주받은)\s+)/);
+      if (m) {
+        lead += m[1];
+        rest = rest.slice(m[1].length).trimStart();
+        changed = true;
+      }
+    }
+    const ownerName = String(row?.character_name || '').trim();
+    let stripped = false;
+    if (ownerName && !row?.character_name_masked) {
+      const escaped = ownerName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const re = new RegExp(`^${escaped}의\\s+`);
+      if (re.test(rest)) {
+        rest = rest.replace(re, '').trimStart();
+        stripped = true;
+      }
+    }
+    if (!stripped) {
+      const m = rest.match(/^([^\s]+?)의\s+(.+의\s+.+)$/);
+      if (m && !SAFE_P2_ITEM_PREFIXES.has(m[1])) {
+        rest = m[2].trimStart();
+      }
+    }
+    return `${lead}${rest}`.replace(/\s{2,}/g, ' ').trim();
+  }
+
   const P2_SLOT_ORDER = ['무기', '투구', '방패', '티셔츠', '갑옷', '망토', '부츠', '벨트', '장갑', '목걸이', '반지1', '반지2'];
 
   function classifyP2Slot(it) {
@@ -1917,8 +1984,11 @@
           const selectHtml = `<select id="${selectId}" class="select" style="min-height:34px;padding:5px 8px;font-size:12px;width:100%">
             ${opts.length ? opts.map((x) => {
               const k = battleKeyOf(x);
-              const owner = !isMe && x.nickname ? `[${x.nickname}] ` : '';
-              const label = `${owner}${x.character_name} (${x.account_label || '계정1'}${x.server_name ? ` · ${x.server_name}` : ''}${x.level != null ? ` · Lv.${x.level}` : ''})`;
+              const maskedOpt = isMaskedBattleChar(x, isMasterEff, curUid, isMe);
+              const dispName = visibleBattleCharName(x, isMasterEff, curUid, isMe);
+              const label = maskedOpt
+                ? `${dispName}${x.server_name ? ` · ${x.server_name}` : ''}${x.level != null ? ` · Lv.${x.level}` : ''}`
+                : `${!isMe && x.nickname ? `[${x.nickname}] ` : ''}${dispName} (${x.account_label || '계정1'}${x.server_name ? ` · ${x.server_name}` : ''}${x.level != null ? ` · Lv.${x.level}` : ''})`;
               return `<option value="${esc(k)}" ${k === curKey ? 'selected' : ''}>${esc(label)}</option>`;
             }).join('') : '<option value="">선택 가능한 캐릭터 없음</option>'}
           </select>`;
@@ -1969,7 +2039,7 @@
 
             <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:8px;padding-bottom:8px;border-bottom:1px solid var(--border)">
               <div style="min-width:0">
-                <div style="font-size:18px;font-weight:800;overflow-wrap:anywhere">${esc(c.character_name)}</div>
+                <div style="font-size:18px;font-weight:800;overflow-wrap:anywhere">${esc(visibleBattleCharName(c, isMasterEff, curUid, isMe))}</div>
                 <div style="font-size:11px;color:var(--muted);margin-top:2px">
                   ${[c.guild_name ? `[${c.guild_name}]` : '', c.character_class || '', c.server_name || '', c.account_label || '계정1'].filter(Boolean).map(esc).join(' · ')}
                 </div>
@@ -2030,7 +2100,10 @@
                   const bless = String(it.bless || '').trim();
                   const bTag = bless && bless !== '일반' ? ` <span style="font-size:9px;color:${bless === '축복' ? '#7dd3fc' : 'var(--red-text)'}">[${esc(bless)}]</span>` : '';
                   const sTag = it.swap ? ' <span style="font-size:9px;color:var(--green-text)">(스왑)</span>' : '';
-                  return `<div class="p2-vs-equip-item${it.swap ? ' is-swap' : ''}">${esc(it.name)}${sTag}${bTag}</div>`;
+                  const eqDisplayName = isMaskedBattleChar(c, isMasterEff, curUid, isMe)
+                    ? stripCrafterNamePrefixP2(it.name, c)
+                    : it.name;
+                  return `<div class="p2-vs-equip-item${it.swap ? ' is-swap' : ''}">${esc(eqDisplayName)}${sTag}${bTag}</div>`;
                 }).join('')}
               </div>` : '<div style="font-size:12px;color:var(--muted);padding:10px 0">수집된 착용 장비가 없습니다.</div>'}
             </div>
@@ -2038,7 +2111,7 @@
         };
 
         const pairTitle = me && opp
-          ? `${esc(me.character_name)} (Lv.${me.level ?? '-'})  VS  ${esc(opp.character_name)} (Lv.${opp.level ?? '-'})`
+          ? `${esc(visibleBattleCharName(me, isMasterEff, curUid, true))} (Lv.${me.level ?? '-'})  VS  ${esc(visibleBattleCharName(opp, isMasterEff, curUid, false))} (Lv.${opp.level ?? '-'})`
           : '좌·우 캐릭터를 선택하면 대진 정보가 표시됩니다.';
 
         el.innerHTML = `

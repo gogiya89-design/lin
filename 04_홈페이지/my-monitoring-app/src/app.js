@@ -100,6 +100,100 @@ function maskUsernameFirstTwo(username) {
   return `${chars.slice(0, 2).join('')}${'*'.repeat(Math.max(2, chars.length - 2))}`;
 }
 
+function maskCharacterNameFirstOne(name) {
+  const s = String(name || '').trim();
+  if (!s) return '';
+  const chars = Array.from(s);
+  if (chars.length <= 1) return chars[0];
+  return `${chars[0]}${'*'.repeat(chars.length - 1)}`;
+}
+
+function formatMemberAccountCharLabel(nickname, accountLabel) {
+  const nick = String(nickname || '').trim() || '단원';
+  const acct = String(accountLabel || '계정1').trim() || '계정1';
+  return `${nick} ${acct}`;
+}
+
+const SAFE_LINEAGE_ITEM_PREFIXES = new Set([
+  '사냥꾼', '마법사', '기사', '요정', '군주', '전사', '다크엘프', '용기사', '환술사',
+  '오크', '엘프', '거인', '난쟁이', '고대', '축복', '저주', '신성', '신성한', '빛나는',
+  '수호', '지혜', '민첩', '완력', '체력', '마력', '영혼', '생명', '파멸', '죽음', '어둠',
+  '빛', '용', '드래곤', '해골', '악마', '천사', '왕', '여왕', '황제', '진명황',
+  '데스나이트', '커츠', '바포메트', '베레스', '케레니스', '발라카스', '안타라스', '파푸리온', '린드비오르',
+  '그랑카인', '아인하사드', '실렌', '에바', '파아그리오', '마프르', '사이하', '테베', '쿠쿨칸',
+  '마족', '악마왕', '강철', '황금', '은', '태풍', '바람', '불', '물', '땅',
+  '화령', '수령', '풍령', '지령', '지옥', '혼돈', '심연', '영원', '불멸', '붉은', '푸른', '검은', '하얀',
+]);
+
+function escapeRegExpStr(s) {
+  return String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function stripCrafterNamePrefix(rawName, ownerCharNamesSet = null, guildCharNamesSet = null) {
+  const original = String(rawName || '').trim();
+  if (!original) return '';
+  let lead = '';
+  let rest = original;
+  const pullLeadModifiers = () => {
+    let changed = true;
+    while (changed) {
+      changed = false;
+      const m = rest.match(/^(\+\d+\s+|\[[^\]]+\]\s+|(?:축복받은|저주받은)\s+)/);
+      if (m) {
+        lead += m[1];
+        rest = rest.slice(m[1].length).trimStart();
+        changed = true;
+      }
+    }
+  };
+  pullLeadModifiers();
+
+  const tryStripNamedSet = (nameSet, respectSafeList) => {
+    if (!nameSet || !nameSet.size) return false;
+    const sorted = [...nameSet].filter((n) => n && n.length >= 1).sort((a, b) => b.length - a.length);
+    for (const cname of sorted) {
+      if (respectSafeList && SAFE_LINEAGE_ITEM_PREFIXES.has(cname)) continue;
+      const re = new RegExp(`^${escapeRegExpStr(cname)}의\\s+`);
+      if (re.test(rest)) {
+        rest = rest.replace(re, '').trimStart();
+        return true;
+      }
+    }
+    return false;
+  };
+
+  let stripped = tryStripNamedSet(ownerCharNamesSet, false);
+  if (!stripped) {
+    stripped = tryStripNamedSet(guildCharNamesSet, true);
+  }
+  if (!stripped) {
+    const m = rest.match(/^([^\s]+?)의\s+(.+의\s+.+)$/);
+    if (m && !SAFE_LINEAGE_ITEM_PREFIXES.has(m[1])) {
+      rest = m[2].trimStart();
+    }
+  }
+  return `${lead}${rest}`.replace(/\s{2,}/g, ' ').trim();
+}
+
+function sanitizeEquipSnapshotForViewer(raw, ownerCharNamesSet = null, guildCharNamesSet = null) {
+  const cleaned = stripIconsFromJsonString(raw || '');
+  if (!cleaned || typeof cleaned !== 'string' || !cleaned.trim().startsWith('[')) return cleaned;
+  try {
+    const parsed = JSON.parse(cleaned);
+    if (!Array.isArray(parsed)) return cleaned;
+    return JSON.stringify(parsed.map((it) => {
+      if (typeof it === 'string') return stripCrafterNamePrefix(it, ownerCharNamesSet, guildCharNamesSet);
+      if (!it || typeof it !== 'object') return it;
+      const copy = { ...it };
+      if (copy.name) copy.name = stripCrafterNamePrefix(copy.name, ownerCharNamesSet, guildCharNamesSet);
+      if (copy.base_name) copy.base_name = stripCrafterNamePrefix(copy.base_name, ownerCharNamesSet, guildCharNamesSet);
+      return copy;
+    }));
+  } catch {
+    return cleaned;
+  }
+}
+
 const MAX_DEVICES_PER_USER = 2;
 
 function normalizeIpInput(raw) {
@@ -5342,12 +5436,29 @@ export function createApiRouter() {
     }
 
     const subsByUser = new Map();
+    const ownerCharNamesByUser = new Map();
+    const allGuildCharNames = new Set();
+    const recordCharNameOwner = (uid, cname) => {
+      const s = String(cname || '').trim();
+      if (!s) return;
+      allGuildCharNames.add(s);
+      if (!ownerCharNamesByUser.has(uid)) ownerCharNamesByUser.set(uid, new Set());
+      ownerCharNamesByUser.get(uid).add(s);
+    };
+    for (const ch of charRows || []) recordCharNameOwner(ch.user_id, ch.character_name);
     for (const s of subRows || []) {
       if (!subsByUser.has(s.user_id)) subsByUser.set(s.user_id, []);
       subsByUser.get(s.user_id).push(s);
+      recordCharNameOwner(s.user_id, s.character_name);
     }
 
-    const buildAdenaDistribution = (uid) => {
+    const canSeeFullCharName = (ownerUserId) => isMaster || Number(ownerUserId) === Number(user.id);
+    const visibleCharNameOrEmpty = (ownerUserId, rawName, nickname = '', accountLabel = '계정1') => {
+      if (!rawName) return '';
+      return canSeeFullCharName(ownerUserId) ? rawName : formatMemberAccountCharLabel(nickname, accountLabel);
+    };
+
+    const buildAdenaDistribution = (uid, nickname = '') => {
       const recs = allCharsByUser.get(uid) || [];
       const accMap = accountMainsByUser.get(uid) || new Map();
       const subs = subsByUser.get(uid) || [];
@@ -5366,7 +5477,7 @@ export function createApiRouter() {
         return {
           label,
           has: Boolean(m),
-          name: m?.character_name || '',
+          name: visibleCharNameOrEmpty(uid, m?.character_name || '', nickname, label),
           inven: m?.inven_adena ?? null,
           warehouse: m?.warehouse_adena ?? null,
           total: valOf(m),
@@ -5383,12 +5494,12 @@ export function createApiRouter() {
       const subAllVal = otherRecsVal + subOnlyVal;
       return {
         acc1_has: Boolean(main1),
-        acc1_name: main1?.character_name || '',
+        acc1_name: visibleCharNameOrEmpty(uid, main1?.character_name || '', nickname, '계정1'),
         acc1_inven: main1?.inven_adena ?? null,
         acc1_warehouse: main1?.warehouse_adena ?? null,
         acc1_total: c1Val,
         acc2_has: Boolean(main2),
-        acc2_name: main2?.character_name || '',
+        acc2_name: visibleCharNameOrEmpty(uid, main2?.character_name || '', nickname, '계정2'),
         acc2_inven: main2?.inven_adena ?? null,
         acc2_warehouse: main2?.warehouse_adena ?? null,
         acc2_total: c2Val,
@@ -5447,6 +5558,9 @@ export function createApiRouter() {
       const surgeExpPts = todayExpGain != null ? Math.floor(todayExpGain / 1000) : 0;
       const surgeAdenaPts = todayAdenaGain != null ? Math.max(0, Math.floor(Number(todayAdenaGain) / 100)) : 0;
       const todaySurgeScore = surgeExpPts + surgeAdenaPts;
+      const canSeeFull = canSeeFullCharName(u.id);
+      const ownerCharSet = ownerCharNamesByUser.get(u.id) || null;
+      const acctLbl = ch?.account_label || '계정1';
       return {
         id: ch?.id ?? null,
         user_id: u.id,
@@ -5460,8 +5574,11 @@ export function createApiRouter() {
         completed_invites: completedInvites,
         invite_points: completedInvites * REFERRAL_REWARD_POINTS,
         character_count: charCountByUser.get(u.id) || 0,
-        character_id: ch?.character_id || '',
-        character_name: ch?.character_name || null,
+        character_id: canSeeFull ? (ch?.character_id || '') : '',
+        character_name: ch?.character_name
+          ? (canSeeFull ? ch.character_name : formatMemberAccountCharLabel(u.nickname, acctLbl))
+          : null,
+        character_name_masked: Boolean(ch?.character_name && !canSeeFull),
         account_label: ch?.account_label || null,
         server_name: ch?.server_name || null,
         guild_name: ch?.guild_name || '',
@@ -5475,7 +5592,9 @@ export function createApiRouter() {
         total_adena: ch?.total_adena ?? null,
         adena_distribution: adenaDist,
         equip_enhance_sum: wornEnhanceSum,
-        equip_snapshot: stripIconsFromJsonString(ch?.equip_snapshot || ''),
+        equip_snapshot: canSeeFull
+          ? stripIconsFromJsonString(ch?.equip_snapshot || '')
+          : sanitizeEquipSnapshotForViewer(ch?.equip_snapshot || '', ownerCharSet, allGuildCharNames),
         ...calculateCharacterAssetValuation(ch || {}, priceMap),
         equip_item_count: countEquipmentItems(ch?.equip_snapshot || ''),
         wallet_score: walletScore,
@@ -5491,8 +5610,8 @@ export function createApiRouter() {
         character_class: ch?.character_class || '',
         character_created_at: ch?.character_created_at || '',
         is_online: ch?.is_online ?? null,
-        login_time: ch?.login_time || '',
-        logout_time: ch?.logout_time || '',
+        login_time: canSeeFull ? (ch?.login_time || '') : '',
+        logout_time: canSeeFull ? (ch?.logout_time || '') : '',
         now_hp: ch?.now_hp ?? null,
         max_hp: ch?.max_hp ?? null,
         now_mp: ch?.now_mp ?? null,
@@ -5510,13 +5629,17 @@ export function createApiRouter() {
         stat_con: ch?.stat_con ?? null,
         stat_wis: ch?.stat_wis ?? null,
         stat_cha: ch?.stat_cha ?? null,
-        hunt_location: ch?.hunt_location || null,
-        current_location: ch?.current_location || '',
+        hunt_location: canSeeFull ? (ch?.hunt_location || null) : null,
+        current_location: canSeeFull ? (ch?.current_location || '') : '',
         exp_per_hour: ch?.exp_per_hour ?? null,
         today_exp_percent: ch?.today_exp_percent ?? null,
         today_adena_gain: todayAdenaGain,
         monitor_state: ch?.monitor_state || null,
-        highlight_items: ch?.highlight_items || null,
+        highlight_items: canSeeFull
+          ? (ch?.highlight_items || null)
+          : (ch?.highlight_items
+            ? ch.highlight_items.split('/').map((s) => stripCrafterNamePrefix(s, ownerCharSet, allGuildCharNames)).join(' / ')
+            : null),
         is_hidden: ch?.is_hidden ? 1 : 0,
         updated_at: ch?.updated_at || null,
       };
@@ -5527,7 +5650,7 @@ export function createApiRouter() {
     const isPerUserSort = sortBy === 'points' || sortBy === 'fun_level' || sortBy === 'invites' || sortBy === 'wallet';
     let entries = [];
     for (const u of userRows || []) {
-      const adenaDist = buildAdenaDistribution(u.id);
+      const adenaDist = buildAdenaDistribution(u.id, u.nickname);
       if (isPerUserSort) {
         const mainCh = mainCharByUser.get(u.id) || null;
         if (!isMaster && !mainCh && hiddenUserIds.has(Number(u.id))) continue;
@@ -7266,17 +7389,37 @@ export function createApiRouter() {
       .bind(...ids)
       .all();
 
-    const rows = (results || [])
-      .filter((r) => {
-        if (isMaster) return true;
-        if (r.user_id === user.id) return true;
-        return rankingPublic && !r.is_hidden;
-      })
-      .map((r) => ({
+    const filteredRows = (results || []).filter((r) => {
+      if (isMaster) return true;
+      if (r.user_id === user.id) return true;
+      return rankingPublic && !r.is_hidden;
+    });
+    const allCompareGuildChars = new Set();
+    if (!isMaster) {
+      const cNames = await db.prepare('SELECT character_name FROM character_records').all().catch(() => ({ results: [] }));
+      const sNames = await db.prepare('SELECT character_name FROM sub_characters').all().catch(() => ({ results: [] }));
+      for (const row of [...(cNames.results || []), ...(sNames.results || [])]) {
+        const s = String(row.character_name || '').trim();
+        if (s) allCompareGuildChars.add(s);
+      }
+    }
+    const rows = filteredRows.map((r) => {
+      const canSeeFull = isMaster || Number(r.user_id) === Number(user.id);
+      const ownerSet = r.character_name ? new Set([String(r.character_name).trim()]) : null;
+      return {
         ...r,
-        equip_snapshot: stripIconsFromJsonString(r.equip_snapshot),
+        character_name: r.character_name
+          ? (canSeeFull ? r.character_name : formatMemberAccountCharLabel(r.nickname, r.account_label))
+          : r.character_name,
+        character_name_masked: Boolean(r.character_name && !canSeeFull),
+        hunt_location: canSeeFull ? r.hunt_location : null,
+        current_location: canSeeFull ? r.current_location : '',
+        equip_snapshot: canSeeFull
+          ? stripIconsFromJsonString(r.equip_snapshot)
+          : sanitizeEquipSnapshotForViewer(r.equip_snapshot, ownerSet, allCompareGuildChars),
         username: isMaster ? r.username : null,
-      }));
+      };
+    });
 
     return c.json({ characters: rows, isMaster });
   });
@@ -7394,7 +7537,8 @@ export function createApiRouter() {
   // ─────────── Phase 3: 황금고블린 랭킹 (자리만) ───────────
   api.get('/golden-goblin', requireAuth, async (c) => {
     const db = c.get('db');
-    const isMaster = c.get('user').role === 'master';
+    const user = c.get('user');
+    const isMaster = user.role === 'master';
     const rankingPublic = (await getMetaFlag(db, 'ranking_public', '0')) === '1';
 
     if (!isMaster && !rankingPublic) {
@@ -7426,6 +7570,7 @@ export function createApiRouter() {
       seenUsers.add(r.user_id);
       const wornEnhanceSum = r.character_name ? computeWornEnhanceSum(r.equip_snapshot || '', r.equip_enhance_sum ?? 0) : 0;
       const score = wornEnhanceSum * 2;
+      const canSeeFull = isMaster || Number(r.user_id) === Number(user.id);
       entries.push({
         user_id: r.user_id,
         nickname: r.nickname,
@@ -7433,7 +7578,10 @@ export function createApiRouter() {
         role: r.role,
         fun_level: Number(r.fun_level || 1),
         points: Number(r.points || 0),
-        character_name: r.character_name || '',
+        character_name: r.character_name
+          ? (canSeeFull ? r.character_name : formatMemberAccountCharLabel(r.nickname, r.account_label))
+          : '',
+        character_name_masked: Boolean(r.character_name && !canSeeFull),
         account_label: r.account_label || '',
         server_name: r.server_name || '',
         level: r.level ?? null,

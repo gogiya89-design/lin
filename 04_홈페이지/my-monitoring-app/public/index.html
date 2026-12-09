@@ -2235,6 +2235,76 @@
       return currentUser?.role === 'master' && !previewAsUser;
     }
 
+    function formatMemberAccountCharLabel(nickname, accountLabel) {
+      const nick = String(nickname || '').trim() || '단원';
+      const acct = String(accountLabel || '계정1').trim() || '계정1';
+      return `${nick} ${acct}`;
+    }
+
+    function isOwnCharacterRow(row) {
+      return Boolean(currentUser && row?.user_id != null && Number(row.user_id) === Number(currentUser.id));
+    }
+
+    function canViewRealCharName(row) {
+      return isMasterEffective() || isOwnCharacterRow(row);
+    }
+
+    function isMaskedPublicCharRow(row) {
+      return Boolean(row?.character_name) && (Boolean(row?.character_name_masked) || !canViewRealCharName(row));
+    }
+
+    function visiblePublicCharName(row) {
+      const raw = String(row?.character_name || '');
+      if (!raw) return '';
+      if (canViewRealCharName(row) && !row?.character_name_masked) return raw;
+      return formatMemberAccountCharLabel(row?.nickname, row?.account_label);
+    }
+
+    const SAFE_LINEAGE_ITEM_PREFIXES = new Set([
+      '사냥꾼', '마법사', '기사', '요정', '군주', '전사', '다크엘프', '용기사', '환술사',
+      '오크', '엘프', '거인', '난쟁이', '고대', '축복', '저주', '신성', '신성한', '빛나는',
+      '수호', '지혜', '민첩', '완력', '체력', '마력', '영혼', '생명', '파멸', '죽음', '어둠',
+      '빛', '용', '드래곤', '해골', '악마', '천사', '왕', '여왕', '황제', '진명황',
+      '데스나이트', '커츠', '바포메트', '베레스', '케레니스', '발라카스', '안타라스', '파푸리온', '린드비오르',
+      '그랑카인', '아인하사드', '실렌', '에바', '파아그리오', '마프르', '사이하', '테베', '쿠쿨칸',
+      '마족', '악마왕', '강철', '황금', '은', '태풍', '바람', '불', '물', '땅',
+      '화령', '수령', '풍령', '지령', '지옥', '혼돈', '심연', '영원', '불멸', '붉은', '푸른', '검은', '하얀',
+    ]);
+
+    function stripCrafterNamePrefix(rawName, row = null) {
+      const original = String(rawName || '').trim();
+      if (!original) return '';
+      let lead = '';
+      let rest = original;
+      let changed = true;
+      while (changed) {
+        changed = false;
+        const m = rest.match(/^(\+\d+\s+|\[[^\]]+\]\s+|(?:축복받은|저주받은)\s+)/);
+        if (m) {
+          lead += m[1];
+          rest = rest.slice(m[1].length).trimStart();
+          changed = true;
+        }
+      }
+      const ownerName = String(row?.character_name || '').trim();
+      let stripped = false;
+      if (ownerName && !row?.character_name_masked) {
+        const escaped = ownerName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const re = new RegExp(`^${escaped}의\\s+`);
+        if (re.test(rest)) {
+          rest = rest.replace(re, '').trimStart();
+          stripped = true;
+        }
+      }
+      if (!stripped) {
+        const m = rest.match(/^([^\s]+?)의\s+(.+의\s+.+)$/);
+        if (m && !SAFE_LINEAGE_ITEM_PREFIXES.has(m[1])) {
+          rest = m[2].trimStart();
+        }
+      }
+      return `${lead}${rest}`.replace(/\s{2,}/g, ' ').trim();
+    }
+
     function renderAuthorInline(nickname, role, funLevel, usernameForMaster, points = 0) {
       const span = el('span', { className: 'author-inline' });
       if (role === 'master') {
@@ -2911,7 +2981,7 @@
           tbody.appendChild(el('tr', {}, [
             el('td', { className: 'num-col', text: String(i + 1) }),
             el('td', {}, renderAuthorInline(e.nickname, e.role, 1, e.username, e.points)),
-            el('td', { text: e.character_name || '-' }),
+            el('td', { text: visiblePublicCharName(e) || '-' }),
             el('td', { text: '-' }),
             el('td', { className: 'num-col', text: fmtNum(e.score) }),
             el('td', { className: 'num-col', text: '-' }),
@@ -3976,7 +4046,11 @@
 
     function openCharacterDetailModal(r, opts = {}) {
       if (!r || !r.character_name) return;
-      const canSeePrivate = !opts.isPublicView || r.user_id === currentUser?.id || isMasterEffective();
+      const isOwnChar = isOwnCharacterRow(r);
+      const isOtherPublic = Boolean(opts.isPublicView && !isOwnChar);
+      const hidePrivateIdentity = !isOwnChar && !isMasterEffective();
+      const shownCharName = opts.isPublicView ? (visiblePublicCharName(r) || r.character_name) : r.character_name;
+      const canSeePrivate = !opts.isPublicView || isOwnChar || isMasterEffective();
       const invArr = parseJsonArr(r.inventory_snapshot);
       const equipArr = dedupeEquipAndSwap(parseJsonArr(r.equip_snapshot), invArr);
       const whArr = parseJsonArr(r.warehouse_snapshot);
@@ -4052,18 +4126,18 @@
           <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;padding:12px 14px;background:var(--bg);border:1px solid var(--border);border-radius:10px;margin-bottom:14px">
             <div>
               <div style="display:flex;align-items:center;flex-wrap:wrap;gap:6px">
-                <strong style="font-size:17px">${escHtml(r.character_name)}</strong>
+                <strong style="font-size:17px">${escHtml(shownCharName)}</strong>
                 ${r.guild_name ? `<span class="loc-pill" style="color:var(--accent-text)">[${escHtml(r.guild_name)}]</span>` : ''}
                 ${r.party_name && r.party_name !== r.guild_name ? `<span class="loc-pill">혈맹 ${escHtml(r.party_name)}</span>` : ''}
                 ${r.character_class ? `<span class="loc-pill">${escHtml(r.character_class)}${r.gender_name ? ` (${escHtml(r.gender_name)})` : ''}</span>` : ''}
                 ${onBadge}
-                ${st.locBadgeHtml}
+                ${!isOtherPublic && !hidePrivateIdentity ? st.locBadgeHtml : ''}
               </div>
               <div style="font-size:12px;color:var(--muted);margin-top:5px">
                 ${escHtml(r.server_name || '서버 미지정')} · ${escHtml(r.account_label || '계정1')}
                 ${ageDays != null ? ` · 생성 D+${ageDays}일 (${escHtml(r.character_created_at)})` : ''}
-                ${r.login_time ? ` · 로그인 ${escHtml(fmtDate(r.login_time))}` : ''}
-                ${r.logout_time ? ` · 로그아웃 ${escHtml(fmtDate(r.logout_time))}` : ''}
+                ${!isOtherPublic && r.login_time ? ` · 로그인 ${escHtml(fmtDate(r.login_time))}` : ''}
+                ${!isOtherPublic && r.logout_time ? ` · 로그아웃 ${escHtml(fmtDate(r.logout_time))}` : ''}
               </div>
             </div>
             <div style="text-align:right">
@@ -4219,9 +4293,10 @@
                 const bless = String(it.bless || '').trim();
                 const blessCls = bless === '축복' ? ' is-bless' : '';
                 const swapCls = it.swap ? ' is-swap' : '';
+                const dispEquipName = hidePrivateIdentity ? stripCrafterNamePrefix(it.name, r) : it.name;
                 return `<div class="records-equip${swapCls}${blessCls}">
                   <div class="records-equip-name">
-                    <span>${escHtml(it.name)}</span>
+                    <span>${escHtml(dispEquipName)}</span>
                     ${it.swap ? '<span style="color:var(--green-text);font-size:10px;flex:none">(스왑)</span>' : ''}
                   </div>
                 </div>`;
@@ -4604,7 +4679,7 @@
         }) : null,
         el('button', { type: 'button', className: 'btn btn-secondary btn-sm', text: '닫기', onClick: closeModal }),
       ]));
-      openModal(`${r.character_name} 상세 프로필`, wrap, true);
+      openModal(`${shownCharName} 상세 프로필`, wrap, true);
     }
 
     document.querySelectorAll('[data-rank-sort]').forEach((btn) => {
@@ -4687,7 +4762,7 @@
             el('th', { className: 'num-col', style: 'width: 56px;', text: '순위' }),
             el('th', { text: '단원' }),
             el('th', { text: '대표 캐릭터 · 혈맹 · 스펙' }),
-            el('th', { text: '서버 · 위치' }),
+            el('th', { text: '서버' }),
             el('th', { className: 'num-col', text: '레벨 (%)' }),
             el('th', { className: 'num-col', text: metricColLabel }),
             el('th', { text: '최근 갱신' }),
@@ -4748,6 +4823,8 @@
           if (e.equip_enhance_sum) subBits.push(`+${e.equip_enhance_sum}`);
           const isOwnMasterRow = Boolean(isMasterEffective() && currentUser && e.id && Number(e.user_id) === Number(currentUser.id));
           const hidden = Number(e.is_hidden) === 1;
+          const maskedRow = isMaskedPublicCharRow(e);
+          const shownCharName = visiblePublicCharName(e) || e.character_name;
           return el('td', { style: hidden ? 'opacity:0.6;' : '' }, [
             el('div', { style: 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;' }, [
               el('button', {
@@ -4758,7 +4835,7 @@
                 onClick: () => openCharacterDetailModal(e, { isPublicView: true }),
               }, [
                 dot,
-                `${e.character_name}${e.account_label ? ` (${e.account_label})` : ''}${hidden ? ' 🔒' : ''}`,
+                `${shownCharName}${!maskedRow && e.account_label ? ` (${e.account_label})` : ''}${hidden ? ' 🔒' : ''}`,
               ]),
               isOwnMasterRow ? el('button', {
                 type: 'button',
@@ -4782,8 +4859,7 @@
           ]);
         };
 
-        const locStr = e.current_location || e.hunt_location || '';
-        const locLabel = [e.server_name, locStr].filter(Boolean).join(' · ') || '-';
+        const locLabel = e.server_name || '-';
         const lvLabel = e.level != null ? `Lv.${e.level} (${fmtPct(e.exp_percent)})` : '-';
         const growthParts = [];
         if (e.today_exp_percent != null) growthParts.push(fmtPct(e.today_exp_percent, true));
