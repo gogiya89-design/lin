@@ -100,11 +100,67 @@ function maskUsernameFirstTwo(username) {
   return `${chars.slice(0, 2).join('')}${'*'.repeat(Math.max(2, chars.length - 2))}`;
 }
 
+const MAX_DEVICES_PER_USER = 2;
+
+function normalizeIpInput(raw) {
+  let s = String(raw || '').trim();
+  if (!s) return '';
+  if (s.toLowerCase().startsWith('::ffff:')) {
+    s = s.slice(7).trim();
+  }
+  if (s.length > 64) return '';
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(s)) {
+    const octets = s.split('.').map((part) => Number(part));
+    if (octets.every((n) => Number.isInteger(n) && n >= 0 && n <= 255)) {
+      return octets.join('.');
+    }
+    return '';
+  }
+  if (/^[0-9a-fA-F:]{2,64}$/.test(s) && s.includes(':')) {
+    return s.toLowerCase();
+  }
+  return '';
+}
+
+function normalizeHwidInput(raw) {
+  const s = String(raw || '').trim().toUpperCase();
+  if (!/^[A-Z0-9_-]{6,80}$/.test(s)) return '';
+  return s;
+}
+
+function extractClientIp(c) {
+  const candidates = [
+    c.req.header('cf-connecting-ip'),
+    String(c.req.header('x-forwarded-for') || '').split(',')[0],
+    c.req.header('x-real-ip'),
+    c.env?.incoming?.socket?.remoteAddress,
+  ];
+  for (const cand of candidates) {
+    const norm = normalizeIpInput(cand);
+    if (norm) return norm;
+  }
+  return '';
+}
+
+function extractClientHwid(c, body = null) {
+  return normalizeHwidInput(
+    c.req.header('x-device-hwid') || (body && typeof body === 'object' ? body.device_hwid : '') || ''
+  );
+}
+
+function extractDeviceLabel(c, body = null) {
+  let raw = String(
+    c.req.header('x-device-label') || (body && typeof body === 'object' ? body.device_label : '') || ''
+  ).trim();
+  if (!raw) return '';
+  try {
+    raw = decodeURIComponent(raw);
+  } catch {}
+  return raw.replace(/[\x00-\x1f\x7f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 48);
+}
+
 function getClientIpKey(c) {
-  const fwd = String(c.req.header('cf-connecting-ip') || c.req.header('x-forwarded-for') || '')
-    .split(',')[0]
-    .trim();
-  return fwd ? fwd.slice(0, 64) : '';
+  return extractClientIp(c);
 }
 
 const FREE_RETENTION_DAYS = 30;
@@ -112,7 +168,7 @@ const SESSION_TTL_DAYS = 30;
 const SESSION_COOKIE_NAME = 'circus_session';
 const MAX_LOGIN_FAILURES = 5;
 const LOGIN_LOCK_MINUTES = 5;
-const CURRENT_SCHEMA_VERSION = '25';
+const CURRENT_SCHEMA_VERSION = '26';
 const VALID_RELEASE_PRODUCTS = new Set(['standard', 'advanced']);
 const MAX_WORKER_RELEASE_UPLOAD_BYTES = 95 * 1024 * 1024;
 
@@ -569,6 +625,9 @@ async function ensureSchemaMigrated(db) {
       ['quiz_answer_hash', "TEXT NOT NULL DEFAULT ''"],
       ['terms_agreed_at', 'TEXT'],
       ['privacy_agreed_at', 'TEXT'],
+      ['signup_ip', "TEXT NOT NULL DEFAULT ''"],
+      ['last_ip', "TEXT NOT NULL DEFAULT ''"],
+      ['last_ip_at', 'TEXT'],
     ];
     for (const [col, def] of userAdditions) {
       if (!userCols.has(col)) {
@@ -604,6 +663,38 @@ async function ensureSchemaMigrated(db) {
       .prepare('CREATE INDEX IF NOT EXISTS idx_users_email ON users(email)')
       .run()
       .catch(() => {});
+    await db
+      .prepare('CREATE INDEX IF NOT EXISTS idx_users_signup_ip ON users(signup_ip)')
+      .run()
+      .catch(() => {});
+    await db
+      .prepare('CREATE INDEX IF NOT EXISTS idx_users_last_ip ON users(last_ip)')
+      .run()
+      .catch(() => {});
+
+    await db.prepare(`CREATE TABLE IF NOT EXISTS user_devices (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      hwid TEXT NOT NULL,
+      device_label TEXT NOT NULL DEFAULT '',
+      last_ip TEXT NOT NULL DEFAULT '',
+      first_seen_at TEXT NOT NULL,
+      last_seen_at TEXT NOT NULL,
+      UNIQUE(user_id, hwid)
+    )`).run();
+    await db.prepare('CREATE INDEX IF NOT EXISTS idx_user_devices_hwid ON user_devices(hwid)').run().catch(() => {});
+    await db.prepare('CREATE INDEX IF NOT EXISTS idx_user_devices_user ON user_devices(user_id, last_seen_at DESC)').run().catch(() => {});
+    await db.prepare(`CREATE TABLE IF NOT EXISTS security_blacklist (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      kind TEXT NOT NULL CHECK (kind IN ('ip', 'hwid')),
+      value TEXT NOT NULL,
+      target_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      reason TEXT NOT NULL DEFAULT '',
+      created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL,
+      UNIQUE(kind, value)
+    )`).run();
+    await db.prepare('CREATE INDEX IF NOT EXISTS idx_security_blacklist_lookup ON security_blacklist(kind, value)').run().catch(() => {});
 
     const recColsRes = await db
       .prepare('PRAGMA table_info(character_records)')
@@ -1057,6 +1148,135 @@ async function ensureSchemaMigrated(db) {
   }
 }
 
+async function checkSecurityBlacklist(db, { ip = '', hwid = '', user = null } = {}) {
+  if (user && user.role === 'master') return { blocked: false };
+  const normIp = normalizeIpInput(ip);
+  const normHwid = normalizeHwidInput(hwid);
+  if (normIp) {
+    const hitIp = await db
+      .prepare("SELECT id, kind, value, reason FROM security_blacklist WHERE kind = 'ip' AND lower(value) = lower(?) LIMIT 1")
+      .bind(normIp)
+      .first()
+      .catch(() => null);
+    if (hitIp) {
+      const suffix = hitIp.reason ? ` (사유: ${hitIp.reason})` : '';
+      return {
+        blocked: true,
+        entry: hitIp,
+        message: `차단된 IP에서의 접근이 제한되었습니다.${suffix}`,
+      };
+    }
+  }
+  if (normHwid) {
+    const hitHwid = await db
+      .prepare("SELECT id, kind, value, reason FROM security_blacklist WHERE kind = 'hwid' AND upper(value) = upper(?) LIMIT 1")
+      .bind(normHwid)
+      .first()
+      .catch(() => null);
+    if (hitHwid) {
+      const suffix = hitHwid.reason ? ` (사유: ${hitHwid.reason})` : '';
+      return {
+        blocked: true,
+        entry: hitHwid,
+        message: `차단된 기기(HWID)에서의 접근이 제한되었습니다.${suffix}`,
+      };
+    }
+  }
+  return { blocked: false };
+}
+
+async function recordUserAccessIp(db, user, ip, { throttled = false, updateLoginAt = false } = {}) {
+  if (!user || !user.id) return;
+  const normIp = normalizeIpInput(ip);
+  if (!normIp && !updateLoginAt) return;
+  const now = nowIso();
+
+  if (throttled && !updateLoginAt) {
+    const sameIp = String(user.last_ip || '') === normIp;
+    const prevMs = user.last_ip_at ? Date.parse(user.last_ip_at) : NaN;
+    if (sameIp && Number.isFinite(prevMs) && Date.now() - prevMs < 5 * 60 * 1000) {
+      return;
+    }
+  }
+
+  if (normIp && updateLoginAt) {
+    await db
+      .prepare('UPDATE users SET last_ip = ?, last_ip_at = ?, last_login_at = ?, updated_at = ? WHERE id = ?')
+      .bind(normIp, now, now, now, user.id)
+      .run()
+      .catch(() => {});
+  } else if (normIp) {
+    await db
+      .prepare('UPDATE users SET last_ip = ?, last_ip_at = ? WHERE id = ?')
+      .bind(normIp, now, user.id)
+      .run()
+      .catch(() => {});
+  } else if (updateLoginAt) {
+    await db
+      .prepare('UPDATE users SET last_login_at = ?, updated_at = ? WHERE id = ?')
+      .bind(now, now, user.id)
+      .run()
+      .catch(() => {});
+  }
+}
+
+async function recordUserDevice(db, userId, hwid, deviceLabel = '', ip = '') {
+  if (!userId || !hwid) return;
+  const normHwid = normalizeHwidInput(hwid);
+  if (!normHwid) return;
+  const normIp = normalizeIpInput(ip);
+  const label = String(deviceLabel || '').trim().slice(0, 48);
+  const now = nowIso();
+
+  try {
+    const existing = await db
+      .prepare('SELECT id, device_label, last_ip, last_seen_at FROM user_devices WHERE user_id = ? AND upper(hwid) = upper(?) LIMIT 1')
+      .bind(userId, normHwid)
+      .first();
+    if (existing) {
+      const sameIp = !normIp || String(existing.last_ip || '') === normIp;
+      const sameLabel = !label || String(existing.device_label || '') === label;
+      const prevMs = existing.last_seen_at ? Date.parse(existing.last_seen_at) : NaN;
+      if (sameIp && sameLabel && Number.isFinite(prevMs) && Date.now() - prevMs < 5 * 60 * 1000) {
+        return;
+      }
+      await db
+        .prepare(
+          `UPDATE user_devices
+           SET hwid = ?,
+               device_label = COALESCE(NULLIF(?, ''), device_label),
+               last_ip = COALESCE(NULLIF(?, ''), last_ip),
+               last_seen_at = ?
+           WHERE id = ?`
+        )
+        .bind(normHwid, label, normIp, now, existing.id)
+        .run();
+      return;
+    }
+
+    const { results: currentDevices } = await db
+      .prepare('SELECT id FROM user_devices WHERE user_id = ? ORDER BY last_seen_at DESC, id DESC')
+      .bind(userId)
+      .all();
+    const list = currentDevices || [];
+    if (list.length >= MAX_DEVICES_PER_USER) {
+      const toRemove = list.slice(MAX_DEVICES_PER_USER - 1);
+      for (const oldRow of toRemove) {
+        await db.prepare('DELETE FROM user_devices WHERE id = ?').bind(oldRow.id).run();
+      }
+    }
+    await db
+      .prepare(
+        `INSERT INTO user_devices(user_id, hwid, device_label, last_ip, first_seen_at, last_seen_at)
+         VALUES(?, ?, ?, ?, ?, ?)`
+      )
+      .bind(userId, normHwid, label, normIp, now, now)
+      .run();
+  } catch (err) {
+    console.error('recordUserDevice error:', err?.message || err);
+  }
+}
+
 async function getMetaFlag(db, key, defaultValue = '0') {
   const row = await db.prepare('SELECT value FROM meta WHERE key = ?').bind(key).first();
   return row?.value ?? defaultValue;
@@ -1315,6 +1535,13 @@ async function requireAuth(c, next) {
   ) {
     return c.json({ error: '잘못된 요청 출처입니다.' }, 403);
   }
+  const db = c.get('db');
+  const clientIp = extractClientIp(c);
+  const bl = await checkSecurityBlacklist(db, { ip: clientIp, user: authInfo.user });
+  if (bl.blocked) {
+    return c.json({ error: bl.message }, 403);
+  }
+  await recordUserAccessIp(db, authInfo.user, clientIp, { throttled: true });
   c.set('user', authInfo.user);
   c.set('tokenHash', authInfo.tokenHash);
   await next();
@@ -1404,15 +1631,16 @@ export function createApiRouter() {
     }
 
     const now = nowIso();
+    const clientIp = extractClientIp(c);
     const pwHash = await hashPassword(password);
     const uploadToken = randomToken(24);
     const refCode = await generateUniqueReferralCode(db);
     const insertRes = await db
       .prepare(
-        `INSERT INTO users(username, nickname, password_hash, role, status, fun_level, points, active_days_count, referral_code, signup_memo, agreed_at, admin_note, upload_token, created_at, updated_at, last_login_at)
-         VALUES(?, ?, ?, 'master', 'active', 1, 0, 0, ?, '서커스단장 (마스터)', ?, '', ?, ?, ?, ?)`
+        `INSERT INTO users(username, nickname, password_hash, role, status, fun_level, points, active_days_count, referral_code, signup_memo, agreed_at, admin_note, upload_token, created_at, updated_at, last_login_at, signup_ip, last_ip, last_ip_at)
+         VALUES(?, ?, ?, 'master', 'active', 1, 0, 0, ?, '서커스단장 (마스터)', ?, '', ?, ?, ?, ?, ?, ?, ?)`
       )
-      .bind(username, nickname, pwHash, refCode, now, uploadToken, now, now, now)
+      .bind(username, nickname, pwHash, refCode, now, uploadToken, now, now, now, clientIp, clientIp, clientIp ? now : null)
       .run();
 
     const userId = Number(insertRes?.meta?.last_row_id ?? insertRes?.lastInsertRowid);
@@ -1443,6 +1671,12 @@ export function createApiRouter() {
 
   api.post('/auth/register', async (c) => {
     const db = c.get('db');
+    const clientIp = extractClientIp(c);
+    const bl = await checkSecurityBlacklist(db, { ip: clientIp });
+    if (bl.blocked) {
+      return c.json({ error: `가입이 제한되었습니다. ${bl.message}` }, 403);
+    }
+
     const body = await c.req.json().catch(() => ({}));
     const username = validateUsername(body.username);
     const nickname = validateNickname(body.nickname);
@@ -1530,9 +1764,9 @@ export function createApiRouter() {
            username, nickname, password_hash, role, status, fun_level, points, active_days_count,
            referral_code, invited_by_user_id, signup_memo, agreed_at, terms_agreed_at, privacy_agreed_at,
            email, email_marketing_agreed, quiz_question, quiz_answer_hash,
-           admin_note, upload_token, created_at, updated_at
+           admin_note, upload_token, created_at, updated_at, signup_ip, last_ip, last_ip_at
          )
-         VALUES(?, ?, ?, 'user', 'pending', 1, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?)`
+         VALUES(?, ?, ?, 'user', 'pending', 1, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?)`
       )
       .bind(
         username,
@@ -1550,7 +1784,10 @@ export function createApiRouter() {
         quizAnswerHash,
         randomToken(24),
         now,
-        now
+        now,
+        clientIp,
+        clientIp,
+        clientIp ? now : null
       )
       .run();
 
@@ -1563,6 +1800,11 @@ export function createApiRouter() {
 
   api.post('/auth/find-id', async (c) => {
     const db = c.get('db');
+    const ipStr = getClientIpKey(c);
+    const bl = await checkSecurityBlacklist(db, { ip: ipStr });
+    if (bl.blocked) {
+      return c.json({ error: bl.message }, 403);
+    }
     const body = await c.req.json().catch(() => ({}));
     const email = normalizeEmail(body.email);
     if (!isValidEmail(email)) {
@@ -1571,7 +1813,6 @@ export function createApiRouter() {
 
     const now = nowIso();
     const emailKey = `findid:${email}`;
-    const ipStr = getClientIpKey(c);
     const ipKey = ipStr ? `findid_ip:${ipStr}` : '';
     const attemptKeys = ipKey ? [emailKey, ipKey] : [emailKey];
 
@@ -1626,6 +1867,11 @@ export function createApiRouter() {
   api.post('/auth/reset-password', async (c) => {
     const db = c.get('db');
     const env = c.get('env');
+    const ipStr = getClientIpKey(c);
+    const bl = await checkSecurityBlacklist(db, { ip: ipStr });
+    if (bl.blocked) {
+      return c.json({ error: bl.message }, 403);
+    }
     const body = await c.req.json().catch(() => ({}));
     const username = String(body.username || '').trim();
     const quizQuestion = String(body.quizQuestion || '').trim();
@@ -1652,7 +1898,6 @@ export function createApiRouter() {
 
     const now = nowIso();
     const resetKey = `pwreset:${username.toLowerCase()}`;
-    const ipStr = getClientIpKey(c);
     const ipKey = ipStr ? `pwreset_ip:${ipStr}` : '';
     const attemptKeys = ipKey ? [resetKey, ipKey] : [resetKey];
 
@@ -1762,6 +2007,14 @@ export function createApiRouter() {
       .bind(username)
       .first();
 
+    const clientIp = extractClientIp(c);
+    if (!user || user.role !== 'master') {
+      const bl = await checkSecurityBlacklist(db, { ip: clientIp, user });
+      if (bl.blocked) {
+        return c.json({ error: bl.message }, 403);
+      }
+    }
+
     const valid = user ? await verifyPassword(password, user.password_hash) : false;
     if (!valid) {
       const nextFailures = Number(attempt?.failures || 0) + 1;
@@ -1798,10 +2051,7 @@ export function createApiRouter() {
       .prepare('INSERT INTO sessions(token_hash, user_id, expires_at, created_at) VALUES(?, ?, ?, ?)')
       .bind(tokenHash, user.id, addDaysIso(SESSION_TTL_DAYS), now)
       .run();
-    await db
-      .prepare('UPDATE users SET last_login_at = ?, updated_at = ? WHERE id = ?')
-      .bind(now, now, user.id)
-      .run();
+    await recordUserAccessIp(db, user, clientIp, { updateLoginAt: true });
 
     const rankingPublic = (await getMetaFlag(db, 'ranking_public', '0')) === '1';
     setSessionCookie(c, rawToken, SESSION_TTL_DAYS * 86400);
@@ -2209,12 +2459,21 @@ export function createApiRouter() {
       return c.json({ error: '유효한 업로드 토큰이 필요합니다.' }, 401);
     }
     const user = await db
-      .prepare('SELECT id, nickname, status, notification_config_enc FROM users WHERE upload_token = ?')
+      .prepare('SELECT id, nickname, role, status, last_ip, last_ip_at, notification_config_enc FROM users WHERE upload_token = ?')
       .bind(token)
       .first();
     if (!user || user.status !== 'active') {
       return c.json({ error: '인증 실패 또는 비활성 계정입니다.' }, 401);
     }
+    const clientIp = extractClientIp(c);
+    const clientHwid = extractClientHwid(c);
+    const deviceLabel = extractDeviceLabel(c);
+    const bl = await checkSecurityBlacklist(db, { ip: clientIp, hwid: clientHwid, user });
+    if (bl.blocked) {
+      return c.json({ error: bl.message }, 403);
+    }
+    await recordUserAccessIp(db, user, clientIp, { throttled: true });
+    await recordUserDevice(db, user.id, clientHwid, deviceLabel, clientIp);
     const state = await loadUserBossState(db, user.id);
     const pcEnabled = Boolean(state.prefs.channels.pc && state.prefs.events.boss_alarm);
     const resBody = {
@@ -4130,7 +4389,7 @@ export function createApiRouter() {
     }
 
     const user = await db
-      .prepare('SELECT id, username, nickname, status FROM users WHERE upload_token = ?')
+      .prepare('SELECT id, username, nickname, role, status, last_ip, last_ip_at FROM users WHERE upload_token = ?')
       .bind(token)
       .first();
     if (!user || user.status !== 'active') {
@@ -4142,9 +4401,19 @@ export function createApiRouter() {
       return c.json({ error: '올바른 JSON 본문이 필요합니다.' }, 400);
     }
 
+    const clientIp = extractClientIp(c);
+    const clientHwid = extractClientHwid(c, body);
+    const deviceLabel = extractDeviceLabel(c, body);
+    const bl = await checkSecurityBlacklist(db, { ip: clientIp, hwid: clientHwid, user });
+    if (bl.blocked) {
+      return c.json({ error: bl.message }, 403);
+    }
+
     try {
       // Ensure UID columns and the canonical identity registry exist before the first ingest.
       await ensureSchemaMigrated(db);
+      await recordUserAccessIp(db, user, clientIp, { throttled: true });
+      await recordUserDevice(db, user.id, clientHwid, deviceLabel, clientIp);
 
     let charCount = 0;
     let subCharCount = 0;
@@ -5337,6 +5606,7 @@ export function createApiRouter() {
                 (SELECT inviter.nickname FROM users inviter WHERE inviter.id = u.invited_by_user_id) AS invited_by_nickname,
                 (SELECT COUNT(*) FROM users inv WHERE inv.invited_by_user_id = u.id AND inv.referral_rewarded_at IS NOT NULL) AS completed_invites,
                 u.signup_memo, u.agreed_at, u.admin_note, u.upload_token, u.created_at, u.last_login_at,
+                u.signup_ip, u.last_ip, u.last_ip_at,
                 (SELECT COUNT(*) FROM posts p WHERE p.author_id = u.id) AS post_count,
                 (SELECT COUNT(*) FROM comments cm WHERE cm.author_id = u.id) AS comment_count,
                 (SELECT COUNT(*) FROM character_records r WHERE r.user_id = u.id) AS record_count
@@ -5345,7 +5615,53 @@ export function createApiRouter() {
       )
       .all();
 
-    return c.json({ rankingPublic, syncIntervalMin, maxAccountsPerUser, supabaseEnabled, users: results || [] });
+    const { results: deviceRows } = await db
+      .prepare(
+        `SELECT id, user_id, hwid, device_label, last_ip, first_seen_at, last_seen_at
+         FROM user_devices
+         ORDER BY last_seen_at DESC, id DESC`
+      )
+      .all()
+      .catch(() => ({ results: [] }));
+
+    const devicesByUser = new Map();
+    for (const d of deviceRows || []) {
+      const list = devicesByUser.get(d.user_id) || [];
+      if (list.length < MAX_DEVICES_PER_USER) {
+        list.push(d);
+        devicesByUser.set(d.user_id, list);
+      }
+    }
+
+    const { results: blRows } = await db
+      .prepare('SELECT id, kind, value, reason FROM security_blacklist ORDER BY id DESC')
+      .all()
+      .catch(() => ({ results: [] }));
+    const blockedIpSet = new Set(
+      (blRows || []).filter((b) => b.kind === 'ip').map((b) => String(b.value || '').toLowerCase())
+    );
+    const blockedHwidSet = new Set(
+      (blRows || []).filter((b) => b.kind === 'hwid').map((b) => String(b.value || '').toUpperCase())
+    );
+
+    const users = (results || []).map((u) => {
+      const devs = (devicesByUser.get(u.id) || []).map((d) => ({
+        ...d,
+        is_blacklisted: blockedHwidSet.has(String(d.hwid || '').toUpperCase()),
+        last_ip_blacklisted: Boolean(d.last_ip && blockedIpSet.has(String(d.last_ip).toLowerCase())),
+      }));
+      return {
+        ...u,
+        signup_ip: u.signup_ip || '',
+        last_ip: u.last_ip || '',
+        last_ip_at: u.last_ip_at || null,
+        signup_ip_blacklisted: Boolean(u.signup_ip && blockedIpSet.has(String(u.signup_ip).toLowerCase())),
+        last_ip_blacklisted: Boolean(u.last_ip && blockedIpSet.has(String(u.last_ip).toLowerCase())),
+        devices: devs,
+      };
+    });
+
+    return c.json({ rankingPublic, syncIntervalMin, maxAccountsPerUser, supabaseEnabled, users });
   });
 
   api.post('/admin/settings', requireAuth, requireMaster, async (c) => {
@@ -5499,6 +5815,294 @@ export function createApiRouter() {
     return c.json({ ok: true, ...result });
   });
 
+  // --- Master IP · HWID Security Review & Blacklist APIs ---
+  api.get('/admin/users/:id/security-review', requireAuth, requireMaster, async (c) => {
+    const db = c.get('db');
+    const id = Number(c.req.param('id'));
+    if (!Number.isInteger(id) || id <= 0) {
+      return c.json({ error: '잘못된 회원 번호입니다.' }, 400);
+    }
+    const target = await db
+      .prepare(
+        `SELECT id, username, nickname, role, status, admin_note, created_at, last_login_at, signup_ip, last_ip, last_ip_at
+         FROM users WHERE id = ?`
+      )
+      .bind(id)
+      .first();
+    if (!target) {
+      return c.json({ error: '회원을 찾을 수 없습니다.' }, 404);
+    }
+
+    const { results: devicesRaw } = await db
+      .prepare(
+        `SELECT id, hwid, device_label, last_ip, first_seen_at, last_seen_at
+         FROM user_devices
+         WHERE user_id = ?
+         ORDER BY last_seen_at DESC, id DESC
+         LIMIT ?`
+      )
+      .bind(id, MAX_DEVICES_PER_USER)
+      .all();
+    const devices = devicesRaw || [];
+
+    const { results: blacklistRows } = await db
+      .prepare('SELECT id, kind, value, reason, created_at FROM security_blacklist')
+      .all();
+    const blIpMap = new Map(
+      (blacklistRows || [])
+        .filter((b) => b.kind === 'ip')
+        .map((b) => [String(b.value || '').toLowerCase(), b])
+    );
+    const blHwidMap = new Map(
+      (blacklistRows || [])
+        .filter((b) => b.kind === 'hwid')
+        .map((b) => [String(b.value || '').toUpperCase(), b])
+    );
+
+    const ipSet = new Set();
+    for (const candidate of [target.signup_ip, target.last_ip, ...devices.map((d) => d.last_ip)]) {
+      const norm = normalizeIpInput(candidate);
+      if (norm) ipSet.add(norm);
+    }
+    const hwidSet = new Set(devices.map((d) => normalizeHwidInput(d.hwid)).filter(Boolean));
+
+    const { results: otherUsers } = await db
+      .prepare('SELECT id, username, nickname, role, status, signup_ip, last_ip FROM users WHERE id != ?')
+      .bind(id)
+      .all();
+    const { results: otherDevices } = await db
+      .prepare('SELECT user_id, hwid, last_ip, device_label FROM user_devices WHERE user_id != ?')
+      .bind(id)
+      .all();
+
+    const otherMap = new Map((otherUsers || []).map((u) => [u.id, u]));
+    const sharedMatches = [];
+    const seenMatch = new Set();
+
+    const addSharedMatch = (otherUser, matchType, matchedValue, detail = '') => {
+      if (!otherUser) return;
+      const key = `${otherUser.id}:${matchType}:${matchedValue}`;
+      if (seenMatch.has(key)) return;
+      seenMatch.add(key);
+      sharedMatches.push({
+        user_id: otherUser.id,
+        username: otherUser.username,
+        nickname: otherUser.nickname,
+        role: otherUser.role,
+        status: otherUser.status,
+        matchType,
+        matchedValue,
+        detail,
+      });
+    };
+
+    for (const ou of otherUsers || []) {
+      const sIp = normalizeIpInput(ou.signup_ip);
+      const lIp = normalizeIpInput(ou.last_ip);
+      if (sIp && ipSet.has(sIp)) addSharedMatch(ou, 'ip', sIp, '가입 IP 일치');
+      if (lIp && ipSet.has(lIp)) addSharedMatch(ou, 'ip', lIp, '최근 IP 일치');
+    }
+    for (const od of otherDevices || []) {
+      const ou = otherMap.get(od.user_id);
+      if (!ou) continue;
+      const dHwid = normalizeHwidInput(od.hwid);
+      const dIp = normalizeIpInput(od.last_ip);
+      if (dHwid && hwidSet.has(dHwid)) {
+        addSharedMatch(ou, 'hwid', dHwid, od.device_label ? `동일 기기 (${od.device_label})` : '동일 기기 HWID');
+      }
+      if (dIp && ipSet.has(dIp)) {
+        addSharedMatch(ou, 'ip', dIp, 'PC 기기 접속 IP 일치');
+      }
+    }
+
+    const ipCandidates = Array.from(ipSet).map((ipVal) => {
+      const sources = [];
+      if (normalizeIpInput(target.signup_ip) === ipVal) sources.push('가입 IP');
+      if (normalizeIpInput(target.last_ip) === ipVal) sources.push('최근 접속 IP');
+      for (const d of devices) {
+        if (normalizeIpInput(d.last_ip) === ipVal) {
+          sources.push(d.device_label ? `PC(${d.device_label})` : 'PC 접속 IP');
+        }
+      }
+      const existingBl = blIpMap.get(ipVal.toLowerCase()) || null;
+      return {
+        value: ipVal,
+        sources: Array.from(new Set(sources)),
+        is_blacklisted: Boolean(existingBl),
+        blacklist_id: existingBl?.id || null,
+        blacklist_reason: existingBl?.reason || '',
+        shared_user_count: sharedMatches.filter((m) => m.matchType === 'ip' && m.matchedValue.toLowerCase() === ipVal.toLowerCase()).length,
+      };
+    });
+
+    const devicesWithBl = devices.map((d) => {
+      const normH = normalizeHwidInput(d.hwid);
+      const existingBl = blHwidMap.get(normH) || null;
+      return {
+        ...d,
+        is_blacklisted: Boolean(existingBl),
+        blacklist_id: existingBl?.id || null,
+        blacklist_reason: existingBl?.reason || '',
+        shared_user_count: sharedMatches.filter((m) => m.matchType === 'hwid' && m.matchedValue === normH).length,
+      };
+    });
+
+    return c.json({
+      ok: true,
+      target: {
+        ...target,
+        signup_ip: target.signup_ip || '',
+        last_ip: target.last_ip || '',
+      },
+      devices: devicesWithBl,
+      ipCandidates,
+      sharedMatches,
+    });
+  });
+
+  api.get('/admin/blacklist', requireAuth, requireMaster, async (c) => {
+    const db = c.get('db');
+    const { results } = await db
+      .prepare(
+        `SELECT b.id, b.kind, b.value, b.target_user_id, b.reason, b.created_by, b.created_at,
+                tu.username AS target_username, tu.nickname AS target_nickname, tu.status AS target_status,
+                cu.nickname AS created_by_nickname
+         FROM security_blacklist b
+         LEFT JOIN users tu ON tu.id = b.target_user_id
+         LEFT JOIN users cu ON cu.id = b.created_by
+         ORDER BY b.id DESC`
+      )
+      .all();
+    return c.json({ ok: true, items: results || [] });
+  });
+
+  api.post('/admin/blacklist', requireAuth, requireMaster, async (c) => {
+    const db = c.get('db');
+    const master = c.get('user');
+    const body = await c.req.json().catch(() => ({}));
+    const rawEntries = Array.isArray(body.entries)
+      ? body.entries
+      : body.kind && body.value
+      ? [{ kind: body.kind, value: body.value }]
+      : [];
+    const reason = String(body.reason || '').trim().slice(0, 200);
+    const targetUserIdRaw = Number(body.target_user_id || 0);
+    const targetUserId = Number.isInteger(targetUserIdRaw) && targetUserIdRaw > 0 ? targetUserIdRaw : null;
+    const alsoBlockUser = Boolean(body.also_block_user);
+
+    if (rawEntries.length === 0 && !alsoBlockUser) {
+      return c.json({ error: '차단할 IP 또는 기기(HWID)를 하나 이상 선택해 주세요.' }, 400);
+    }
+
+    const validated = [];
+    const seenEntry = new Set();
+    for (const item of rawEntries) {
+      const kind = String(item?.kind || '').trim().toLowerCase();
+      if (kind === 'ip') {
+        const val = normalizeIpInput(item?.value);
+        if (!val) return c.json({ error: `올바른 IP 주소 형식이 아닙니다: ${String(item?.value || '')}` }, 400);
+        const k = `ip:${val.toLowerCase()}`;
+        if (!seenEntry.has(k)) {
+          seenEntry.add(k);
+          validated.push({ kind: 'ip', value: val });
+        }
+      } else if (kind === 'hwid') {
+        const val = normalizeHwidInput(item?.value);
+        if (!val) return c.json({ error: `올바른 기기(HWID) 형식이 아닙니다: ${String(item?.value || '')}` }, 400);
+        const k = `hwid:${val}`;
+        if (!seenEntry.has(k)) {
+          seenEntry.add(k);
+          validated.push({ kind: 'hwid', value: val });
+        }
+      } else {
+        return c.json({ error: '차단 유형은 ip 또는 hwid 여야 합니다.' }, 400);
+      }
+    }
+
+    // Prevent Master from locking out their own IP or registered HWID
+    const masterCurrentIp = extractClientIp(c);
+    const { results: masterRows } = await db
+      .prepare("SELECT id, signup_ip, last_ip FROM users WHERE role = 'master'")
+      .all();
+    const { results: masterDevices } = await db
+      .prepare("SELECT d.hwid, d.last_ip FROM user_devices d JOIN users u ON u.id = d.user_id WHERE u.role = 'master'")
+      .all()
+      .catch(() => ({ results: [] }));
+    const protectedIps = new Set(
+      [
+        masterCurrentIp,
+        ...(masterRows || []).flatMap((m) => [normalizeIpInput(m.signup_ip), normalizeIpInput(m.last_ip)]),
+        ...(masterDevices || []).map((d) => normalizeIpInput(d.last_ip)),
+      ]
+        .filter(Boolean)
+        .map((v) => v.toLowerCase())
+    );
+    const protectedHwids = new Set(
+      (masterDevices || []).map((d) => normalizeHwidInput(d.hwid)).filter(Boolean)
+    );
+
+    for (const v of validated) {
+      if (v.kind === 'ip' && protectedIps.has(v.value.toLowerCase())) {
+        return c.json({ error: `마스터(본인)의 IP(${v.value})는 블랙리스트에 등록할 수 없습니다.` }, 400);
+      }
+      if (v.kind === 'hwid' && protectedHwids.has(v.value)) {
+        return c.json({ error: `마스터(본인)의 기기(${v.value})는 블랙리스트에 등록할 수 없습니다.` }, 400);
+      }
+    }
+
+    if (targetUserId) {
+      const targetUser = await db.prepare('SELECT id, role FROM users WHERE id = ?').bind(targetUserId).first();
+      if (!targetUser) return c.json({ error: '대상 회원을 찾을 수 없습니다.' }, 404);
+      if (alsoBlockUser && targetUser.role === 'master') {
+        return c.json({ error: '마스터 계정은 차단할 수 없습니다.' }, 400);
+      }
+    }
+
+    const now = nowIso();
+    for (const v of validated) {
+      await db
+        .prepare(
+          `INSERT INTO security_blacklist(kind, value, target_user_id, reason, created_by, created_at)
+           VALUES(?, ?, ?, ?, ?, ?)
+           ON CONFLICT(kind, value) DO UPDATE SET
+             target_user_id = COALESCE(excluded.target_user_id, security_blacklist.target_user_id),
+             reason = CASE WHEN excluded.reason != '' THEN excluded.reason ELSE security_blacklist.reason END,
+             created_by = excluded.created_by,
+             created_at = excluded.created_at`
+        )
+        .bind(v.kind, v.value, targetUserId, reason, master.id, now)
+        .run();
+    }
+
+    if (alsoBlockUser && targetUserId) {
+      await db
+        .prepare("UPDATE users SET status = 'blocked', admin_note = ?, updated_at = ? WHERE id = ? AND role != 'master'")
+        .bind(reason, now, targetUserId)
+        .run();
+      await db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(targetUserId).run();
+    }
+
+    return c.json({
+      ok: true,
+      addedCount: validated.length,
+      blockedUser: Boolean(alsoBlockUser && targetUserId),
+    });
+  });
+
+  api.delete('/admin/blacklist/:id', requireAuth, requireMaster, async (c) => {
+    const db = c.get('db');
+    const id = Number(c.req.param('id'));
+    if (!Number.isInteger(id) || id <= 0) {
+      return c.json({ error: '잘못된 블랙리스트 ID입니다.' }, 400);
+    }
+    const existing = await db.prepare('SELECT id FROM security_blacklist WHERE id = ?').bind(id).first();
+    if (!existing) {
+      return c.json({ error: '블랙리스트 항목을 찾을 수 없습니다.' }, 404);
+    }
+    await db.prepare('DELETE FROM security_blacklist WHERE id = ?').bind(id).run();
+    return c.json({ ok: true });
+  });
+
   // ═══════════════════════════════════════════════════════════
   // 앱 자동 업데이트 (Cloudflare R2: pier-rot)
   // ═══════════════════════════════════════════════════════════
@@ -5511,7 +6115,7 @@ export function createApiRouter() {
     const uploadToken = String(c.req.header('x-upload-token') || bearer || '').trim();
     if (!uploadToken || uploadToken.length < 16) return null;
     const row = await db
-      .prepare("SELECT id, username, nickname, role, status FROM users WHERE upload_token = ? AND status = 'active' LIMIT 1")
+      .prepare("SELECT id, username, nickname, role, status, last_ip, last_ip_at FROM users WHERE upload_token = ? AND status = 'active' LIMIT 1")
       .bind(uploadToken)
       .first();
     return row || null;
@@ -5522,11 +6126,21 @@ export function createApiRouter() {
     if (!caller) {
       return c.json({ error: '승인된 회원 인증(로그인 또는 업로드 토큰)이 필요합니다.' }, 401);
     }
+    const db = c.get('db');
+    const clientIp = extractClientIp(c);
+    const clientHwid = extractClientHwid(c);
+    const deviceLabel = extractDeviceLabel(c);
+    const bl = await checkSecurityBlacklist(db, { ip: clientIp, hwid: clientHwid, user: caller });
+    if (bl.blocked) {
+      return c.json({ error: bl.message }, 403);
+    }
+    await recordUserAccessIp(db, caller, clientIp, { throttled: true });
+    await recordUserDevice(db, caller.id, clientHwid, deviceLabel, clientIp);
+
     const product = String(c.req.query('product') || '').trim().toLowerCase();
     if (!VALID_RELEASE_PRODUCTS.has(product)) {
       return c.json({ error: 'product는 standard 또는 advanced 이어야 합니다.' }, 400);
     }
-    const db = c.get('db');
     const row = await db
       .prepare(
         `SELECT * FROM app_releases
@@ -5548,11 +6162,21 @@ export function createApiRouter() {
     if (!caller) {
       return c.json({ error: '승인된 회원 인증이 필요합니다.' }, 401);
     }
+    const db = c.get('db');
+    const clientIp = extractClientIp(c);
+    const clientHwid = extractClientHwid(c);
+    const deviceLabel = extractDeviceLabel(c);
+    const bl = await checkSecurityBlacklist(db, { ip: clientIp, hwid: clientHwid, user: caller });
+    if (bl.blocked) {
+      return c.json({ error: bl.message }, 403);
+    }
+    await recordUserAccessIp(db, caller, clientIp, { throttled: true });
+    await recordUserDevice(db, caller.id, clientHwid, deviceLabel, clientIp);
+
     const id = Number.parseInt(String(c.req.param('id') || ''), 10);
     if (!Number.isFinite(id) || id <= 0) {
       return c.json({ error: '잘못된 릴리즈 ID입니다.' }, 400);
     }
-    const db = c.get('db');
     const row = await db
       .prepare('SELECT * FROM app_releases WHERE id = ? AND is_active = 1')
       .bind(id)

@@ -397,14 +397,20 @@ class BossAlarmClient:
             return False
         qs = "?client=advanced" if self.client_mode == "advanced" else ""
         url = f"{base_url}/api/pc/boss-alarms{qs}"
+        headers = {
+            "X-Upload-Token": token,
+            "Accept": "application/json",
+            "User-Agent": "CircusBossAlarmClient/1.0",
+        }
+        try:
+            from update_client import get_device_headers
+            headers.update(get_device_headers())
+        except Exception:
+            pass
         req = urllib.request.Request(
             url,
             method="GET",
-            headers={
-                "X-Upload-Token": token,
-                "Accept": "application/json",
-                "User-Agent": "CircusBossAlarmClient/1.0",
-            },
+            headers=headers,
         )
         try:
             with urllib.request.urlopen(req, timeout=8) as resp:

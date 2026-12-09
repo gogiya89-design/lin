@@ -13,16 +13,21 @@ Deferral UX (default max_defers = 2, configurable per release on server):
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import platform
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -39,6 +44,111 @@ def _local_state_dir() -> Path:
 def _state_file(product: str) -> Path:
     safe = "advanced" if product == "advanced" else "standard"
     return _local_state_dir() / f"update_state_{safe}.json"
+
+
+_HWID_LOCK = threading.Lock()
+_CACHED_DEVICE_IDENTITY: tuple[str, str] | None = None
+
+
+def _sanitize_device_label(raw: str) -> str:
+    cleaned = re.sub(r"[\x00-\x1f\x7f]+", " ", str(raw or "")).strip()
+    cleaned = re.sub(r"\s+", " ", cleaned)
+    return cleaned[:48]
+
+
+def _collect_hardware_seeds() -> list[str]:
+    seeds: list[str] = []
+    if os.name == "nt":
+        try:
+            import winreg  # type: ignore
+
+            reg_targets = [
+                (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography", "MachineGuid"),
+                (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "ProductId"),
+                (winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\IDConfigDB\Hardware Profiles\0001", "HwProfileGuid"),
+            ]
+            wow64_flag = getattr(winreg, "KEY_WOW64_64KEY", 0)
+            for hive, subkey, val_name in reg_targets:
+                for access in (winreg.KEY_READ | wow64_flag, winreg.KEY_READ):
+                    try:
+                        with winreg.OpenKey(hive, subkey, 0, access) as key_handle:
+                            val, _ = winreg.QueryValueEx(key_handle, val_name)
+                            s = str(val or "").strip()
+                            if s:
+                                seeds.append(f"{val_name}:{s}")
+                                break
+                    except Exception:
+                        continue
+        except Exception:
+            pass
+
+    try:
+        node_int = uuid.getnode()
+        if node_int:
+            seeds.append(f"node:{node_int:012x}")
+    except Exception:
+        pass
+    try:
+        mach = platform.machine()
+        sysname = platform.system()
+        if mach or sysname:
+            seeds.append(f"arch:{sysname}:{mach}")
+    except Exception:
+        pass
+    return seeds
+
+
+def get_device_identity() -> tuple[str, str]:
+    """Return deterministic (hwid, device_label) for this PC (cached in memory)."""
+    global _CACHED_DEVICE_IDENTITY
+    with _HWID_LOCK:
+        if _CACHED_DEVICE_IDENTITY is not None:
+            return _CACHED_DEVICE_IDENTITY
+
+        seeds = _collect_hardware_seeds()
+        hwid = ""
+        if seeds:
+            raw = "circus-hwid-v1|" + "|".join(seeds)
+            digest = hashlib.sha256(raw.encode("utf-8", errors="replace")).hexdigest().upper()
+            hwid = f"HW-{digest[:24]}"
+        else:
+            fallback_file = _local_state_dir() / "device_hwid.id"
+            try:
+                if fallback_file.is_file():
+                    saved = fallback_file.read_text(encoding="utf-8", errors="ignore").strip().upper()
+                    if re.match(r"^HW-[A-Z0-9_-]{8,64}$", saved):
+                        hwid = saved
+            except Exception:
+                pass
+            if not hwid:
+                digest = hashlib.sha256(f"fallback-{uuid.uuid4()}-{platform.node()}".encode("utf-8")).hexdigest().upper()
+                hwid = f"HW-{digest[:24]}"
+                try:
+                    fallback_file.write_text(hwid, encoding="utf-8")
+                except Exception:
+                    pass
+
+        try:
+            host = socket.gethostname() or platform.node() or "PC"
+        except Exception:
+            host = "PC"
+        sys_label = platform.system() or "OS"
+        label = _sanitize_device_label(f"{host[:28]} ({sys_label})") or "Unknown PC"
+
+        _CACHED_DEVICE_IDENTITY = (hwid, label)
+        return _CACHED_DEVICE_IDENTITY
+
+
+def get_device_headers() -> dict[str, str]:
+    """Return ASCII-safe HTTP headers carrying PC HWID and URL-encoded label."""
+    try:
+        hwid, label = get_device_identity()
+        return {
+            "X-Device-Hwid": hwid,
+            "X-Device-Label": urllib.parse.quote(label, safe=" -_.()"),
+        }
+    except Exception:
+        return {}
 
 
 def _parse_semver(ver: str) -> tuple[int, int, int, str]:
@@ -207,14 +317,16 @@ def fetch_latest_release(
     root = str(base_url or DEFAULT_HOMEPAGE_URL).strip().rstrip("/")
     qs = urllib.parse.urlencode({"product": product})
     url = f"{root}/api/updates/latest?{qs}"
+    req_headers = {
+        "X-Upload-Token": tok,
+        "Authorization": f"Bearer {tok}",
+        "Accept": "application/json",
+        "User-Agent": f"CircusClient/{current_version}",
+        **get_device_headers(),
+    }
     req = urllib.request.Request(
         url,
-        headers={
-            "X-Upload-Token": tok,
-            "Authorization": f"Bearer {tok}",
-            "Accept": "application/json",
-            "User-Agent": f"CircusClient/{current_version}",
-        },
+        headers=req_headers,
         method="GET",
     )
     try:
@@ -270,6 +382,7 @@ def launch_updater(
 
     # Copy LinUpdater.exe to temp folder before running if desired? Not needed because
     # LinUpdater stages self-updates as LinUpdater.new.exe.
+    dev_hwid, dev_label = get_device_identity()
     cmd = [
         *cmd_prefix,
         "--product", product,
@@ -281,6 +394,8 @@ def launch_updater(
         "--download-url", download_url,
         "--sha256", sha256,
         "--token", str(token or ""),
+        "--hwid", dev_hwid,
+        "--device-label", dev_label,
     ]
     kwargs: dict[str, Any] = {"cwd": str(Path(install_dir).resolve())}
     if os.name == "nt":

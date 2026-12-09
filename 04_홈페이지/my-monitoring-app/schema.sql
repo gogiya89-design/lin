@@ -29,13 +29,18 @@ CREATE TABLE IF NOT EXISTS users (
   quiz_question TEXT NOT NULL DEFAULT '',
   quiz_answer_hash TEXT NOT NULL DEFAULT '',
   terms_agreed_at TEXT,
-  privacy_agreed_at TEXT
+  privacy_agreed_at TEXT,
+  signup_ip TEXT NOT NULL DEFAULT '',
+  last_ip TEXT NOT NULL DEFAULT '',
+  last_ip_at TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_users_status ON users(status);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_referral_code ON users(referral_code) WHERE referral_code != '';
 CREATE INDEX IF NOT EXISTS idx_users_invited_by ON users(invited_by_user_id);
 CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
+CREATE INDEX IF NOT EXISTS idx_users_signup_ip ON users(signup_ip);
+CREATE INDEX IF NOT EXISTS idx_users_last_ip ON users(last_ip);
 
 CREATE TABLE IF NOT EXISTS sessions (
   token_hash TEXT PRIMARY KEY,
@@ -515,3 +520,30 @@ CREATE TABLE IF NOT EXISTS app_releases (
 );
 CREATE INDEX IF NOT EXISTS idx_app_releases_product_active
   ON app_releases(product, is_active, id DESC);
+
+-- 회원별 PC 접속 기기(HWID) 최대 2대 기록
+CREATE TABLE IF NOT EXISTS user_devices (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  hwid TEXT NOT NULL,
+  device_label TEXT NOT NULL DEFAULT '',
+  last_ip TEXT NOT NULL DEFAULT '',
+  first_seen_at TEXT NOT NULL,
+  last_seen_at TEXT NOT NULL,
+  UNIQUE(user_id, hwid)
+);
+CREATE INDEX IF NOT EXISTS idx_user_devices_hwid ON user_devices(hwid);
+CREATE INDEX IF NOT EXISTS idx_user_devices_user ON user_devices(user_id, last_seen_at DESC);
+
+-- 마스터 IP · 기기(HWID) 블랙리스트 차단 목록
+CREATE TABLE IF NOT EXISTS security_blacklist (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL CHECK (kind IN ('ip', 'hwid')),
+  value TEXT NOT NULL,
+  target_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  reason TEXT NOT NULL DEFAULT '',
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE(kind, value)
+);
+CREATE INDEX IF NOT EXISTS idx_security_blacklist_lookup ON security_blacklist(kind, value);

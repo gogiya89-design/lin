@@ -1461,7 +1461,7 @@
 
         <div class="panel" style="margin-bottom: 18px;">
           <h3 style="margin: 0 0 4px; font-size: 16px;">회원 승인 · 관리</h3>
-          <p class="section-sub">마스터에게는 회원의 아이디, 닉네임, 포인트(해골투구 +0~+9), 추천코드, 누적 출석일수가 모두 표시됩니다.</p>
+          <p class="section-sub">마스터에게는 회원의 아이디, 닉네임, 포인트(해골투구 +0~+9), 가입/최근 IP 및 접속 기기(HWID 최대 2대)가 표시됩니다.</p>
           <div class="table-wrap">
             <table>
               <thead>
@@ -1470,6 +1470,7 @@
                   <th>상태</th>
                   <th>해골투구 · 포인트</th>
                   <th>한줄메모 / 추천</th>
+                  <th>가입/최근 IP · 기기(HWID)</th>
                   <th>단장 메모(사유)</th>
                   <th class="num-col">글 / 댓글 / 기록</th>
                   <th>가입일</th>
@@ -1568,6 +1569,49 @@
                 <tbody id="adminSessionsBody"></tbody>
               </table>
             </div>
+          </div>
+        </div>
+
+        <div class="panel" style="margin-top: 16px;">
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:10px;">
+            <div>
+              <h3 style="margin:0; font-size:16px;">IP · 기기(HWID) 블랙리스트 관리</h3>
+              <p class="section-sub" style="margin:4px 0 0;">차단된 IP는 회원가입·로그인·비밀번호 찾기·PC 연동이 차단되며, 차단된 HWID는 PC 프로그램 실행·동기화·업데이트가 차단됩니다.</p>
+            </div>
+            <button id="adminBlacklistRefreshBtn" class="btn btn-secondary btn-sm" type="button">새로고침</button>
+          </div>
+          <form id="adminBlacklistForm" class="inline-actions" style="margin-bottom:12px; align-items:flex-end; flex-wrap:wrap;">
+            <div class="field" style="margin:0; min-width:140px;">
+              <label for="blKindSelect">차단 구분</label>
+              <select id="blKindSelect" class="select" style="min-height:36px;">
+                <option value="ip">IP 주소</option>
+                <option value="hwid">기기 (HWID)</option>
+              </select>
+            </div>
+            <div class="field" style="margin:0; min-width:220px; flex:1;">
+              <label for="blValueInput">IP 주소 또는 HWID</label>
+              <input id="blValueInput" class="input mono" type="text" placeholder="예: 203.0.113.10 또는 HW-..." required style="min-height:36px;" />
+            </div>
+            <div class="field" style="margin:0; min-width:220px; flex:1;">
+              <label for="blReasonInput">차단 사유 (선택)</label>
+              <input id="blReasonInput" class="input" type="text" maxlength="200" placeholder="사유 입력..." style="min-height:36px;" />
+            </div>
+            <button id="adminBlacklistAddBtn" class="btn btn-danger btn-sm" type="submit" style="min-height:36px;">블랙리스트 등록</button>
+          </form>
+          <div class="table-wrap" style="margin-top:0;">
+            <table>
+              <thead>
+                <tr>
+                  <th>구분</th>
+                  <th>차단 대상 (IP / HWID)</th>
+                  <th>관련 회원</th>
+                  <th>차단 사유</th>
+                  <th>등록일</th>
+                  <th>관리</th>
+                </tr>
+              </thead>
+              <tbody id="adminBlacklistBody"></tbody>
+            </table>
           </div>
         </div>
 
@@ -6776,7 +6820,265 @@
 
         renderAdminUsers();
         renderFilteredAdminTables();
+        loadAdminBlacklist();
         loadAdminReleases();
+      } catch (err) {
+        showBanner('globalAlert', err.message, 'error');
+      }
+    }
+
+    async function loadAdminBlacklist() {
+      const tbody = $('#adminBlacklistBody');
+      if (!tbody) return;
+      try {
+        const data = await apiFetch('/api/admin/blacklist');
+        const items = Array.isArray(data.items) ? data.items : [];
+        tbody.innerHTML = '';
+        if (!items.length) {
+          tbody.appendChild(
+            el('tr', {}, el('td', { colspan: '6', className: 'empty-state', style: 'padding:16px 8px;', text: '현재 등록된 IP · 기기(HWID) 블랙리스트가 없습니다.' }))
+          );
+          return;
+        }
+        for (const item of items) {
+          const kindLabel = item.kind === 'hwid' ? '기기(HWID)' : 'IP 주소';
+          const targetLabel = item.target_nickname
+            ? `${item.target_nickname} (${item.target_username || '-'})`
+            : '-';
+          const removeBtn = el('button', {
+            type: 'button',
+            className: 'btn btn-secondary btn-sm',
+            text: '차단 해제',
+            onClick: () => {
+              showConfirmModal(
+                '블랙리스트 차단 해제',
+                `${kindLabel} [${item.value}] 차단을 해제하시겠습니까?`,
+                async () => {
+                  try {
+                    await apiFetch(`/api/admin/blacklist/${item.id}`, { method: 'DELETE' });
+                    showBanner('globalAlert', `${item.value} 차단이 해제되었습니다.`, 'success');
+                    await Promise.all([loadAdminBlacklist(), loadAdminPanel()]);
+                  } catch (err) {
+                    showBanner('globalAlert', err.message, 'error');
+                  }
+                },
+                '차단 해제'
+              );
+            },
+          });
+          tbody.appendChild(
+            el('tr', {}, [
+              el('td', { text: kindLabel }),
+              el('td', { className: 'mono', style: 'color:#f87171;', text: item.value || '-' }),
+              el('td', { text: targetLabel }),
+              el('td', { text: item.reason || '-' }),
+              el('td', { className: 'mono', text: fmtDate(item.created_at) }),
+              el('td', {}, removeBtn),
+            ])
+          );
+        }
+      } catch (err) {
+        tbody.innerHTML = '';
+        tbody.appendChild(
+          el('tr', {}, el('td', { colspan: '6', className: 'empty-state', text: `블랙리스트 로드 실패: ${err.message}` }))
+        );
+      }
+    }
+
+    document.getElementById('adminBlacklistRefreshBtn')?.addEventListener('click', () => loadAdminBlacklist());
+
+    document.getElementById('adminBlacklistForm')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const kind = $('#blKindSelect').value;
+      const value = $('#blValueInput').value.trim();
+      const reason = $('#blReasonInput').value.trim();
+      const btn = $('#adminBlacklistAddBtn');
+      btn.disabled = true;
+      try {
+        await apiFetch('/api/admin/blacklist', {
+          method: 'POST',
+          body: JSON.stringify({ entries: [{ kind, value }], reason }),
+        });
+        $('#adminBlacklistForm').reset();
+        showBanner('globalAlert', `${kind === 'hwid' ? '기기(HWID)' : 'IP'} 블랙리스트에 등록되었습니다.`, 'success');
+        await Promise.all([loadAdminBlacklist(), loadAdminPanel()]);
+      } catch (err) {
+        showBanner('globalAlert', err.message, 'error');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    async function openUserSecurityBlacklistModal(userId) {
+      try {
+        const data = await apiFetch(`/api/admin/users/${userId}/security-review`);
+        const target = data.target || {};
+        const devices = Array.isArray(data.devices) ? data.devices : [];
+        const ipCandidates = Array.isArray(data.ipCandidates) ? data.ipCandidates : [];
+        const sharedMatches = Array.isArray(data.sharedMatches) ? data.sharedMatches : [];
+
+        const wrap = el('div', { style: 'display:flex; flex-direction:column; gap:14px;' });
+
+        wrap.appendChild(
+          el('div', { style: 'padding:10px 12px; border:1px solid var(--border); border-radius:8px; background:rgba(255,255,255,0.02); font-size:13px;' }, [
+            el('div', { style: 'font-weight:700; margin-bottom:4px;', text: `대상 회원: ${target.nickname || '-'} (${target.username || '-'}) · 상태: ${statusLabel(target.status)}` }),
+            el('div', { className: 'mono', style: 'font-size:12px; color:var(--muted);', text: `가입 IP: ${target.signup_ip || '미기록'}   |   최근 IP: ${target.last_ip || '미기록'}${target.last_ip_at ? ' (' + fmtDate(target.last_ip_at) + ')' : ''}` }),
+          ])
+        );
+
+        if (sharedMatches.length > 0) {
+          const warnBox = el('div', { className: 'notice-banner error', style: 'margin:0; text-align:left;' });
+          warnBox.appendChild(
+            el('div', {
+              style: 'font-weight:700; margin-bottom:6px;',
+              text: `주의: 동일 IP 또는 기기(HWID)를 공유한 다른 회원 ${sharedMatches.length}건이 확인되었습니다. 억울한 차단을 막으려면 공용 IP 대신 문제가 된 기기(HWID)만 선택하거나 대상을 다시 확인하세요.`,
+            })
+          );
+          const list = el('ul', { style: 'margin:0; padding-left:18px; font-size:12px;' });
+          for (const m of sharedMatches) {
+            list.appendChild(
+              el('li', {
+                text: `${m.nickname} (${m.username}) · [${m.matchType === 'hwid' ? '기기 일치' : 'IP 일치'}: ${m.matchedValue}] · ${m.detail} · 현재상태: ${statusLabel(m.status)}`,
+              })
+            );
+          }
+          warnBox.appendChild(list);
+          wrap.appendChild(warnBox);
+        } else {
+          wrap.appendChild(
+            el('div', {
+              className: 'notice-banner info',
+              style: 'margin:0; text-align:left;',
+              text: '중복 확인 결과: 이 회원의 IP 및 기기(HWID)와 겹치는 다른 회원 계정이 발견되지 않았습니다.',
+            })
+          );
+        }
+
+        const selectedChecks = [];
+
+        const ipSection = el('div', { style: 'display:flex; flex-direction:column; gap:6px;' }, [
+          el('div', { style: 'font-weight:700; font-size:13px;', text: '1. IP 주소 선택 차단' }),
+        ]);
+        if (!ipCandidates.length) {
+          ipSection.appendChild(el('div', { style: 'font-size:12px; color:var(--muted);', text: '기록된 IP 주소가 없습니다.' }));
+        } else {
+          for (const cand of ipCandidates) {
+            const chk = el('input', { type: 'checkbox' });
+            if (cand.is_blacklisted) chk.disabled = true;
+            selectedChecks.push({ kind: 'ip', value: cand.value, checkbox: chk, alreadyBlocked: cand.is_blacklisted });
+            const badges = [`출처: ${cand.sources.join(', ')}`];
+            if (cand.shared_user_count > 0) badges.push(`다른 회원 ${cand.shared_user_count}명과 IP 공유`);
+            if (cand.is_blacklisted) badges.push(`이미 차단됨${cand.blacklist_reason ? ' (' + cand.blacklist_reason + ')' : ''}`);
+            ipSection.appendChild(
+              el('label', { className: 'checkbox-row', style: 'padding:6px 8px; border:1px solid var(--border); border-radius:6px;' }, [
+                chk,
+                el('div', {}, [
+                  el('span', { className: 'mono', style: 'font-weight:700;', text: cand.value }),
+                  el('div', { style: `font-size:11px; color:${cand.shared_user_count > 0 ? '#fbbf24' : 'var(--muted)'};`, text: badges.join(' · ') }),
+                ]),
+              ])
+            );
+          }
+        }
+        wrap.appendChild(ipSection);
+
+        const devSection = el('div', { style: 'display:flex; flex-direction:column; gap:6px;' }, [
+          el('div', { style: 'font-weight:700; font-size:13px;', text: '2. 접속 기기(HWID · 최대 2대 수집) 선택 차단' }),
+        ]);
+        if (!devices.length) {
+          devSection.appendChild(
+            el('div', { style: 'font-size:12px; color:var(--muted);', text: '아직 PC 프로그램(보급형/고급형)에서 수집된 기기 HWID가 없습니다.' })
+          );
+        } else {
+          for (const d of devices) {
+            const chk = el('input', { type: 'checkbox' });
+            if (d.is_blacklisted) chk.disabled = true;
+            selectedChecks.push({ kind: 'hwid', value: d.hwid, checkbox: chk, alreadyBlocked: d.is_blacklisted });
+            const infoParts = [
+              d.device_label ? `기기명: ${d.device_label}` : '기기명 미상',
+              `최근 IP: ${d.last_ip || '-'}`,
+              `최초: ${fmtDate(d.first_seen_at)} / 최근: ${fmtDate(d.last_seen_at)}`,
+            ];
+            if (d.shared_user_count > 0) infoParts.push(`주의: 다른 회원 ${d.shared_user_count}명과 HWID 일치`);
+            if (d.is_blacklisted) infoParts.push(`이미 차단됨${d.blacklist_reason ? ' (' + d.blacklist_reason + ')' : ''}`);
+            devSection.appendChild(
+              el('label', { className: 'checkbox-row', style: 'padding:6px 8px; border:1px solid var(--border); border-radius:6px;' }, [
+                chk,
+                el('div', {}, [
+                  el('span', { className: 'mono', style: 'font-weight:700;', text: d.hwid }),
+                  el('div', { style: `font-size:11px; color:${d.shared_user_count > 0 ? '#f87171' : 'var(--muted)'};`, text: infoParts.join(' · ') }),
+                ]),
+              ])
+            );
+          }
+        }
+        wrap.appendChild(devSection);
+
+        const blockAccountChk = el('input', { type: 'checkbox', checked: target.status !== 'blocked' ? 'true' : undefined });
+        if (target.status !== 'blocked') blockAccountChk.checked = true;
+        wrap.appendChild(
+          el('label', { className: 'checkbox-row' }, [
+            blockAccountChk,
+            el('span', { text: '선택한 회원 계정도 함께 이용 정지(blocked) 상태로 전환 및 세션 강제 종료' }),
+          ])
+        );
+
+        const reasonInput = el('input', {
+          className: 'input',
+          type: 'text',
+          maxlength: '200',
+          placeholder: '차단 사유 입력 (예: 비인가 공유/악성 행위 등)',
+          value: target.admin_note || '',
+        });
+        wrap.appendChild(el('div', { className: 'field', style: 'margin:0;' }, [el('label', { text: '차단 사유' }), reasonInput]));
+
+        const submitBtn = el('button', {
+          type: 'button',
+          className: 'btn btn-danger btn-sm',
+          text: '확인 후 블랙리스트 등록',
+          onClick: async () => {
+            const entries = selectedChecks
+              .filter((item) => !item.alreadyBlocked && item.checkbox.checked)
+              .map((item) => ({ kind: item.kind, value: item.value }));
+            const alsoBlockUser = Boolean(blockAccountChk.checked);
+            if (!entries.length && !alsoBlockUser) {
+              showBanner('globalAlert', '차단할 IP/기기 또는 계정 정지 옵션을 하나 이상 선택해 주세요.', 'error');
+              return;
+            }
+            submitBtn.disabled = true;
+            try {
+              const res = await apiFetch('/api/admin/blacklist', {
+                method: 'POST',
+                body: JSON.stringify({
+                  entries,
+                  reason: reasonInput.value.trim(),
+                  target_user_id: target.id,
+                  also_block_user: alsoBlockUser,
+                }),
+              });
+              closeModal();
+              showBanner(
+                'globalAlert',
+                `블랙리스트 ${res.addedCount || 0}건 등록${res.blockedUser ? ' 및 계정 이용 정지' : ''}가 완료되었습니다.`,
+                'success'
+              );
+              await Promise.all([loadAdminPanel(), loadAdminBlacklist()]);
+            } catch (err) {
+              showBanner('globalAlert', err.message, 'error');
+            } finally {
+              submitBtn.disabled = false;
+            }
+          },
+        });
+
+        wrap.appendChild(
+          el('div', { className: 'modal-foot' }, [
+            el('button', { type: 'button', className: 'btn btn-secondary btn-sm', text: '닫기', onClick: closeModal }),
+            submitBtn,
+          ])
+        );
+
+        openModal(`IP · 기기(HWID) 확인 및 블랙리스트 결정 — ${target.nickname || '회원'}`, wrap, true);
       } catch (err) {
         showBanner('globalAlert', err.message, 'error');
       }
@@ -6963,7 +7265,7 @@
       const tbody = $('#adminUsersBody');
       tbody.innerHTML = '';
       if (!cachedAdminUsers.length) {
-        tbody.appendChild(el('tr', {}, el('td', { colspan: '8', className: 'empty-state', text: '회원이 없습니다.' })));
+        tbody.appendChild(el('tr', {}, el('td', { colspan: '9', className: 'empty-state', text: '회원이 없습니다.' })));
         return;
       }
 
@@ -7015,6 +7317,38 @@
           el('div', { style: 'font-size:11px; color:var(--muted); margin-top:2px;', text: memoExtras.join(' · ') }),
         ]);
 
+        const secLines = [
+          el('div', {
+            className: 'mono',
+            style: `font-size:11px; color:${u.signup_ip_blacklisted ? '#f87171' : 'var(--text)'};`,
+            text: `가입: ${u.signup_ip || '-'}${u.signup_ip_blacklisted ? ' [차단]' : ''}`,
+          }),
+          el('div', {
+            className: 'mono',
+            style: `font-size:11px; color:${u.last_ip_blacklisted ? '#f87171' : 'var(--muted)'};`,
+            title: u.last_ip_at ? `최근 IP 갱신: ${fmtDate(u.last_ip_at)}` : '',
+            text: `최근: ${u.last_ip || '-'}${u.last_ip_blacklisted ? ' [차단]' : ''}`,
+          }),
+        ];
+        const devs = Array.isArray(u.devices) ? u.devices : [];
+        if (devs.length > 0) {
+          for (let idx = 0; idx < devs.length; idx++) {
+            const d = devs[idx];
+            const hShort = String(d.hwid || '').length > 16 ? `${String(d.hwid).slice(0, 14)}…` : (d.hwid || '-');
+            secLines.push(
+              el('div', {
+                className: 'mono',
+                style: `font-size:11px; color:${d.is_blacklisted ? '#f87171' : '#93c5fd'};`,
+                title: `HWID: ${d.hwid}\n기기명: ${d.device_label || '-'}\nIP: ${d.last_ip || '-'}\n최근: ${fmtDate(d.last_seen_at)}`,
+                text: `PC${idx + 1}: ${hShort}${d.is_blacklisted ? ' [차단]' : ''}`,
+              })
+            );
+          }
+        } else {
+          secLines.push(el('div', { style: 'font-size:11px; color:var(--muted);', text: 'PC 기기 미수집' }));
+        }
+        const securityCell = el('div', { style: 'min-width:155px; display:flex; flex-direction:column; gap:2px;' }, secLines);
+
         const actionBtns = [];
         if (u.role !== 'master') {
           if (u.status === 'pending') {
@@ -7052,6 +7386,13 @@
             );
           }
           actionBtns.push(
+            el('button', {
+              type: 'button',
+              className: 'btn btn-secondary btn-sm',
+              text: '블랙/기기',
+              title: '가입 IP · 최근 IP · 기기(HWID) 확인 후 블랙리스트 결정',
+              onClick: () => openUserSecurityBlacklistModal(u.id),
+            }),
             el('button', {
               type: 'button',
               className: 'btn btn-secondary btn-sm',
@@ -7097,6 +7438,7 @@
                 : el('div', { className: 'inline-actions' }, [createBoneHelmetIcon(u.points, 20, true), ptsInput, ptsSaveBtn])
             ),
             el('td', {}, memoNode),
+            el('td', {}, securityCell),
             el('td', {}, u.role === 'master' ? el('span', { text: '-' }) : noteInput),
             el('td', { className: 'num-col', text: `${u.post_count} / ${u.comment_count} / ${u.record_count}` }),
             el('td', { text: fmtDate(u.created_at) }),

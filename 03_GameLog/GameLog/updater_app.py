@@ -27,6 +27,7 @@ import threading
 import time
 import traceback
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -136,7 +137,14 @@ def _is_protected_rel(rel: Path) -> bool:
     return False
 
 
-def _download_with_sha256(url: str, dest: Path, token: str, on_progress=None) -> str:
+def _download_with_sha256(
+    url: str,
+    dest: Path,
+    token: str,
+    on_progress=None,
+    hwid: str = "",
+    device_label: str = "",
+) -> str:
     headers = {
         "User-Agent": "LinUpdater/1.0",
         "Accept": "application/zip, application/octet-stream, */*",
@@ -144,6 +152,10 @@ def _download_with_sha256(url: str, dest: Path, token: str, on_progress=None) ->
     if token:
         headers["X-Upload-Token"] = token
         headers["Authorization"] = f"Bearer {token}"
+    if hwid:
+        headers["X-Device-Hwid"] = str(hwid).strip()[:80]
+    if device_label:
+        headers["X-Device-Label"] = urllib.parse.quote(str(device_label).strip()[:48], safe=" -_.()")
 
     req = urllib.request.Request(url, headers=headers, method="GET")
     hasher = hashlib.sha256()
@@ -306,7 +318,14 @@ def perform_update(args: argparse.Namespace, on_progress=None) -> None:
     try:
         if on_progress:
             on_progress("업데이트 서버에 연결 중...", 8.0)
-        actual_sha = _download_with_sha256(args.download_url, zip_path, args.token or "", on_progress=on_progress)
+        actual_sha = _download_with_sha256(
+            args.download_url,
+            zip_path,
+            args.token or "",
+            on_progress=on_progress,
+            hwid=getattr(args, "hwid", "") or "",
+            device_label=getattr(args, "device_label", "") or "",
+        )
         if on_progress:
             on_progress("파일 무결성(SHA-256) 검사 중...", 66.0)
         if actual_sha != expected_sha:
@@ -440,6 +459,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--download-url", required=True)
     p.add_argument("--sha256", required=True)
     p.add_argument("--token", default="")
+    p.add_argument("--hwid", default="")
+    p.add_argument("--device-label", default="")
     p.add_argument("--headless", action="store_true")
     return p.parse_args(argv)
 

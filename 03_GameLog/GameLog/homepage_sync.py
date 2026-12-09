@@ -298,15 +298,21 @@ class HomepageSyncService:
         self._last_sub_server_failed = 0
         url = f"{self.get_homepage_url()}{path}"
         data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {token}",
+            "User-Agent": "LinStandard/1.0",
+        }
+        try:
+            from update_client import get_device_headers
+            headers.update(get_device_headers())
+        except Exception:
+            pass
         req = urllib.request.Request(
             url,
             data=data,
             method="POST",
-            headers={
-                "Content-Type": "application/json",
-                "Authorization": f"Bearer {token}",
-                "User-Agent": "LinStandard/1.0",
-            },
+            headers=headers,
         )
         try:
             with urllib.request.urlopen(req, timeout=25) as r:
