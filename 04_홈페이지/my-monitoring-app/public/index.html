@@ -1288,29 +1288,6 @@
             </div>
           </div>
         </div>
-
-        <details class="panel" style="margin-top: 14px;">
-          <summary style="cursor: pointer; font-weight: 700; font-size: 15px;">🔑 PC 통합 프로그램 연동 토큰 · 전송 규격 설정</summary>
-          <div style="margin-top: 12px;">
-            <div class="section-head" style="margin-bottom: 10px;">
-              <div>
-                <h3 style="margin: 0; font-size: 16px;">PC 통합 프로그램 연동 토큰</h3>
-                <p class="section-sub">GameLog + LinMonitor 통합 런처에서 이 토큰을 입력하면 연동된 계정(최대 6계정) 요약이 자동 동기화됩니다.</p>
-              </div>
-              <div class="inline-actions">
-                <button id="toggleTokenBtn" class="btn btn-secondary btn-sm" type="button">토큰 보기</button>
-                <button id="copyTokenBtn" class="btn btn-secondary btn-sm" type="button">토큰 복사</button>
-                <button id="copyAiPromptBtn" class="btn btn-secondary btn-sm" type="button">AI 연동 지시문 복사</button>
-                <button id="rotateTokenBtn" class="btn btn-danger btn-sm" type="button">재발급</button>
-              </div>
-            </div>
-            <div class="mono" id="uploadTokenValue" style="font-size: 13px; color: var(--accent-text); overflow-wrap: anywhere;"></div>
-            <details style="margin-top: 12px;">
-              <summary style="cursor: pointer; font-size: 13px; color: var(--muted);">PC 클라이언트 다계정 일괄 전송 규격 보기 (POST /api/ingest)</summary>
-              <pre id="ingestExample" class="code-block"></pre>
-            </details>
-          </div>
-        </details>
       </section>
 
       <!-- Phase 2: Analysis View -->
@@ -1900,7 +1877,7 @@
           <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:12px;">
             <div>
               <h3 style="margin:0; font-size:16px;">프로그램 다운로드</h3>
-              <p class="section-sub" style="margin:4px 0 0;">로그인된 단원만 다운로드할 수 있습니다. 설치 후 마이페이지의 업로드 토큰을 입력하면 자동 업데이트가 연동됩니다.</p>
+              <p class="section-sub" style="margin:4px 0 0;">로그인된 단원만 다운로드할 수 있습니다. 설치 후 아래의 연동 토큰을 입력하면 자동 업데이트와 기록 동기화가 연동됩니다.</p>
             </div>
           </div>
           <div id="downloadR2Notice" class="notice-banner info hidden" style="margin-bottom:12px;"></div>
@@ -1911,6 +1888,29 @@
             Windows에서 "Windows의 PC 보호" 창이 표시되면 <strong>[추가 정보] → [실행]</strong>을 눌러 설치를 진행해 주세요.
           </div>
         </div>
+
+        <details class="panel" style="margin-top: 16px;" open>
+          <summary style="cursor: pointer; font-weight: 700; font-size: 15px;">🔑 PC 통합 프로그램 연동 토큰 · 전송 규격 설정</summary>
+          <div style="margin-top: 12px;">
+            <div class="section-head" style="margin-bottom: 10px;">
+              <div>
+                <h3 style="margin: 0; font-size: 16px;">PC 통합 프로그램 연동 토큰</h3>
+                <p class="section-sub">GameLog + LinMonitor 통합 런처에서 이 토큰을 입력하면 연동된 계정(최대 6계정) 요약 및 자동 업데이트가 연동됩니다.</p>
+              </div>
+              <div class="inline-actions">
+                <button id="toggleTokenBtn" class="btn btn-secondary btn-sm" type="button">토큰 보기</button>
+                <button id="copyTokenBtn" class="btn btn-secondary btn-sm" type="button">토큰 복사</button>
+                <button id="copyAiPromptBtn" class="btn btn-secondary btn-sm" type="button">AI 연동 지시문 복사</button>
+                <button id="rotateTokenBtn" class="btn btn-danger btn-sm" type="button">재발급</button>
+              </div>
+            </div>
+            <div class="mono" id="uploadTokenValue" style="font-size: 13px; color: var(--accent-text); overflow-wrap: anywhere;"></div>
+            <details style="margin-top: 12px;">
+              <summary style="cursor: pointer; font-size: 13px; color: var(--muted);">PC 클라이언트 다계정 일괄 전송 규격 보기 (POST /api/ingest)</summary>
+              <pre id="ingestExample" class="code-block"></pre>
+            </details>
+          </div>
+        </details>
 
         <div class="panel" style="margin-top: 16px;">
           <div style="margin-bottom:12px;">
@@ -4908,14 +4908,18 @@
     }
 
     function renderTokenUI() {
+      const valEl = $('#uploadTokenValue');
+      const toggleEl = $('#toggleTokenBtn');
+      const exEl = $('#ingestExample');
+      if (!valEl || !toggleEl || !exEl) return;
       const tok = currentUser?.upload_token || '';
-      $('#uploadTokenValue').textContent = tokenRevealed
+      valEl.textContent = tokenRevealed
         ? tok
         : tok
           ? `${tok.slice(0, 8)}••••••••••••••••${tok.slice(-6)}`
           : '-';
-      $('#toggleTokenBtn').textContent = tokenRevealed ? '토큰 숨기기' : '토큰 보기';
-      $('#ingestExample').textContent = JSON.stringify(buildIngestExampleObj(), null, 2);
+      toggleEl.textContent = tokenRevealed ? '토큰 숨기기' : '토큰 보기';
+      exEl.textContent = JSON.stringify(buildIngestExampleObj(), null, 2);
     }
 
     $('#toggleTokenBtn').addEventListener('click', () => {
@@ -7215,6 +7219,7 @@
     }
 
     async function loadDownloadsView() {
+      renderTokenUI();
       const grid = document.getElementById('downloadAppsGrid');
       const notice = document.getElementById('downloadR2Notice');
       if (!grid) return;

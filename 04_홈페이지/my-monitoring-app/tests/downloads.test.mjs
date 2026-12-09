@@ -253,11 +253,18 @@ test('회원 전용 다운 탭 API: R2 Setup.exe 자동 감지, 인증 프록시
   sqlite.close();
 });
 
-test('홈페이지 HTML에 다운 탭 및 스킨(제작중...) 서브섹션이 포함되어 있다', () => {
+test('홈페이지 HTML에 다운 탭, 연동 토큰 패널 및 스킨(제작중...) 서브섹션이 포함되어 있다', () => {
   const html = fs.readFileSync(indexHtmlPath, 'utf8');
   assert.match(html, /data-view="down">다운<\/button>/);
   assert.match(html, /id="downView"/);
   assert.match(html, /id="downloadAppsGrid"/);
   assert.match(html, /<h3[^>]*>스킨<\/h3>/);
   assert.match(html, /제작중\.\.\./);
+
+  const recordsSlice = html.slice(html.indexOf('id="recordsView"'), html.indexOf('id="analysisView"'));
+  assert.doesNotMatch(recordsSlice, /id="uploadTokenValue"|PC 통합 프로그램 연동 토큰 · 전송 규격 설정/);
+
+  const downSlice = html.slice(html.indexOf('id="downView"'));
+  assert.match(downSlice, /PC 통합 프로그램 연동 토큰 · 전송 규격 설정/);
+  assert.match(downSlice, /id="uploadTokenValue"/);
 });
