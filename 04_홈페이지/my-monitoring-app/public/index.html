@@ -4135,7 +4135,7 @@
               </div>
               <div style="font-size:12px;color:var(--muted);margin-top:5px">
                 ${escHtml(r.server_name || '서버 미지정')} · ${escHtml(r.account_label || '계정1')}
-                ${ageDays != null ? ` · 생성 D+${ageDays}일 (${escHtml(r.character_created_at)})` : ''}
+                ${!isOtherPublic && !hidePrivateIdentity && ageDays != null ? ` · 생성 D+${ageDays}일 (${escHtml(r.character_created_at)})` : ''}
                 ${!isOtherPublic && r.login_time ? ` · 로그인 ${escHtml(fmtDate(r.login_time))}` : ''}
                 ${!isOtherPublic && r.logout_time ? ` · 로그아웃 ${escHtml(fmtDate(r.logout_time))}` : ''}
               </div>
@@ -4310,7 +4310,7 @@
           </div>
           ${cardsHtml}
           ${canSeePrivate ? '<div id="characterEquipHistory" style="margin-top:16px"><div class="empty-state" style="padding:14px 0">장비 변경 이력을 불러오는 중...</div></div>' : ''}
-          ${buildCompactAdenaDistHtml()}
+          ${!isOtherPublic && !hidePrivateIdentity ? buildCompactAdenaDistHtml() : ''}
         `;
 
         // 장비 이력은 현재 캐릭터의 계정·서버·닉네임 조합으로만 조회한다.

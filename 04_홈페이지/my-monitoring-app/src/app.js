@@ -100,14 +100,6 @@ function maskUsernameFirstTwo(username) {
   return `${chars.slice(0, 2).join('')}${'*'.repeat(Math.max(2, chars.length - 2))}`;
 }
 
-function maskCharacterNameFirstOne(name) {
-  const s = String(name || '').trim();
-  if (!s) return '';
-  const chars = Array.from(s);
-  if (chars.length <= 1) return chars[0];
-  return `${chars[0]}${'*'.repeat(chars.length - 1)}`;
-}
-
 function formatMemberAccountCharLabel(nickname, accountLabel) {
   const nick = String(nickname || '').trim() || '단원';
   const acct = String(accountLabel || '계정1').trim() || '계정1';
@@ -5587,15 +5579,16 @@ export function createApiRouter() {
         level: ch?.level ?? null,
         exp_total: ch?.exp_total ?? null,
         exp_percent: ch?.exp_percent ?? null,
-        inven_adena: ch?.inven_adena ?? null,
-        warehouse_adena: ch?.warehouse_adena ?? null,
-        total_adena: ch?.total_adena ?? null,
-        adena_distribution: adenaDist,
+        inven_adena: canSeeFull ? (ch?.inven_adena ?? null) : null,
+        warehouse_adena: canSeeFull ? (ch?.warehouse_adena ?? null) : null,
+        total_adena: canSeeFull ? (ch?.total_adena ?? null) : null,
+        adena_distribution: canSeeFull ? adenaDist : null,
         equip_enhance_sum: wornEnhanceSum,
         equip_snapshot: canSeeFull
           ? stripIconsFromJsonString(ch?.equip_snapshot || '')
           : sanitizeEquipSnapshotForViewer(ch?.equip_snapshot || '', ownerCharSet, allGuildCharNames),
         ...calculateCharacterAssetValuation(ch || {}, priceMap),
+        ...(canSeeFull ? {} : { item_breakdown: [] }),
         equip_item_count: countEquipmentItems(ch?.equip_snapshot || ''),
         wallet_score: walletScore,
         wallet_event_count: walletEventCount,
@@ -5608,7 +5601,7 @@ export function createApiRouter() {
         today_surge_adena_score: surgeAdenaPts,
         today_surge_score: todaySurgeScore,
         character_class: ch?.character_class || '',
-        character_created_at: ch?.character_created_at || '',
+        character_created_at: canSeeFull ? (ch?.character_created_at || '') : '',
         is_online: ch?.is_online ?? null,
         login_time: canSeeFull ? (ch?.login_time || '') : '',
         logout_time: canSeeFull ? (ch?.logout_time || '') : '',
@@ -7412,6 +7405,8 @@ export function createApiRouter() {
           ? (canSeeFull ? r.character_name : formatMemberAccountCharLabel(r.nickname, r.account_label))
           : r.character_name,
         character_name_masked: Boolean(r.character_name && !canSeeFull),
+        character_created_at: canSeeFull ? r.character_created_at : '',
+        total_adena: canSeeFull ? r.total_adena : null,
         hunt_location: canSeeFull ? r.hunt_location : null,
         current_location: canSeeFull ? r.current_location : '',
         equip_snapshot: canSeeFull

@@ -166,20 +166,20 @@ test('일반 유저에게는 타인 캐릭터명을 단원명+계정 표기로 �
     `INSERT INTO character_records (
        user_id, character_id, character_name, account_label, is_main, server_name,
        level, exp_total, exp_percent, inven_adena, warehouse_adena, total_adena,
-       hunt_location, current_location, login_time, logout_time,
+       hunt_location, current_location, login_time, logout_time, character_created_at,
        equip_snapshot, equip_enhance_sum, is_hidden, updated_at
-     ) VALUES (?, ?, ?, ?, 1, '데포로쥬', ?, ?, 50.0, 1000, 2000, 3000, ?, ?, ?, ?, ?, ?, 0, datetime('now'))`
+     ) VALUES (?, ?, ?, ?, 1, '데포로쥬', ?, ?, 50.0, 1000, 2000, 3000, ?, ?, ?, ?, ?, ?, ?, 0, datetime('now'))`
   );
-  const idM = Number(insertChar.run(masterId, 'cid_m', '단장본캐', '계정1', 60, 900000, '용의 계곡', '용의 계곡', '2026-12-09T08:00:00Z', '2026-12-09T02:00:00Z', '[]', 30).lastInsertRowid);
-  const idA = Number(insertChar.run(userAId, 'cid_a', '내전사캐릭', '계정1', 55, 700000, '기란 감옥', '기란 감옥', '2026-12-09T08:10:00Z', '2026-12-09T01:00:00Z', JSON.stringify([{ name: '+6 내전사캐릭의 일본도' }]), 20).lastInsertRowid);
-  const idB = Number(insertChar.run(userBId, 'cid_b', '홍길동', '계정1', 52, 500000, '엘모어 격전지', '엘모어 격전지', '2026-12-09T08:52:00Z', '2026-12-09T02:25:00Z', equipB, 15).lastInsertRowid);
+  const idM = Number(insertChar.run(masterId, 'cid_m', '단장본캐', '계정1', 60, 900000, '용의 계곡', '용의 계곡', '2026-12-09T08:00:00Z', '2026-12-09T02:00:00Z', '2026-04-01', '[]', 30).lastInsertRowid);
+  const idA = Number(insertChar.run(userAId, 'cid_a', '내전사캐릭', '계정1', 55, 700000, '기란 감옥', '기란 감옥', '2026-12-09T08:10:00Z', '2026-12-09T01:00:00Z', '2026-04-02', JSON.stringify([{ name: '+6 내전사캐릭의 일본도' }]), 20).lastInsertRowid);
+  const idB = Number(insertChar.run(userBId, 'cid_b', '홍길동', '계정1', 52, 500000, '엘모어 격전지', '엘모어 격전지', '2026-12-09T08:52:00Z', '2026-12-09T02:25:00Z', '2026-04-05', equipB, 15).lastInsertRowid);
   sqlite.prepare(
     `INSERT INTO character_records (
        user_id, character_id, character_name, account_label, is_main, server_name,
        level, exp_total, exp_percent, inven_adena, warehouse_adena, total_adena,
-       hunt_location, current_location, login_time, logout_time,
+       hunt_location, current_location, login_time, logout_time, character_created_at,
        equip_enhance_sum, is_hidden, updated_at
-     ) VALUES (?, ?, ?, ?, 1, '데포로쥬', 48, 300000, 10.0, 500, 500, 1000, '화룡의 둥지', '화룡의 둥지', '2026-12-09T07:00:00Z', '2026-12-09T03:00:00Z', 10, 0, datetime('now'))`
+     ) VALUES (?, ?, ?, ?, 1, '데포로쥬', 48, 300000, 10.0, 500, 500, 1000, '화룡의 둥지', '화룡의 둥지', '2026-12-09T07:00:00Z', '2026-12-09T03:00:00Z', '2026-04-06', 10, 0, datetime('now'))`
   ).run(userBId, 'cid_b2', '기사', '계정2');
 
   // 1) 일반 유저(user_a)가 /api/rankings 조회
@@ -200,9 +200,11 @@ test('일반 유저에게는 타인 캐릭터명을 단원명+계정 표기로 �
   assert.equal(ownRowA.character_name, '내전사캐릭');
   assert.equal(ownRowA.character_name_masked, false);
   assert.equal(ownRowA.character_id, 'cid_a');
+  assert.equal(ownRowA.character_created_at, '2026-04-02');
+  assert.equal(ownRowA.total_adena, 3000);
   assert.equal(ownRowA.adena_distribution.acc1_name, '내전사캐릭');
 
-  // 타인(마스터, 유저B)은 '단원명 계정1/2' 표기 + 위치/로그인/로그아웃 제거
+  // 타인(마스터, 유저B)은 '단원명 계정1/2' 표기 + 위치/로그인/로그아웃/생성일/아데나/상세아이템분해 제거
   assert.equal(masterRowForA.character_name, '서커스단장 계정1');
   assert.equal(masterRowForA.character_name_masked, true);
   assert.equal(masterRowForA.character_id, '');
@@ -210,13 +212,19 @@ test('일반 유저에게는 타인 캐릭터명을 단원명+계정 표기로 �
   assert.equal(masterRowForA.current_location, '');
   assert.equal(masterRowForA.login_time, '');
   assert.equal(masterRowForA.logout_time, '');
-  assert.equal(masterRowForA.adena_distribution.acc1_name, '서커스단장 계정1');
+  assert.equal(masterRowForA.character_created_at, '');
+  assert.equal(masterRowForA.inven_adena, null);
+  assert.equal(masterRowForA.warehouse_adena, null);
+  assert.equal(masterRowForA.total_adena, null);
+  assert.equal(masterRowForA.adena_distribution, null);
 
   const bNamesForA = bRowsForA.map((x) => x.character_name).sort();
   assert.deepEqual(bNamesForA, ['유저비 계정1', '유저비 계정2']);
   const bRow1ForA = bRowsForA.find((x) => x.account_label === '계정1');
-  assert.equal(bRow1ForA.adena_distribution.acc1_name, '유저비 계정1');
-  assert.equal(bRow1ForA.adena_distribution.acc2_name, '유저비 계정2');
+  assert.equal(bRow1ForA.adena_distribution, null);
+  assert.equal(bRow1ForA.total_adena, null);
+  assert.equal(bRow1ForA.character_created_at, '');
+  assert.deepEqual(bRow1ForA.item_breakdown, []);
   assert.equal(bRow1ForA.hunt_location, null);
   assert.equal(bRow1ForA.current_location, '');
   assert.equal(bRow1ForA.login_time, '');
@@ -232,7 +240,7 @@ test('일반 유저에게는 타인 캐릭터명을 단원명+계정 표기로 �
     '사냥꾼의 활',
   ]);
 
-  // 2) 마스터가 /api/rankings 조회 -> 전체 캐릭터명 및 장비명 원본 노출
+  // 2) 마스터가 /api/rankings 조회 -> 전체 캐릭터명, 생성일, 아데나 분포, 장비명 원본 노출
   const rankM = await reqJson(app, 'GET', '/api/rankings?sort=level', {
     headers: { Authorization: `Bearer ${masterToken}` },
   });
@@ -243,10 +251,12 @@ test('일반 유저에게는 타인 캐릭터명을 단원명+계정 표기로 �
   assert.ok(allMasterNames.includes('홍길동'));
   assert.ok(allMasterNames.includes('기사'));
   const bRowForMaster = rankM.data.entries.find((x) => x.character_name === '홍길동');
+  assert.equal(bRowForMaster.character_created_at, '2026-04-05');
+  assert.equal(bRowForMaster.adena_distribution.acc1_name, '홍길동');
   const parsedEquipBForMaster = JSON.parse(bRowForMaster.equip_snapshot).map((it) => it.name);
   assert.equal(parsedEquipBForMaster[0], '+6 홍길동의 사냥꾼의 활');
 
-  // 3) /api/compare: 일반 유저는 본인만 원본, 타인은 단원명+계정 + 장비 닉네임 제거 + 위치 제거; 마스터는 원본
+  // 3) /api/compare: 일반 유저는 본인만 원본, 타인은 단원명+계정 + 장비 닉네임/위치/생성일/아데나 제거; 마스터는 원본
   const cmpA = await reqJson(app, 'GET', `/api/compare?ids=${idM},${idA},${idB}`, {
     headers: { Authorization: `Bearer ${tokenA}` },
   });
@@ -255,6 +265,8 @@ test('일반 유저에게는 타인 캐릭터명을 단원명+계정 표기로 �
   assert.equal(cmpMapA.get(idA).character_name, '내전사캐릭');
   assert.equal(cmpMapA.get(idM).character_name, '서커스단장 계정1');
   assert.equal(cmpMapA.get(idB).character_name, '유저비 계정1');
+  assert.equal(cmpMapA.get(idB).character_created_at, '');
+  assert.equal(cmpMapA.get(idB).total_adena, null);
   assert.equal(cmpMapA.get(idB).hunt_location, null);
   assert.equal(cmpMapA.get(idB).current_location, '');
   assert.deepEqual(
@@ -293,12 +305,14 @@ test('일반 유저에게는 타인 캐릭터명을 단원명+계정 표기로 �
   sqlite.close();
 });
 
-test('프론트엔드 단원랭킹·상세프로필·나 vs 전투 UI는 위치·로그인/로그아웃을 숨기고 단원명+계정 표기 및 장비 닉네임 제거를 적용한다', () => {
+test('프론트엔드 단원랭킹·상세프로필·나 vs 전투 UI는 위치·로그인/로그아웃·생성일·아데나분포를 숨기고 단원명+계정 표기 및 장비 닉네임 제거를 적용한다', () => {
   assert.match(html, /el\('th', \{ text: '서버' \}\)/);
   assert.doesNotMatch(html, /el\('th', \{ text: '서버 · 위치' \}\)/);
   assert.match(html, /const locLabel = e\.server_name \|\| '-';/);
   assert.match(html, /!isOtherPublic && r\.login_time/);
   assert.match(html, /!isOtherPublic && r\.logout_time/);
+  assert.match(html, /!isOtherPublic && !hidePrivateIdentity && ageDays != null/);
+  assert.match(html, /!isOtherPublic && !hidePrivateIdentity \? buildCompactAdenaDistHtml\(\) : ''/);
   assert.match(html, /function formatMemberAccountCharLabel\(/);
   assert.match(html, /function stripCrafterNamePrefix\(/);
   assert.match(html, /hidePrivateIdentity \? stripCrafterNamePrefix\(it\.name, r\) : it\.name/);
