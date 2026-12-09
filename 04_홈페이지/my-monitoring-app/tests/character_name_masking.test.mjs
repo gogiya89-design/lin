@@ -165,10 +165,10 @@ test('일반 유저에게는 타인 캐릭터명을 단원명+계정 표기로 �
   const insertChar = sqlite.prepare(
     `INSERT INTO character_records (
        user_id, character_id, character_name, account_label, is_main, server_name,
-       level, exp_total, exp_percent, inven_adena, warehouse_adena, total_adena,
+       level, exp_total, exp_percent, inven_adena, warehouse_adena, total_adena, today_adena_gain,
        hunt_location, current_location, login_time, logout_time, character_created_at,
        equip_snapshot, equip_enhance_sum, is_hidden, updated_at
-     ) VALUES (?, ?, ?, ?, 1, '데포로쥬', ?, ?, 50.0, 1000, 2000, 3000, ?, ?, ?, ?, ?, ?, ?, 0, datetime('now'))`
+     ) VALUES (?, ?, ?, ?, 1, '데포로쥬', ?, ?, 50.0, 1000, 2000, 3000, 500000, ?, ?, ?, ?, ?, ?, ?, 0, datetime('now'))`
   );
   const idM = Number(insertChar.run(masterId, 'cid_m', '단장본캐', '계정1', 60, 900000, '용의 계곡', '용의 계곡', '2026-12-09T08:00:00Z', '2026-12-09T02:00:00Z', '2026-04-01', '[]', 30).lastInsertRowid);
   const idA = Number(insertChar.run(userAId, 'cid_a', '내전사캐릭', '계정1', 55, 700000, '기란 감옥', '기란 감옥', '2026-12-09T08:10:00Z', '2026-12-09T01:00:00Z', '2026-04-02', JSON.stringify([{ name: '+6 내전사캐릭의 일본도' }]), 20).lastInsertRowid);
@@ -202,6 +202,7 @@ test('일반 유저에게는 타인 캐릭터명을 단원명+계정 표기로 �
   assert.equal(ownRowA.character_id, 'cid_a');
   assert.equal(ownRowA.character_created_at, '2026-04-02');
   assert.equal(ownRowA.total_adena, 3000);
+  assert.equal(ownRowA.today_adena_gain, 500000);
   assert.equal(ownRowA.adena_distribution.acc1_name, '내전사캐릭');
 
   // 타인(마스터, 유저B)은 '단원명 계정1/2' 표기 + 위치/로그인/로그아웃/생성일/아데나/상세아이템분해 제거
@@ -216,6 +217,7 @@ test('일반 유저에게는 타인 캐릭터명을 단원명+계정 표기로 �
   assert.equal(masterRowForA.inven_adena, null);
   assert.equal(masterRowForA.warehouse_adena, null);
   assert.equal(masterRowForA.total_adena, null);
+  assert.equal(masterRowForA.today_adena_gain, null);
   assert.equal(masterRowForA.adena_distribution, null);
 
   const bNamesForA = bRowsForA.map((x) => x.character_name).sort();
@@ -223,6 +225,7 @@ test('일반 유저에게는 타인 캐릭터명을 단원명+계정 표기로 �
   const bRow1ForA = bRowsForA.find((x) => x.account_label === '계정1');
   assert.equal(bRow1ForA.adena_distribution, null);
   assert.equal(bRow1ForA.total_adena, null);
+  assert.equal(bRow1ForA.today_adena_gain, null);
   assert.equal(bRow1ForA.character_created_at, '');
   assert.deepEqual(bRow1ForA.item_breakdown, []);
   assert.equal(bRow1ForA.hunt_location, null);
@@ -252,6 +255,7 @@ test('일반 유저에게는 타인 캐릭터명을 단원명+계정 표기로 �
   assert.ok(allMasterNames.includes('기사'));
   const bRowForMaster = rankM.data.entries.find((x) => x.character_name === '홍길동');
   assert.equal(bRowForMaster.character_created_at, '2026-04-05');
+  assert.equal(bRowForMaster.today_adena_gain, 500000);
   assert.equal(bRowForMaster.adena_distribution.acc1_name, '홍길동');
   const parsedEquipBForMaster = JSON.parse(bRowForMaster.equip_snapshot).map((it) => it.name);
   assert.equal(parsedEquipBForMaster[0], '+6 홍길동의 사냥꾼의 활');
@@ -263,10 +267,12 @@ test('일반 유저에게는 타인 캐릭터명을 단원명+계정 표기로 �
   assert.equal(cmpA.status, 200);
   const cmpMapA = new Map(cmpA.data.characters.map((c) => [c.id, c]));
   assert.equal(cmpMapA.get(idA).character_name, '내전사캐릭');
+  assert.equal(cmpMapA.get(idA).today_adena_gain, 500000);
   assert.equal(cmpMapA.get(idM).character_name, '서커스단장 계정1');
   assert.equal(cmpMapA.get(idB).character_name, '유저비 계정1');
   assert.equal(cmpMapA.get(idB).character_created_at, '');
   assert.equal(cmpMapA.get(idB).total_adena, null);
+  assert.equal(cmpMapA.get(idB).today_adena_gain, null);
   assert.equal(cmpMapA.get(idB).hunt_location, null);
   assert.equal(cmpMapA.get(idB).current_location, '');
   assert.deepEqual(
@@ -312,7 +318,9 @@ test('프론트엔드 단원랭킹·상세프로필·나 vs 전투 UI는 위치�
   assert.match(html, /!isOtherPublic && r\.login_time/);
   assert.match(html, /!isOtherPublic && r\.logout_time/);
   assert.match(html, /!isOtherPublic && !hidePrivateIdentity && ageDays != null/);
+  assert.match(html, /!isOtherPublic && !hidePrivateIdentity \? onBadge : ''/);
   assert.match(html, /!isOtherPublic && !hidePrivateIdentity \? buildCompactAdenaDistHtml\(\) : ''/);
+  assert.doesNotMatch(html, /fmtSignedNum\(e\.today_adena_gain\)\}\s*아데나/);
   assert.match(html, /function formatMemberAccountCharLabel\(/);
   assert.match(html, /function stripCrafterNamePrefix\(/);
   assert.match(html, /hidePrivateIdentity \? stripCrafterNamePrefix\(it\.name, r\) : it\.name/);

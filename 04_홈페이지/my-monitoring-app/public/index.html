@@ -4130,7 +4130,7 @@
                 ${r.guild_name ? `<span class="loc-pill" style="color:var(--accent-text)">[${escHtml(r.guild_name)}]</span>` : ''}
                 ${r.party_name && r.party_name !== r.guild_name ? `<span class="loc-pill">혈맹 ${escHtml(r.party_name)}</span>` : ''}
                 ${r.character_class ? `<span class="loc-pill">${escHtml(r.character_class)}${r.gender_name ? ` (${escHtml(r.gender_name)})` : ''}</span>` : ''}
-                ${onBadge}
+                ${!isOtherPublic && !hidePrivateIdentity ? onBadge : ''}
                 ${!isOtherPublic && !hidePrivateIdentity ? st.locBadgeHtml : ''}
               </div>
               <div style="font-size:12px;color:var(--muted);margin-top:5px">
@@ -4863,7 +4863,6 @@
         const lvLabel = e.level != null ? `Lv.${e.level} (${fmtPct(e.exp_percent)})` : '-';
         const growthParts = [];
         if (e.today_exp_percent != null) growthParts.push(fmtPct(e.today_exp_percent, true));
-        if (e.today_adena_gain != null) growthParts.push(`${fmtSignedNum(e.today_adena_gain)} 아데나`);
         const growthLabel = growthParts.join(' · ') || '-';
 
         if (rankSort === 'invites') {

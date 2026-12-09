@@ -5725,6 +5725,10 @@ export function createApiRouter() {
       });
     }
 
+    if (!isMaster) {
+      entries = entries.map((e) => (Number(e.user_id) === Number(user.id) ? e : { ...e, today_adena_gain: null }));
+    }
+
     return c.json({
       rankingPublic,
       maskedRecruiting: false,
@@ -7407,6 +7411,7 @@ export function createApiRouter() {
         character_name_masked: Boolean(r.character_name && !canSeeFull),
         character_created_at: canSeeFull ? r.character_created_at : '',
         total_adena: canSeeFull ? r.total_adena : null,
+        today_adena_gain: canSeeFull ? r.today_adena_gain : null,
         hunt_location: canSeeFull ? r.hunt_location : null,
         current_location: canSeeFull ? r.current_location : '',
         equip_snapshot: canSeeFull
