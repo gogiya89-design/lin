@@ -96,6 +96,7 @@ function createMockR2Bucket(entries = {}) {
         body: bytes,
       };
     },
+    _store: store,
   };
 }
 
@@ -111,7 +112,7 @@ function createTestServer(bucketEntries) {
     await next();
   });
   app.route('/api', createApiRouter());
-  return { app, sqlite };
+  return { app, sqlite, bucket, store: bucket._store };
 }
 
 async function reqJson(app, method, url, { body, headers = {}, ip = '198.51.100.1' } = {}) {
@@ -130,7 +131,7 @@ async function reqJson(app, method, url, { body, headers = {}, ip = '198.51.100.
 }
 
 test('회원 전용 다운 탭 API: R2 Setup.exe 자동 감지, 인증 프록시 다운로드, .zip 업데이트 격리 검증', async () => {
-  const { app, sqlite } = createTestServer({
+  const { app, sqlite, store } = createTestServer({
     'CircusStandard_Setup_v1.0.0.exe': Buffer.from('MZ-FAKE-INSTALLER-PAYLOAD'),
     'notes.txt': 'ignored-text',
   });
@@ -249,6 +250,29 @@ test('회원 전용 다운 탭 API: R2 Setup.exe 자동 감지, 인증 프록시
   });
   assert.equal(updCheck.status, 200);
   assert.equal(updCheck.data.hasRelease, false, '자동 업데이트 API는 .exe 설치형이 아닌 .zip만 반환해야 함');
+
+  // 6) R2에서 동일 파일명 삭제 후 새 크기로 재업로드하면 /api/downloads가 즉시 새 크기를 반영
+  store.delete('CircusStandard_Setup_v1.0.0.exe');
+  store.set('CircusStandard_Setup_v1.0.0.exe', Buffer.from('MZ-NEW-64MB-INSTALLER-PAYLOAD-UPDATED'));
+  const downAfterReplace = await reqJson(app, 'GET', '/api/downloads', {
+    ip: '203.0.113.20',
+    headers: { Authorization: `Bearer ${userToken}` },
+  });
+  assert.equal(downAfterReplace.status, 200);
+  assert.equal(
+    downAfterReplace.data.standard.installer.file_size,
+    Buffer.from('MZ-NEW-64MB-INSTALLER-PAYLOAD-UPDATED').byteLength
+  );
+
+  // 7) 더 높은 버전 파일이 R2에 올라가면 기존 v1.0.0 DB 등록이 있어도 최신 버전(v1.0.1)으로 자동 전환
+  store.set('CircusStandard_Setup_v1.0.1.exe', Buffer.from('MZ-V101-PAYLOAD'));
+  const downAfterBump = await reqJson(app, 'GET', '/api/downloads', {
+    ip: '203.0.113.20',
+    headers: { Authorization: `Bearer ${userToken}` },
+  });
+  assert.equal(downAfterBump.status, 200);
+  assert.equal(downAfterBump.data.standard.installer.version, '1.0.1');
+  assert.equal(downAfterBump.data.standard.installer.file_name, 'CircusStandard_Setup_v1.0.1.exe');
 
   sqlite.close();
 });

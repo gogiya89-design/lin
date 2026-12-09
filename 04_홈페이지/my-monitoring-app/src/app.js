@@ -6193,81 +6193,80 @@ export function createApiRouter() {
       .catch(() => ({ results: [] }));
     const rows = results || [];
 
+    let r2Objects = [];
+    const r2ByKey = new Map();
+    if (bucket && typeof bucket.list === 'function') {
+      try {
+        const listed = await bucket.list({ limit: 500 });
+        r2Objects = (listed?.objects || []).filter((obj) => isSafeR2DownloadKey(obj.key));
+        for (const obj of r2Objects) {
+          r2ByKey.set(obj.key, obj);
+        }
+      } catch (err) {
+        console.error('R2 list in /downloads failed:', err?.message || err);
+      }
+    }
+
     const pickDbItem = (product, ext) => {
-      const match = rows.find(
-        (r) =>
-          r.product === product &&
-          String(r.file_name || '').toLowerCase().endsWith(ext)
-      );
+      const candidates = rows
+        .filter((r) => r.product === product && String(r.file_name || '').toLowerCase().endsWith(ext))
+        .filter((r) => !r2Bound || r2ByKey.has(r.r2_key))
+        .sort((a, b) => compareSemverDesc(a.version, b.version) || Number(b.id) - Number(a.id));
+      const match = candidates[0];
       if (!match) return null;
+      const liveObj = r2ByKey.get(match.r2_key);
       return {
         source: 'release',
         id: Number(match.id),
         product: match.product,
         version: match.version,
         file_name: match.file_name,
-        file_size: Number(match.file_size || 0),
+        file_size: liveObj ? Number(liveObj.size || 0) : Number(match.file_size || 0),
         changelog: match.changelog || '',
-        created_at: match.created_at,
+        created_at: liveObj?.uploaded ? new Date(liveObj.uploaded).toISOString() : match.created_at,
         download_url: `/api/updates/download/${match.id}`,
       };
     };
 
-    const result = {
-      standard: {
-        installer: pickDbItem('standard', '.exe'),
-        archive: pickDbItem('standard', '.zip'),
-      },
-      advanced: {
-        installer: pickDbItem('advanced', '.exe'),
-        archive: pickDbItem('advanced', '.zip'),
-      },
+    const findR2Best = (prefixRegex, ext) => {
+      const matches = r2Objects
+        .filter((o) => {
+          const base = String(o.key).split('/').pop() || '';
+          return prefixRegex.test(base) && base.toLowerCase().endsWith(ext);
+        })
+        .map((o) => {
+          const base = String(o.key).split('/').pop() || o.key;
+          return {
+            source: 'r2',
+            key: o.key,
+            version: extractVersionFromName(base),
+            file_name: base,
+            file_size: Number(o.size || 0),
+            changelog: '',
+            created_at: o.uploaded ? new Date(o.uploaded).toISOString() : '',
+            download_url: `/api/downloads/r2?key=${encodeURIComponent(o.key)}`,
+          };
+        })
+        .sort((a, b) => compareSemverDesc(a.version, b.version) || String(b.created_at).localeCompare(String(a.created_at)));
+      return matches[0] || null;
     };
 
-    // DB에 아직 수동 등록하지 않았더라도 R2 버킷에 올라간 Setup.exe / ZIP을 자동 감지
-    if (bucket && typeof bucket.list === 'function') {
-      try {
-        const listed = await bucket.list({ limit: 100 });
-        const objects = (listed?.objects || []).filter((obj) => isSafeR2DownloadKey(obj.key));
-        const findR2Best = (prefixRegex, ext) => {
-          const matches = objects
-            .filter((o) => {
-              const base = String(o.key).split('/').pop() || '';
-              return prefixRegex.test(base) && base.toLowerCase().endsWith(ext);
-            })
-            .map((o) => {
-              const base = String(o.key).split('/').pop() || o.key;
-              return {
-                source: 'r2',
-                key: o.key,
-                version: extractVersionFromName(base),
-                file_name: base,
-                file_size: Number(o.size || 0),
-                changelog: '',
-                created_at: o.uploaded ? new Date(o.uploaded).toISOString() : '',
-                download_url: `/api/downloads/r2?key=${encodeURIComponent(o.key)}`,
-              };
-            })
-            .sort((a, b) => compareSemverDesc(a.version, b.version) || String(b.created_at).localeCompare(String(a.created_at)));
-          return matches[0] || null;
-        };
+    const pickLatest = (dbItem, r2Item) => {
+      if (!dbItem) return r2Item;
+      if (!r2Item) return dbItem;
+      return compareSemverDesc(r2Item.version, dbItem.version) < 0 ? r2Item : dbItem;
+    };
 
-        if (!result.standard.installer) {
-          result.standard.installer = findR2Best(/^CircusStandard_Setup/i, '.exe');
-        }
-        if (!result.standard.archive) {
-          result.standard.archive = findR2Best(/^CircusStandard(?!_Setup)/i, '.zip');
-        }
-        if (!result.advanced.installer) {
-          result.advanced.installer = findR2Best(/^LinMonitor.*Setup/i, '.exe');
-        }
-        if (!result.advanced.archive) {
-          result.advanced.archive = findR2Best(/^LinMonitor(?!.*Setup)/i, '.zip');
-        }
-      } catch (err) {
-        console.error('R2 list in /downloads failed:', err?.message || err);
-      }
-    }
+    const result = {
+      standard: {
+        installer: pickLatest(pickDbItem('standard', '.exe'), findR2Best(/^CircusStandard_Setup/i, '.exe')),
+        archive: pickLatest(pickDbItem('standard', '.zip'), findR2Best(/^CircusStandard(?!_Setup)/i, '.zip')),
+      },
+      advanced: {
+        installer: pickLatest(pickDbItem('advanced', '.exe'), findR2Best(/^LinMonitor.*Setup/i, '.exe')),
+        archive: pickLatest(pickDbItem('advanced', '.zip'), findR2Best(/^LinMonitor(?!.*Setup)/i, '.zip')),
+      },
+    };
 
     return c.json({ ok: true, r2Bound, ...result });
   });
