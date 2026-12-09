@@ -82,6 +82,7 @@ function applySchemaIdempotently(sqliteDb, schemaSql) {
     } catch (err) {
       const msg = String(err?.message || err);
       if (msg.includes('duplicate column name')) continue;
+      if (/^CREATE\s+(UNIQUE\s+)?INDEX\b/i.test(stmt) && msg.includes('no such column:')) continue;
       throw err;
     }
   }

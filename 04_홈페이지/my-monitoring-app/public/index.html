@@ -182,15 +182,116 @@
     }
     .checkbox-row {
       display: flex;
-      align-items: flex-start;
+      align-items: center;
       gap: 10px;
       font-size: 13px;
       line-height: 1.5;
       color: var(--text);
-      margin-bottom: 12px;
+      margin-bottom: 10px;
       cursor: pointer;
     }
-    .checkbox-row input { width: 18px; height: 18px; margin-top: 2px; accent-color: var(--accent); flex: none; }
+    .checkbox-row input { width: 17px; height: 17px; accent-color: var(--accent); flex: none; cursor: pointer; }
+    .consent-group {
+      margin: 14px 0 16px;
+      padding: 12px 14px 4px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+    .consent-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+    .consent-item .checkbox-row {
+      margin-bottom: 0;
+      flex: 1;
+      min-width: 0;
+    }
+    .consent-view-btn {
+      background: transparent;
+      border: 1px solid var(--border);
+      color: var(--muted);
+      border-radius: 6px;
+      padding: 3px 8px;
+      font-size: 12px;
+      line-height: 1.3;
+      cursor: pointer;
+      white-space: nowrap;
+      flex: none;
+    }
+    .consent-view-btn:hover {
+      border-color: var(--accent-text);
+      color: var(--accent-text);
+    }
+    .legal-doc-pre {
+      margin: 0;
+      padding: 14px;
+      max-height: 58vh;
+      overflow-y: auto;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-family: inherit;
+      font-size: 13px;
+      line-height: 1.7;
+      color: var(--text);
+      white-space: pre-wrap;
+      word-break: keep-all;
+    }
+    .auth-sub-links {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      margin-top: 14px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .auth-link-btn {
+      background: none;
+      border: none;
+      padding: 2px 4px;
+      color: var(--muted);
+      font-size: 13px;
+      cursor: pointer;
+    }
+    .auth-link-btn:hover {
+      color: var(--accent-text);
+      text-decoration: underline;
+    }
+    .recovery-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 14px;
+    }
+    .recovery-title {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .found-id-box {
+      margin-top: 14px;
+      padding: 12px 14px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 13px;
+      line-height: 1.6;
+      color: var(--text);
+    }
+    .found-id-list {
+      margin: 6px 0 0;
+      padding-left: 18px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--accent-text);
+    }
 
     .btn {
       display: inline-flex;
@@ -852,18 +953,14 @@
             <input id="loginPassword" class="input" type="password" autocomplete="current-password" required />
           </div>
           <button class="btn btn-primary btn-full" type="submit">로그인</button>
+          <div class="auth-sub-links">
+            <button id="openFindIdBtn" class="auth-link-btn" type="button">아이디 찾기</button>
+            <span aria-hidden="true">·</span>
+            <button id="openResetPwBtn" class="auth-link-btn" type="button">비밀번호 찾기</button>
+          </div>
         </form>
 
         <form id="registerForm" class="hidden">
-          <div id="consentInfoBox" class="consent-box"></div>
-          <label class="checkbox-row">
-            <input id="registerAgreeShare" type="checkbox" required />
-            <span id="consentLabel1"></span>
-          </label>
-          <label class="checkbox-row">
-            <input id="registerAgreeTerms" type="checkbox" required />
-            <span id="consentLabel2"></span>
-          </label>
           <div class="split-grid">
             <div class="field">
               <label for="regUsername">아이디 (로그인용 · 비공개)</label>
@@ -885,14 +982,91 @@
             </div>
           </div>
           <div class="field">
-            <label for="regMemo">한줄메모 (누구인지 / 요청사항)</label>
-            <input id="regMemo" class="input" type="text" maxlength="200" placeholder="예: 데포로쥬 서버 홍길동입니다. 가입 승인 부탁드립니다." required />
+            <label for="regEmail">이메일 (선택 · 인증 불필요 · 아이디 찾기용)</label>
+            <input id="regEmail" class="input" type="email" maxlength="120" autocomplete="email" placeholder="입력 시 아이디 찾기(앞 2자리 표시)에 사용됩니다" />
           </div>
           <div class="field">
-            <label for="regReferralCode">추천코드 (선택 · 비워두고 가입 가능)</label>
-            <input id="regReferralCode" class="input mono" type="text" maxlength="16" placeholder="초대받은 코드가 있으면 입력 (없으면 비워두세요)" />
+            <label for="regQuizQuestion">보안 퀴즈 질문 (비밀번호 찾기용 · 택1)</label>
+            <select id="regQuizQuestion" class="select" required>
+              <option value="q1">자신의 메인 캐릭터는?</option>
+              <option value="q2">자신의 메인 캐릭터의 서버명은?</option>
+            </select>
           </div>
+          <div class="field">
+            <label for="regQuizAnswer">보안 퀴즈 답변</label>
+            <input id="regQuizAnswer" class="input" type="text" maxlength="50" autocomplete="off" placeholder="비밀번호 재설정 시 본인 확인용 답변 입력" required />
+          </div>
+
+          <div class="consent-group" aria-label="약관 및 정보 수집 동의">
+            <div class="consent-item">
+              <label class="checkbox-row">
+                <input id="registerAgreeTerms" type="checkbox" required />
+                <span id="consentLabelTerms">(필수) 서비스 이용약관 동의</span>
+              </label>
+              <button id="viewTermsBtn" class="consent-view-btn" type="button">내용보기</button>
+            </div>
+            <div class="consent-item">
+              <label class="checkbox-row">
+                <input id="registerAgreePrivacy" type="checkbox" required />
+                <span id="consentLabelPrivacy">(필수) 개인정보 및 기기·게임 감지 정보 수집·이용 동의</span>
+              </label>
+              <button id="viewPrivacyBtn" class="consent-view-btn" type="button">내용보기</button>
+            </div>
+            <div class="consent-item">
+              <label class="checkbox-row">
+                <input id="registerAgreeEmailMarketing" type="checkbox" />
+                <span id="consentLabelMarketing">(선택) 업데이트 및 공지사항 이메일 수신 동의</span>
+              </label>
+            </div>
+          </div>
+
           <button class="btn btn-primary btn-full" type="submit">가입 신청하기</button>
+        </form>
+
+        <form id="findIdForm" class="hidden">
+          <div class="recovery-head">
+            <h3 class="recovery-title">아이디 찾기</h3>
+            <button id="backFromFindIdBtn" class="auth-link-btn" type="button">← 로그인</button>
+          </div>
+          <div class="field">
+            <label for="findIdEmail">가입 시 입력한 이메일 주소</label>
+            <input id="findIdEmail" class="input" type="email" maxlength="120" autocomplete="email" placeholder="example@domain.com" required />
+          </div>
+          <button class="btn btn-primary btn-full" type="submit">아이디 조회</button>
+          <div id="findIdResult" class="found-id-box hidden"></div>
+        </form>
+
+        <form id="resetPasswordForm" class="hidden">
+          <div class="recovery-head">
+            <h3 class="recovery-title">비밀번호 찾기 · 재설정</h3>
+            <button id="backFromResetPwBtn" class="auth-link-btn" type="button">← 로그인</button>
+          </div>
+          <div class="field">
+            <label for="resetPwUsername">아이디</label>
+            <input id="resetPwUsername" class="input" type="text" maxlength="24" autocomplete="username" required />
+          </div>
+          <div class="field">
+            <label for="resetPwQuizQuestion">보안 퀴즈 질문 (가입 시 선택한 질문)</label>
+            <select id="resetPwQuizQuestion" class="select" required>
+              <option value="q1">자신의 메인 캐릭터는?</option>
+              <option value="q2">자신의 메인 캐릭터의 서버명은?</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="resetPwQuizAnswer">보안 퀴즈 답변</label>
+            <input id="resetPwQuizAnswer" class="input" type="text" maxlength="50" autocomplete="off" required />
+          </div>
+          <div class="split-grid">
+            <div class="field">
+              <label for="resetPwNew">새 비밀번호 (6자 이상)</label>
+              <input id="resetPwNew" class="input" type="password" minlength="6" maxlength="64" autocomplete="new-password" required />
+            </div>
+            <div class="field">
+              <label for="resetPwNewConfirm">새 비밀번호 확인</label>
+              <input id="resetPwNewConfirm" class="input" type="password" minlength="6" maxlength="64" autocomplete="new-password" required />
+            </div>
+          </div>
+          <button class="btn btn-primary btn-full" type="submit">비밀번호 재설정</button>
         </form>
       </div>
     </div>
@@ -1410,7 +1584,7 @@
           </div>
         </div>
 
-        <div class="split-grid" style="align-items: start; margin-bottom: 16px;">
+        <div class="split-grid" style="align-items: stretch; margin-bottom: 16px;">
           <div class="panel">
             <h3 style="margin: 0 0 12px; font-size: 16px;">내 해골투구 · 자동 출석</h3>
             <div class="helmet-hero">
@@ -1474,76 +1648,99 @@
         </div>
 
         <div class="split-grid" style="align-items: start;">
-          <div class="panel">
-            <h3 style="margin: 0 0 12px; font-size: 16px;">닉네임 변경</h3>
-            <div class="consent-box" style="margin-bottom: 14px;">
-              <div>아이디: <span id="mypageUsername" class="mono"></span></div>
-              <div>등급 / 해골투구: <span id="mypageRoleInfo"></span></div>
-              <div>가입일: <span id="mypageCreatedAt" class="mono"></span></div>
-            </div>
-            <form id="mypageNicknameForm">
-              <div class="field">
-                <label for="mypageNicknameInput">새 닉네임 (2~20자 · 다른 단원에게 표시되는 이름)</label>
-                <input id="mypageNicknameInput" class="input" type="text" minlength="2" maxlength="20" required />
+          <div style="display: flex; flex-direction: column; gap: 14px; min-width: 0;">
+            <div class="panel">
+              <h3 style="margin: 0 0 12px; font-size: 16px;">닉네임 · 이메일 관리</h3>
+              <div class="consent-box" style="margin-bottom: 14px;">
+                <div>아이디: <span id="mypageUsername" class="mono"></span></div>
+                <div>등급 / 해골투구: <span id="mypageRoleInfo"></span></div>
+                <div>이메일: <span id="mypageEmailDisplay" class="mono"></span></div>
+                <div>가입일: <span id="mypageCreatedAt" class="mono"></span></div>
               </div>
-              <button class="btn btn-primary btn-sm" type="submit">닉네임 변경 저장</button>
-            </form>
+              <form id="mypageNicknameForm">
+                <div class="field">
+                  <label for="mypageNicknameInput">새 닉네임 (2~20자 · 다른 단원에게 표시되는 이름)</label>
+                  <input id="mypageNicknameInput" class="input" type="text" minlength="2" maxlength="20" required />
+                </div>
+                <button class="btn btn-primary btn-sm" type="submit">닉네임 변경 저장</button>
+              </form>
+              <hr style="border: 0; border-top: 1px solid var(--border); margin: 16px 0;" />
+              <form id="mypageEmailForm">
+                <div class="field">
+                  <label for="mypageEmailInput">이메일 주소 (선택 · 아이디 찾기용 · 비공개)</label>
+                  <input id="mypageEmailInput" class="input" type="email" maxlength="120" autocomplete="email" placeholder="example@domain.com (비워두고 저장하면 삭제)" />
+                </div>
+                <label class="checkbox-row" style="margin-bottom: 12px;">
+                  <input id="mypageEmailMarketing" type="checkbox" />
+                  <span>(선택) 업데이트 및 공지사항 이메일 수신 동의</span>
+                </label>
+                <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                  <button class="btn btn-primary btn-sm" type="submit">이메일 저장</button>
+                  <button id="mypageEmailClearBtn" class="btn btn-secondary btn-sm hidden" type="button">이메일 삭제</button>
+                </div>
+              </form>
+            </div>
+
+            <div class="panel">
+              <h3 style="margin: 0 0 12px; font-size: 16px;">비밀번호 변경</h3>
+              <div id="mypageEnvMasterNote" class="notice-banner info hidden">
+                마스터 비밀번호는 Cloudflare 환경변수(Secret)에서 관리 중이므로 웹에서 변경할 수 없습니다.
+              </div>
+              <form id="mypagePasswordForm">
+                <div class="field">
+                  <label for="mypageCurPw">현재 비밀번호</label>
+                  <input id="mypageCurPw" class="input" type="password" autocomplete="current-password" required />
+                </div>
+                <div class="field">
+                  <label for="mypageNewPw">새 비밀번호 (6자 이상)</label>
+                  <input id="mypageNewPw" class="input" type="password" minlength="6" maxlength="64" autocomplete="new-password" required />
+                </div>
+                <div class="field">
+                  <label for="mypageNewPwConfirm">새 비밀번호 확인</label>
+                  <input id="mypageNewPwConfirm" class="input" type="password" minlength="6" maxlength="64" autocomplete="new-password" required />
+                </div>
+                <button class="btn btn-secondary btn-sm" type="submit">비밀번호 변경</button>
+              </form>
+            </div>
           </div>
 
-          <div class="panel" style="margin-top:16px;">
-            <h3 style="margin:0 0 12px;font-size:16px;">화면 보기 설정</h3>
-            <p class="section-sub">PC와 모바일 화면 표시 방식을 선택합니다. 기본값은 자동입니다.</p>
-            <div class="inline-actions" style="flex-wrap:wrap;">
-              <button id="viewModeAuto" class="btn btn-secondary btn-sm" type="button">자동</button>
-              <button id="viewModePc" class="btn btn-secondary btn-sm" type="button">항상 PC</button>
-              <button id="viewModeMobile" class="btn btn-secondary btn-sm" type="button">항상 모바일</button>
-            </div>
-            <div id="viewModeStatus" class="notice-banner info" style="margin-top:12px;">자동 모드</div>
-          </div>
-          <div class="panel" style="margin-top:16px;">
-            <h3 style="margin:0 0 12px;font-size:16px;">화면 테마 설정</h3>
-            <p class="section-sub">기본값은 다크 모드입니다. 계정에 저장되어 다른 기기에서도 적용됩니다.</p>
-            <div class="inline-actions" style="flex-wrap:wrap;margin-top:10px;">
-              <button id="themeDark" class="btn btn-secondary btn-sm" type="button">다크 모드</button>
-              <button id="themeLight" class="btn btn-secondary btn-sm" type="button">라이트 모드</button>
-              <button id="themeSystem" class="btn btn-secondary btn-sm" type="button">시스템 자동</button>
-            </div><div id="themeStatus" class="notice-banner info" style="margin-top:12px;">다크 모드</div>
-          </div>
-          <div class="panel" style="margin-top:16px;">
-            <h3 style="margin:0 0 12px;font-size:16px;">외부 알림 연동</h3>
-            <p class="section-sub">Discord와 Telegram 연동 정보를 저장합니다. 저장 후 24시간 동안 변경할 수 없습니다.</p>
-            <form id="notificationConfigForm">
-              <div class="field"><label for="discordWebhookInput">Discord Webhook URL</label><input id="discordWebhookInput" class="input" type="url" placeholder="https://discord.com/api/webhooks/..." autocomplete="off" /></div>
-              <div class="field"><label for="telegramBotTokenInput">Telegram Bot Token</label><input id="telegramBotTokenInput" class="input" type="password" placeholder="BotFather 발급 토큰" autocomplete="off" /></div>
-              <div class="field"><label for="telegramChatIdInput">Telegram Chat ID</label><input id="telegramChatIdInput" class="input" type="text" placeholder="개인 또는 그룹 Chat ID" autocomplete="off" /></div>
-              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-                <button id="notificationConfigSave" class="btn btn-primary btn-sm" type="submit">연동 정보 저장</button>
-                <button id="openBossAlarmSettingsBtn" class="btn btn-secondary btn-sm" type="button">알림 수신·내용·보스타임 설정 →</button>
+          <div style="display: flex; flex-direction: column; gap: 14px; min-width: 0;">
+            <div class="panel">
+              <h3 style="margin: 0 0 8px; font-size: 16px;">화면 보기 설정</h3>
+              <p class="section-sub">PC와 모바일 화면 표시 방식을 선택합니다. 기본값은 자동입니다.</p>
+              <div class="inline-actions" style="flex-wrap:wrap; margin-top: 10px;">
+                <button id="viewModeAuto" class="btn btn-secondary btn-sm" type="button">자동</button>
+                <button id="viewModePc" class="btn btn-secondary btn-sm" type="button">항상 PC</button>
+                <button id="viewModeMobile" class="btn btn-secondary btn-sm" type="button">항상 모바일</button>
               </div>
-            </form>
-            <div id="notificationConfigStatus" class="notice-banner info" style="margin-top:12px;">연동 정보 불러오는 중...</div>
-          </div>
+              <div id="viewModeStatus" class="notice-banner info" style="margin-top:10px;">자동 모드</div>
+            </div>
 
-          <div class="panel">
-            <h3 style="margin: 0 0 12px; font-size: 16px;">비밀번호 변경</h3>
-            <div id="mypageEnvMasterNote" class="notice-banner info hidden">
-              마스터 비밀번호는 Cloudflare 환경변수(Secret)에서 관리 중이므로 웹에서 변경할 수 없습니다.
+            <div class="panel">
+              <h3 style="margin: 0 0 8px; font-size: 16px;">화면 테마 설정</h3>
+              <p class="section-sub">기본값은 다크 모드입니다. 계정에 저장되어 다른 기기에서도 적용됩니다.</p>
+              <div class="inline-actions" style="flex-wrap:wrap; margin-top: 10px;">
+                <button id="themeDark" class="btn btn-secondary btn-sm" type="button">다크 모드</button>
+                <button id="themeLight" class="btn btn-secondary btn-sm" type="button">라이트 모드</button>
+                <button id="themeSystem" class="btn btn-secondary btn-sm" type="button">시스템 자동</button>
+              </div>
+              <div id="themeStatus" class="notice-banner info" style="margin-top:10px;">다크 모드</div>
             </div>
-            <form id="mypagePasswordForm">
-              <div class="field">
-                <label for="mypageCurPw">현재 비밀번호</label>
-                <input id="mypageCurPw" class="input" type="password" autocomplete="current-password" required />
-              </div>
-              <div class="field">
-                <label for="mypageNewPw">새 비밀번호 (6자 이상)</label>
-                <input id="mypageNewPw" class="input" type="password" minlength="6" maxlength="64" autocomplete="new-password" required />
-              </div>
-              <div class="field">
-                <label for="mypageNewPwConfirm">새 비밀번호 확인</label>
-                <input id="mypageNewPwConfirm" class="input" type="password" minlength="6" maxlength="64" autocomplete="new-password" required />
-              </div>
-              <button class="btn btn-secondary btn-sm" type="submit">비밀번호 변경</button>
-            </form>
+
+            <div class="panel">
+              <h3 style="margin: 0 0 8px; font-size: 16px;">외부 알림 연동</h3>
+              <p class="section-sub">Discord와 Telegram 연동 정보를 저장합니다. 저장 후 24시간 동안 변경할 수 없습니다.</p>
+              <form id="notificationConfigForm" style="margin-top: 10px;">
+                <div class="field"><label for="discordWebhookInput">Discord Webhook URL</label><input id="discordWebhookInput" class="input" type="url" placeholder="https://discord.com/api/webhooks/..." autocomplete="off" /></div>
+                <div class="field"><label for="telegramBotTokenInput">Telegram Bot Token</label><input id="telegramBotTokenInput" class="input" type="password" placeholder="BotFather 발급 토큰" autocomplete="off" /></div>
+                <div class="field"><label for="telegramChatIdInput">Telegram Chat ID</label><input id="telegramChatIdInput" class="input" type="text" placeholder="개인 또는 그룹 Chat ID" autocomplete="off" /></div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                  <button id="notificationConfigSave" class="btn btn-primary btn-sm" type="submit">연동 정보 저장</button>
+                  <button id="openBossAlarmSettingsBtn" class="btn btn-secondary btn-sm" type="button">알림 수신·내용·보스타임 설정 →</button>
+                </div>
+              </form>
+              <div id="notificationConfigStatus" class="notice-banner info" style="margin-top:10px;">연동 정보 불러오는 중...</div>
+            </div>
           </div>
         </div>
       </section>
@@ -1968,13 +2165,64 @@
       openModal(title, wrap);
     }
 
+    let legalTermsText = '';
+    let legalPrivacyText = '';
+
+    function showAuthGateMode(mode) {
+      const isLogin = mode === 'login';
+      const isRegister = mode === 'register';
+      const isFindId = mode === 'findId';
+      const isResetPw = mode === 'resetPw';
+      $('#tabLoginBtn').classList.toggle('active', isLogin || isFindId || isResetPw);
+      $('#tabRegisterBtn').classList.toggle('active', isRegister);
+      $('#loginForm').classList.toggle('hidden', !isLogin);
+      $('#registerForm').classList.toggle('hidden', !isRegister);
+      $('#findIdForm').classList.toggle('hidden', !isFindId);
+      $('#resetPasswordForm').classList.toggle('hidden', !isResetPw);
+      if (!isFindId) {
+        const box = $('#findIdResult');
+        box.classList.add('hidden');
+        box.textContent = '';
+      }
+      showBanner('gateAlert', '');
+    }
+
+    function openLegalDocModal(title, text) {
+      const pre = el('pre', { className: 'legal-doc-pre', text: text || '내용을 불러오지 못했습니다.' });
+      const foot = el('div', { className: 'modal-foot' }, [
+        el('button', { type: 'button', className: 'btn btn-primary btn-sm', text: '닫기', onClick: closeModal }),
+      ]);
+      openModal(title, el('div', {}, [pre, foot]), true);
+    }
+
     async function initApp() {
       try {
         const status = await apiFetch('/api/auth/status');
-        $('#consentInfoBox').textContent = status.consentInfoNotice || '';
         const cbs = status.consentCheckboxes || [];
-        $('#consentLabel1').textContent = cbs[0] || '';
-        $('#consentLabel2').textContent = cbs[1] || '';
+        if (cbs[0]) $('#consentLabelTerms').textContent = cbs[0];
+        if (cbs[1]) $('#consentLabelPrivacy').textContent = cbs[1];
+        if (cbs[2]) $('#consentLabelMarketing').textContent = cbs[2];
+        legalTermsText = status.termsText || '';
+        legalPrivacyText = status.privacyText || '';
+
+        if (Array.isArray(status.quizQuestions) && status.quizQuestions.length > 0) {
+          ['#regQuizQuestion', '#resetPwQuizQuestion'].forEach((sel) => {
+            const selectEl = $(sel);
+            if (!selectEl) return;
+            const prev = selectEl.value;
+            selectEl.innerHTML = '';
+            status.quizQuestions.forEach((q) => {
+              const opt = document.createElement('option');
+              opt.value = q.id;
+              opt.textContent = q.label;
+              selectEl.appendChild(opt);
+            });
+            if (prev && status.quizQuestions.some((q) => q.id === prev)) {
+              selectEl.value = prev;
+            }
+          });
+        }
+
         rankingPublic = Boolean(status.rankingPublic);
         const initSyncMin = [10, 20, 30, 60].includes(Number(status.syncIntervalMin)) ? Number(status.syncIntervalMin) : 30;
         window.__CIRCUS_SYNC_INTERVAL_MIN = initSyncMin;
@@ -2005,20 +2253,18 @@
       }
     }
 
-    $('#tabLoginBtn').addEventListener('click', () => {
-      $('#tabLoginBtn').classList.add('active');
-      $('#tabRegisterBtn').classList.remove('active');
-      $('#loginForm').classList.remove('hidden');
-      $('#registerForm').classList.add('hidden');
-      showBanner('gateAlert', '');
-    });
+    $('#tabLoginBtn').addEventListener('click', () => showAuthGateMode('login'));
+    $('#tabRegisterBtn').addEventListener('click', () => showAuthGateMode('register'));
+    $('#openFindIdBtn').addEventListener('click', () => showAuthGateMode('findId'));
+    $('#openResetPwBtn').addEventListener('click', () => showAuthGateMode('resetPw'));
+    $('#backFromFindIdBtn').addEventListener('click', () => showAuthGateMode('login'));
+    $('#backFromResetPwBtn').addEventListener('click', () => showAuthGateMode('login'));
 
-    $('#tabRegisterBtn').addEventListener('click', () => {
-      $('#tabRegisterBtn').classList.add('active');
-      $('#tabLoginBtn').classList.remove('active');
-      $('#registerForm').classList.remove('hidden');
-      $('#loginForm').classList.add('hidden');
-      showBanner('gateAlert', '');
+    $('#viewTermsBtn').addEventListener('click', () => {
+      openLegalDocModal('서비스 이용약관', legalTermsText);
+    });
+    $('#viewPrivacyBtn').addEventListener('click', () => {
+      openLegalDocModal('개인정보 및 기기·이용 정보 수집·이용 동의', legalPrivacyText);
     });
 
     $('#masterSetupForm').addEventListener('submit', async (e) => {
@@ -2081,15 +2327,66 @@
             nickname: $('#regNickname').value,
             password: $('#regPassword').value,
             passwordConfirm: $('#regPasswordConfirm').value,
-            signupMemo: $('#regMemo').value,
-            referralCode: $('#regReferralCode').value.trim(),
-            agreedShare: $('#registerAgreeShare').checked,
+            email: $('#regEmail').value.trim(),
+            quizQuestion: $('#regQuizQuestion').value,
+            quizAnswer: $('#regQuizAnswer').value,
             agreedTerms: $('#registerAgreeTerms').checked,
+            agreedPrivacy: $('#registerAgreePrivacy').checked,
+            agreedEmailMarketing: $('#registerAgreeEmailMarketing').checked,
           }),
         });
         $('#registerForm').reset();
-        $('#tabLoginBtn').click();
+        showAuthGateMode('login');
         showBanner('gateAlert', res.message || '가입 신청이 완료되었습니다. 단장의 승인 후 로그인 가능합니다.', 'success');
+      } catch (err) {
+        showBanner('gateAlert', err.message, 'error');
+      }
+    });
+
+    $('#findIdForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      showBanner('gateAlert', '');
+      const box = $('#findIdResult');
+      box.classList.add('hidden');
+      box.textContent = '';
+      try {
+        const res = await apiFetch('/api/auth/find-id', {
+          method: 'POST',
+          body: JSON.stringify({
+            email: $('#findIdEmail').value.trim(),
+          }),
+        });
+        const list = Array.isArray(res.maskedUsernames) ? res.maskedUsernames : [];
+        const intro = el('div', { text: '등록된 아이디(앞 2자리 표시):' });
+        const ul = el('ul', { className: 'found-id-list' }, list.map((name) => el('li', { text: name })));
+        box.appendChild(intro);
+        box.appendChild(ul);
+        box.classList.remove('hidden');
+      } catch (err) {
+        showBanner('gateAlert', err.message, 'error');
+      }
+    });
+
+    $('#resetPasswordForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      showBanner('gateAlert', '');
+      try {
+        const res = await apiFetch('/api/auth/reset-password', {
+          method: 'POST',
+          body: JSON.stringify({
+            username: $('#resetPwUsername').value.trim(),
+            quizQuestion: $('#resetPwQuizQuestion').value,
+            quizAnswer: $('#resetPwQuizAnswer').value,
+            newPassword: $('#resetPwNew').value,
+            newPasswordConfirm: $('#resetPwNewConfirm').value,
+          }),
+        });
+        const savedUser = $('#resetPwUsername').value.trim();
+        $('#resetPasswordForm').reset();
+        showAuthGateMode('login');
+        $('#loginUsername').value = savedUser;
+        $('#loginPassword').value = '';
+        showBanner('gateAlert', res.message || '비밀번호가 재설정되었습니다. 새 비밀번호로 로그인해 주세요.', 'success');
       } catch (err) {
         showBanner('gateAlert', err.message, 'error');
       }
@@ -2472,7 +2769,11 @@
           ? 'S · 슈퍼마스터 (서커스단장)'
           : `일반 단원 · +${lv} 해골투구 (${fmtNum(pts)}P)`;
       $('#mypageCreatedAt').textContent = fmtDate(currentUser.created_at);
+      $('#mypageEmailDisplay').textContent = currentUser.email ? currentUser.email : '미등록';
       $('#mypageNicknameInput').value = currentUser.nickname || '';
+      $('#mypageEmailInput').value = currentUser.email || '';
+      $('#mypageEmailMarketing').checked = Boolean(currentUser.email && currentUser.email_marketing_agreed);
+      $('#mypageEmailClearBtn').classList.toggle('hidden', !currentUser.email);
 
       const lockMasterPw = currentUser.role === 'master' && envMasterManaged;
       $('#mypageEnvMasterNote').classList.toggle('hidden', !lockMasterPw);
@@ -2525,6 +2826,40 @@
       } catch (err) {
         showBanner('globalAlert', err.message, 'error');
       }
+    });
+
+    async function saveMyPageEmail(emailValue, marketingValue) {
+      try {
+        const res = await apiFetch('/api/auth/profile', {
+          method: 'PATCH',
+          body: JSON.stringify({
+            email: emailValue,
+            emailMarketingAgreed: marketingValue,
+          }),
+        });
+        currentUser = res.user;
+        loadMyPage();
+        showBanner(
+          'globalAlert',
+          currentUser.email
+            ? `이메일이 "${currentUser.email}"(으)로 저장되었습니다.`
+            : '등록된 이메일이 삭제되었습니다.',
+          'success'
+        );
+      } catch (err) {
+        showBanner('globalAlert', err.message, 'error');
+      }
+    }
+
+    $('#mypageEmailForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const emailVal = $('#mypageEmailInput').value.trim();
+      const marketingVal = $('#mypageEmailMarketing').checked;
+      await saveMyPageEmail(emailVal, Boolean(emailVal && marketingVal));
+    });
+
+    $('#mypageEmailClearBtn').addEventListener('click', async () => {
+      await saveMyPageEmail('', false);
     });
 
     $('#mypagePasswordForm').addEventListener('submit', async (e) => {

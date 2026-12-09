@@ -23,12 +23,19 @@ CREATE TABLE IF NOT EXISTS users (
   last_login_at TEXT,
   notification_config_enc TEXT NOT NULL DEFAULT '',
   notification_config_changed_at TEXT,
-  theme_preference TEXT NOT NULL DEFAULT 'dark'
+  theme_preference TEXT NOT NULL DEFAULT 'dark',
+  email TEXT NOT NULL DEFAULT '',
+  email_marketing_agreed INTEGER NOT NULL DEFAULT 0,
+  quiz_question TEXT NOT NULL DEFAULT '',
+  quiz_answer_hash TEXT NOT NULL DEFAULT '',
+  terms_agreed_at TEXT,
+  privacy_agreed_at TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_users_status ON users(status);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_referral_code ON users(referral_code) WHERE referral_code != '';
 CREATE INDEX IF NOT EXISTS idx_users_invited_by ON users(invited_by_user_id);
+CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
 
 CREATE TABLE IF NOT EXISTS sessions (
   token_hash TEXT PRIMARY KEY,

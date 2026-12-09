@@ -25,18 +25,94 @@ import {
   dispatchUserEventAlert,
 } from './boss_alarms.js';
 
-const CONSENT_INFO_NOTICE = '가입은 서커스단장이 직접 승인해야 로그인이 가능하고 반려 처리될 수 있습니다. 한줄메모를 남겨 누구인지 혹은 요청사항을 기재하여 주시기 바랍니다.';
+const CONSENT_INFO_NOTICE = '가입 신청 후 단장의 승인이 완료되면 로그인할 수 있습니다.';
 
-const CONSENT_CHECKBOX_1 = '홈페이지 서비스 및 프로그램 개선 등 각종 사유로 정보 수집 및 이용권한을 운영진에게도 공유하는 것에 대해 동의합니다.';
+const CONSENT_CHECKBOX_TERMS = '(필수) 서비스 이용약관 동의';
+const CONSENT_CHECKBOX_PRIVACY = '(필수) 개인정보 및 기기·게임 감지 정보 수집·이용 동의';
+const CONSENT_CHECKBOX_EMAIL_MARKETING = '(선택) 업데이트 및 공지사항 이메일 수신 동의';
 
-const CONSENT_CHECKBOX_2 = '그 외에도 법적인 부분에서 불가능한 것을 제외한 운영진의 판단에 의해 정보건 이용불가처리건 뭐든 그냥 다 동의합니다.';
+const TERMS_OF_SERVICE_TEXT = `[필수] 서비스 이용약관 (주요 사항 요약 및 전문)
+
+제1조 (서비스의 성격 및 비공식성)
+본 서비스(웹페이지, 로컬 대시보드, 클라이언트 프로그램)는 원작 게임사 또는 퍼블리셔와 무관한 비공식 서드파티(제3자) 도구이며, 원작 게임사의 보증이나 지원을 받지 않습니다.
+
+제2조 (자동 업데이트 및 시스템 접근 권한)
+1. 원활한 기능 제공 및 보안 유지를 위해 클라이언트 프로그램은 실행 중 백그라운드에서 최신 버전을 확인하고 필수 파일을 자동으로 다운로드 및 설치할 수 있습니다.
+2. 프로그램은 정상 작동을 위해 사용자 PC 내 실행 중인 프로세스 목록에서 대상 게임의 실행 여부를 감지하며, 로컬 대시보드 구동을 위해 로컬 네트워크(Localhost) 포트를 점유 및 통신할 수 있습니다.
+
+제3조 (이용자의 의무 및 금지행위)
+이용자는 본 서비스를 역공학(리버싱), 디컴파일, 무단 수정·배포하거나, 운영자의 서버 및 API에 비정상적인 트래픽을 유발하는 행위를 해서는 안 됩니다. 위반 시 운영자는 사전 통보 없이 계정을 영구 정지하고 기기 접근을 차단할 수 있습니다.
+
+제4조 (면책 조항)
+1. 게임 계정 제재 면책: 본 프로그램의 사용으로 인해 원작 게임사의 이용약관 위반, 안티치트(Anti-Cheat) 탐지 등으로 발생하는 게임 계정의 정지, 차단, 데이터 손실 등 일체의 불이익에 대한 책임은 전적으로 이용자 본인에게 있으며, 운영자는 어떠한 법적·금전적 책임도 지지 않습니다.
+2. 무보증 원칙: 본 서비스는 '있는 그대로(AS-IS)' 제공되며, 프로그램 오류, 업데이트 지연, 이용자 PC 환경과의 충돌로 인한 시스템 오류나 데이터 손실에 대해 운영자는 책임을 지지 않습니다.
+3. 서비스 중단: 운영자의 개인 사정이나 원작 게임의 정책·패치 변경으로 인해 서비스의 일부 또는 전부가 사전 예고 없이 변경되거나 영구 중단될 수 있습니다.`;
+
+const PRIVACY_CONSENT_TEXT = `[필수] 개인정보 및 기기·이용 정보 수집 및 이용 동의
+
+서커스단(이하 '운영자')은 웹페이지, 로컬 대시보드 및 서드파티 클라이언트 프로그램(이하 통칭 '서비스')의 제공, 업데이트, 오류 분석 및 부정 이용 방지를 위해 아래와 같이 정보를 수집·이용합니다. 수집된 모든 정보는 운영자(관리자)에게 공유 및 열람될 수 있습니다.
+
+1. 수집 및 이용 목적
+- 회원 가입 의사 확인, 계정 식별 및 인증, 서비스 이용 권한 관리
+- 클라이언트 프로그램의 자동 업데이트, 무결성 검증, 파일 다운로드 및 패치 제공
+- 대상 게임의 실행 여부 감지, 인게임 연동 기능 및 로컬 대시보드 데이터 동기화
+- 프로그램 오류(크래시) 분석, 시스템 호환성 개선 및 서비스 이용 통계 산출
+- 비인가 변조(크랙·리버싱), 어뷰징, 악성 행위 탐지 및 이용 제한 조치
+
+2. 수집하는 정보의 항목
+- [웹/계정 필수 항목] 아이디, 비밀번호(암호화 저장), 닉네임, 보안 퀴즈 질문 및 답변(암호화 저장)
+- [웹/계정 선택 항목] 이메일 주소 (아이디 찾기 및 공지·업데이트 수신 동의 시 이용)
+- [기기 및 하드웨어 식별 정보] OS 종류 및 버전, CPU/GPU 모델명, RAM 용량, 디스크 여유 공간, 모니터 해상도, 기기 고유 식별값(HWID), MAC 주소 및 네트워크 환경 정보
+- [프로그램 및 게임 감지 로그] 클라이언트 프로그램 실행 이력, 버전 및 설정값, 다운로드·업데이트 기록, 오류 및 크래시 덤프 로그, 연동 대상 게임의 실행 프로세스 감지 여부, 게임 실행 시간 및 인게임 연동 데이터
+- [웹·대시보드 접속 로그] 접속 IP 주소, 쿠키(Cookie), 접속 일시, 서비스 내 클릭·이용 기록, 불량 이용 기록
+
+3. 보유 및 이용 기간
+- 원칙: 회원 탈퇴 시까지 보유하며, 탈퇴 시 지체 없이 파기합니다.
+- 예외: 크랙·어뷰징 등 부정 이용 방지 및 분쟁 해결을 위해 탈퇴 후 1년간 계정 식별값, 기기 식별값(HWID) 및 접속·실행 로그를 보관할 수 있으며, 관계 법령에 따라 보존이 필요한 경우 해당 기간까지 보관합니다.
+
+4. 동의 거부권 및 불이익
+귀하는 위 정보의 수집 및 이용에 대한 동의를 거부할 권리가 있으나, 본 항목은 프로그램 실행 및 웹·대시보드 연동에 필수적이므로 거부 시 회원가입 및 프로그램 이용이 불가능합니다.`;
+
+const SECURITY_QUIZ_QUESTIONS = [
+  { id: 'q1', label: '자신의 메인 캐릭터는?' },
+  { id: 'q2', label: '자신의 메인 캐릭터의 서버명은?' },
+];
+const VALID_QUIZ_QUESTION_IDS = new Set(SECURITY_QUIZ_QUESTIONS.map((q) => q.id));
+
+function normalizeEmail(raw) {
+  return String(raw || '').trim().toLowerCase();
+}
+
+function isValidEmail(email) {
+  if (!email || email.length > 120) return false;
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email);
+}
+
+function normalizeQuizAnswer(raw) {
+  return String(raw || '').trim().toLowerCase().replace(/\s+/g, '');
+}
+
+function maskUsernameFirstTwo(username) {
+  const chars = Array.from(String(username || ''));
+  if (chars.length === 0) return '';
+  if (chars.length === 1) return '*';
+  if (chars.length === 2) return `${chars[0]}*`;
+  return `${chars.slice(0, 2).join('')}${'*'.repeat(Math.max(2, chars.length - 2))}`;
+}
+
+function getClientIpKey(c) {
+  const fwd = String(c.req.header('cf-connecting-ip') || c.req.header('x-forwarded-for') || '')
+    .split(',')[0]
+    .trim();
+  return fwd ? fwd.slice(0, 64) : '';
+}
 
 const FREE_RETENTION_DAYS = 30;
 const SESSION_TTL_DAYS = 30;
 const SESSION_COOKIE_NAME = 'circus_session';
 const MAX_LOGIN_FAILURES = 5;
 const LOGIN_LOCK_MINUTES = 5;
-const CURRENT_SCHEMA_VERSION = '23';
+const CURRENT_SCHEMA_VERSION = '24';
 const MAX_ATTACHMENT_BYTES = 512 * 1024;
 const REFERRAL_TARGET_DAYS = 30;
 const REFERRAL_REWARD_POINTS = 100;
@@ -327,6 +403,8 @@ function sanitizeUser(row) {
     invited_by_user_id: row.invited_by_user_id || null,
     referral_rewarded_at: row.referral_rewarded_at || null,
     signup_memo: row.signup_memo || '',
+    email: row.email || '',
+    email_marketing_agreed: Boolean(row.email_marketing_agreed),
     admin_note: row.admin_note || '',
     upload_token: row.upload_token,
     created_at: row.created_at,
@@ -437,6 +515,12 @@ async function ensureSchemaMigrated(db) {
       ['notification_config_enc', "TEXT NOT NULL DEFAULT ''"],
       ['notification_config_changed_at', 'TEXT'],
       ['theme_preference', "TEXT NOT NULL DEFAULT 'dark'"],
+      ['email', "TEXT NOT NULL DEFAULT ''"],
+      ['email_marketing_agreed', 'INTEGER NOT NULL DEFAULT 0'],
+      ['quiz_question', "TEXT NOT NULL DEFAULT ''"],
+      ['quiz_answer_hash', "TEXT NOT NULL DEFAULT ''"],
+      ['terms_agreed_at', 'TEXT'],
+      ['privacy_agreed_at', 'TEXT'],
     ];
     for (const [col, def] of userAdditions) {
       if (!userCols.has(col)) {
@@ -466,6 +550,10 @@ async function ensureSchemaMigrated(db) {
       .catch(() => {});
     await db
       .prepare('CREATE INDEX IF NOT EXISTS idx_users_invited_by ON users(invited_by_user_id)')
+      .run()
+      .catch(() => {});
+    await db
+      .prepare('CREATE INDEX IF NOT EXISTS idx_users_email ON users(email)')
       .run()
       .catch(() => {});
 
@@ -1211,7 +1299,10 @@ export function createApiRouter() {
       canViewRankings: Boolean(authInfo),
       todayKstDate: kstDateStr(0),
       consentInfoNotice: CONSENT_INFO_NOTICE,
-      consentCheckboxes: [CONSENT_CHECKBOX_1, CONSENT_CHECKBOX_2],
+      consentCheckboxes: [CONSENT_CHECKBOX_TERMS, CONSENT_CHECKBOX_PRIVACY, CONSENT_CHECKBOX_EMAIL_MARKETING],
+      termsText: TERMS_OF_SERVICE_TEXT,
+      privacyText: PRIVACY_CONSENT_TEXT,
+      quizQuestions: SECURITY_QUIZ_QUESTIONS,
     });
   });
 
@@ -1293,13 +1384,17 @@ export function createApiRouter() {
     const nickname = validateNickname(body.nickname);
     const password = String(body.password || '');
     const passwordConfirm = String(body.passwordConfirm || '');
+    const email = normalizeEmail(body.email);
     const signupMemo = String(body.signupMemo || '').trim();
     const referralCodeInput = String(body.referralCode || '').trim().toUpperCase();
-    const agreedShare = body.agreedShare === true;
+    const quizQuestion = String(body.quizQuestion || '').trim();
+    const quizAnswerRaw = String(body.quizAnswer || '').trim();
     const agreedTerms = body.agreedTerms === true;
+    const agreedPrivacy = body.agreedPrivacy === true || body.agreedShare === true;
+    const agreedEmailMarketing = body.agreedEmailMarketing === true ? 1 : 0;
 
-    if (!agreedShare || !agreedTerms) {
-      return c.json({ error: '안내된 모든 동의 항목에 체크하셔야 가입 신청이 가능합니다.' }, 400);
+    if (!agreedTerms || !agreedPrivacy) {
+      return c.json({ error: '필수 약관 및 개인정보 수집·이용 동의 항목에 모두 체크해 주세요.' }, 400);
     }
     if (!username) {
       return c.json(
@@ -1316,11 +1411,18 @@ export function createApiRouter() {
     if (password !== passwordConfirm) {
       return c.json({ error: '비밀번호와 비밀번호 확인이 일치하지 않습니다.' }, 400);
     }
-    if (!signupMemo || signupMemo.length > 200) {
-      return c.json(
-        { error: '한줄메모(누구인지 또는 요청사항)를 1~200자 이내로 입력해 주세요.' },
-        400
-      );
+    if (email && !isValidEmail(email)) {
+      return c.json({ error: '올바른 이메일 주소 형식으로 입력해 주세요. (비워두고 가입 가능)' }, 400);
+    }
+    if (!VALID_QUIZ_QUESTION_IDS.has(quizQuestion)) {
+      return c.json({ error: '비밀번호 찾기용 보안 퀴즈 질문을 선택해 주세요.' }, 400);
+    }
+    const quizAnswerNorm = normalizeQuizAnswer(quizAnswerRaw);
+    if (!quizAnswerNorm || quizAnswerRaw.length > 50) {
+      return c.json({ error: '보안 퀴즈 답변을 1~50자 이내로 입력해 주세요.' }, 400);
+    }
+    if (signupMemo.length > 200) {
+      return c.json({ error: '메모는 200자 이내로 입력해 주세요.' }, 400);
     }
 
     let invitedByUserId = null;
@@ -1356,19 +1458,214 @@ export function createApiRouter() {
 
     const now = nowIso();
     const pwHash = await hashPassword(password);
+    const quizAnswerHash = await hashPassword(quizAnswerNorm);
     const ownRefCode = await generateUniqueReferralCode(db);
     await db
       .prepare(
-        `INSERT INTO users(username, nickname, password_hash, role, status, fun_level, points, active_days_count, referral_code, invited_by_user_id, signup_memo, agreed_at, admin_note, upload_token, created_at, updated_at)
-         VALUES(?, ?, ?, 'user', 'pending', 1, 0, 0, ?, ?, ?, ?, '', ?, ?, ?)`
+        `INSERT INTO users(
+           username, nickname, password_hash, role, status, fun_level, points, active_days_count,
+           referral_code, invited_by_user_id, signup_memo, agreed_at, terms_agreed_at, privacy_agreed_at,
+           email, email_marketing_agreed, quiz_question, quiz_answer_hash,
+           admin_note, upload_token, created_at, updated_at
+         )
+         VALUES(?, ?, ?, 'user', 'pending', 1, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?)`
       )
-      .bind(username, nickname, pwHash, ownRefCode, invitedByUserId, signupMemo, now, randomToken(24), now, now)
+      .bind(
+        username,
+        nickname,
+        pwHash,
+        ownRefCode,
+        invitedByUserId,
+        signupMemo,
+        now,
+        now,
+        now,
+        email,
+        agreedEmailMarketing,
+        quizQuestion,
+        quizAnswerHash,
+        randomToken(24),
+        now,
+        now
+      )
       .run();
 
     return c.json({
       ok: true,
       pending: true,
       message: '가입 신청이 완료되었습니다. 단장의 승인 후 로그인 가능합니다.',
+    });
+  });
+
+  api.post('/auth/find-id', async (c) => {
+    const db = c.get('db');
+    const body = await c.req.json().catch(() => ({}));
+    const email = normalizeEmail(body.email);
+    if (!isValidEmail(email)) {
+      return c.json({ error: '올바른 이메일 주소를 입력해 주세요.' }, 400);
+    }
+
+    const now = nowIso();
+    const emailKey = `findid:${email}`;
+    const ipStr = getClientIpKey(c);
+    const ipKey = ipStr ? `findid_ip:${ipStr}` : '';
+    const attemptKeys = ipKey ? [emailKey, ipKey] : [emailKey];
+
+    for (const k of attemptKeys) {
+      const attempt = await db
+        .prepare('SELECT failures, locked_until FROM login_attempts WHERE key = ?')
+        .bind(k)
+        .first();
+      if (attempt?.locked_until && attempt.locked_until > now) {
+        return c.json(
+          { error: '아이디 찾기 시도가 너무 많습니다. 잠시 후 다시 시도해 주세요.' },
+          429
+        );
+      }
+    }
+
+    const { results } = await db
+      .prepare(
+        "SELECT username FROM users WHERE lower(email) = lower(?) AND email != '' AND status != 'rejected' ORDER BY id ASC LIMIT 5"
+      )
+      .bind(email)
+      .all();
+
+    const rows = results || [];
+    if (rows.length === 0) {
+      for (const k of attemptKeys) {
+        const cur = await db
+          .prepare('SELECT failures FROM login_attempts WHERE key = ?')
+          .bind(k)
+          .first();
+        const nextFailures = Number(cur?.failures || 0) + 1;
+        const lockedUntil =
+          nextFailures >= MAX_LOGIN_FAILURES ? addMinutesIso(LOGIN_LOCK_MINUTES) : null;
+        await db
+          .prepare(
+            `INSERT INTO login_attempts(key, failures, locked_until) VALUES(?, ?, ?)
+             ON CONFLICT(key) DO UPDATE SET failures = excluded.failures, locked_until = excluded.locked_until`
+          )
+          .bind(k, nextFailures, lockedUntil)
+          .run();
+      }
+      return c.json({ error: '입력하신 이메일로 등록된 아이디를 찾을 수 없습니다.' }, 404);
+    }
+
+    await db.prepare('DELETE FROM login_attempts WHERE key = ?').bind(emailKey).run();
+    return c.json({
+      ok: true,
+      maskedUsernames: rows.map((r) => maskUsernameFirstTwo(r.username)),
+    });
+  });
+
+  api.post('/auth/reset-password', async (c) => {
+    const db = c.get('db');
+    const env = c.get('env');
+    const body = await c.req.json().catch(() => ({}));
+    const username = String(body.username || '').trim();
+    const quizQuestion = String(body.quizQuestion || '').trim();
+    const quizAnswerRaw = String(body.quizAnswer || '').trim();
+    const newPassword = String(body.newPassword || '');
+    const newPasswordConfirm = String(body.newPasswordConfirm || '');
+
+    if (!username) {
+      return c.json({ error: '아이디를 입력해 주세요.' }, 400);
+    }
+    if (!VALID_QUIZ_QUESTION_IDS.has(quizQuestion)) {
+      return c.json({ error: '보안 퀴즈 질문을 선택해 주세요.' }, 400);
+    }
+    const quizAnswerNorm = normalizeQuizAnswer(quizAnswerRaw);
+    if (!quizAnswerNorm) {
+      return c.json({ error: '보안 퀴즈 답변을 입력해 주세요.' }, 400);
+    }
+    if (newPassword.length < 6 || newPassword.length > 64) {
+      return c.json({ error: '새 비밀번호는 6~64자로 입력해 주세요.' }, 400);
+    }
+    if (newPassword !== newPasswordConfirm) {
+      return c.json({ error: '새 비밀번호와 비밀번호 확인이 일치하지 않습니다.' }, 400);
+    }
+
+    const now = nowIso();
+    const resetKey = `pwreset:${username.toLowerCase()}`;
+    const ipStr = getClientIpKey(c);
+    const ipKey = ipStr ? `pwreset_ip:${ipStr}` : '';
+    const attemptKeys = ipKey ? [resetKey, ipKey] : [resetKey];
+
+    for (const k of attemptKeys) {
+      const attempt = await db
+        .prepare('SELECT failures, locked_until FROM login_attempts WHERE key = ?')
+        .bind(k)
+        .first();
+      if (attempt?.locked_until && attempt.locked_until > now) {
+        return c.json(
+          { error: '비밀번호 재설정 시도가 여러 번 실패했습니다. 잠시 후 다시 시도해 주세요.' },
+          429
+        );
+      }
+    }
+
+    const user = await db
+      .prepare('SELECT id, username, role, status, quiz_question, quiz_answer_hash FROM users WHERE lower(username) = lower(?)')
+      .bind(username)
+      .first();
+
+    const envMasterManaged = Boolean(String(env?.MASTER_PASSWORD || '').trim());
+    if (user && user.role === 'master' && envMasterManaged) {
+      return c.json(
+        { error: '환경변수로 관리되는 마스터 계정은 여기서 비밀번호를 변경할 수 없습니다.' },
+        403
+      );
+    }
+
+    const canCheck = Boolean(
+      user &&
+        user.status !== 'rejected' &&
+        user.quiz_question === quizQuestion &&
+        user.quiz_answer_hash
+    );
+    const matched = canCheck
+      ? await verifyPassword(quizAnswerNorm, user.quiz_answer_hash)
+      : false;
+
+    if (!matched) {
+      for (const k of attemptKeys) {
+        const cur = await db
+          .prepare('SELECT failures FROM login_attempts WHERE key = ?')
+          .bind(k)
+          .first();
+        const nextFailures = Number(cur?.failures || 0) + 1;
+        const lockedUntil =
+          nextFailures >= MAX_LOGIN_FAILURES ? addMinutesIso(LOGIN_LOCK_MINUTES) : null;
+        await db
+          .prepare(
+            `INSERT INTO login_attempts(key, failures, locked_until) VALUES(?, ?, ?)
+             ON CONFLICT(key) DO UPDATE SET failures = excluded.failures, locked_until = excluded.locked_until`
+          )
+          .bind(k, nextFailures, lockedUntil)
+          .run();
+      }
+      return c.json(
+        { error: '아이디 또는 보안 퀴즈 답변이 일치하지 않습니다.' },
+        401
+      );
+    }
+
+    const nextHash = await hashPassword(newPassword);
+    await db
+      .prepare('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?')
+      .bind(nextHash, now, user.id)
+      .run();
+    await db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(user.id).run();
+    await db.prepare('DELETE FROM login_attempts WHERE key = ?').bind(resetKey).run();
+    await db
+      .prepare('DELETE FROM login_attempts WHERE key = ?')
+      .bind(`user:${String(user.username || username).toLowerCase()}`)
+      .run();
+
+    return c.json({
+      ok: true,
+      message: '비밀번호가 재설정되었습니다. 새 비밀번호로 로그인해 주세요.',
     });
   });
 
@@ -1936,10 +2233,28 @@ export function createApiRouter() {
       nextPwHash = await hashPassword(newPassword);
     }
 
+    let nextEmail = user.email || '';
+    if (Object.prototype.hasOwnProperty.call(body, 'email')) {
+      nextEmail = normalizeEmail(body.email);
+      if (nextEmail && !isValidEmail(nextEmail)) {
+        return c.json({ error: '올바른 이메일 주소 형식으로 입력해 주세요. (비워두면 삭제됩니다)' }, 400);
+      }
+    }
+
+    let nextEmailMarketing = user.email_marketing_agreed ? 1 : 0;
+    if (Object.prototype.hasOwnProperty.call(body, 'emailMarketingAgreed')) {
+      nextEmailMarketing = body.emailMarketingAgreed === true ? 1 : 0;
+    }
+    if (!nextEmail) {
+      nextEmailMarketing = 0;
+    }
+
     const now = nowIso();
     await db
-      .prepare('UPDATE users SET nickname = ?, password_hash = ?, updated_at = ? WHERE id = ?')
-      .bind(nickname, nextPwHash, now, user.id)
+      .prepare(
+        'UPDATE users SET nickname = ?, email = ?, email_marketing_agreed = ?, password_hash = ?, updated_at = ? WHERE id = ?'
+      )
+      .bind(nickname, nextEmail, nextEmailMarketing, nextPwHash, now, user.id)
       .run();
 
     const updated = await db.prepare('SELECT * FROM users WHERE id = ?').bind(user.id).first();
