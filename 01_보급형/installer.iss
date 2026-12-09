@@ -10,6 +10,9 @@
 #ifndef OutputDir
   #define OutputDir "dist_nuitka"
 #endif
+#ifndef LangFile
+  #define LangFile "compiler:Default.isl"
+#endif
 
 [Setup]
 AppId={{8C2F4E11-5B90-4A31-9C4D-7F1A2201B001}
@@ -29,7 +32,7 @@ CloseApplications=yes
 UninstallDisplayName=서커스단 보급형
 
 [Languages]
-Name: "korean"; MessagesFile: "compiler:Languages\Korean.isl"
+Name: "mainlang"; MessagesFile: "{#LangFile}"
 
 [Tasks]
 Name: "desktopicon"; Description: "바탕화면에 바로가기 만들기"; GroupDescription: "추가 옵션:"

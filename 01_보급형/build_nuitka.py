@@ -106,15 +106,64 @@ def find_iscc() -> Path | None:
     which = shutil.which("ISCC") or shutil.which("iscc")
     if which:
         return Path(which)
-    candidates = [
-        Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Inno Setup 6" / "ISCC.exe",
-        Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Inno Setup 6" / "ISCC.exe",
-        Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Inno Setup 6" / "ISCC.exe",
+
+    candidates: list[Path] = []
+    # Check Windows Registry for installed Inno Setup versions (7, 6, 5, etc.)
+    if os.name == "nt":
+        try:
+            import winreg  # type: ignore
+
+            roots = [winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER]
+            subkeys = [
+                r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 7_is1",
+                r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 7_is1",
+                r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 6_is1",
+                r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 6_is1",
+                r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 5_is1",
+                r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 5_is1",
+            ]
+            for hive in roots:
+                for sk in subkeys:
+                    try:
+                        with winreg.OpenKey(hive, sk) as k:
+                            loc, _ = winreg.QueryValueEx(k, "InstallLocation")
+                            if loc:
+                                candidates.append(Path(str(loc)) / "ISCC.exe")
+                    except Exception:
+                        continue
+            for hive in roots:
+                try:
+                    with winreg.OpenKey(hive, r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\Compil32.exe") as k:
+                        val, _ = winreg.QueryValueEx(k, "")
+                        if val:
+                            candidates.append(Path(str(val)).parent / "ISCC.exe")
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
+    base_dirs = [
+        Path(os.environ.get("ProgramFiles", r"C:\Program Files")),
+        Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")),
+        Path(os.environ.get("LOCALAPPDATA", "")) / "Programs",
     ]
+    for ver_dir in ("Inno Setup 8", "Inno Setup 7", "Inno Setup 6", "Inno Setup 5"):
+        for base in base_dirs:
+            candidates.append(base / ver_dir / "ISCC.exe")
+
     for c in candidates:
         if c.is_file():
             return c
     return None
+
+
+def find_inno_lang_file(iscc_path: Path) -> str:
+    base_dir = iscc_path.parent
+    if (base_dir / "Languages" / "Korean.isl").is_file():
+        return r"compiler:Languages\Korean.isl"
+    if (base_dir / "Languages" / "Unofficial" / "Korean.isl").is_file():
+        return r"compiler:Languages\Unofficial\Korean.isl"
+    return "compiler:Default.isl"
 
 
 def run_step(cmd: list[str], cwd: Path, env: dict | None = None):
@@ -289,27 +338,7 @@ def verify_and_package(version: str):
     manifest_path = OUT_ROOT / f"manifest_standard_v{version}.json"
     manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    setup_exe_path: Path | None = None
-    iss_path = STD_DIR / "installer.iss"
-    iscc = find_iscc()
-    if iscc and iss_path.is_file():
-        print(f"  Inno Setup 감지됨 ({iscc}) -> Setup.exe 생성 중...")
-        run_step(
-            [
-                str(iscc),
-                f"/DMyAppVersion={version}",
-                f"/DSourceDir={RELEASE_DIR}",
-                f"/DOutputDir={OUT_ROOT}",
-                str(iss_path),
-            ],
-            STD_DIR,
-        )
-        candidate = OUT_ROOT / f"CircusStandard_Setup_v{version}.exe"
-        if candidate.is_file():
-            setup_exe_path = candidate
-    else:
-        print("  (안내) Inno Setup 6가 설치되어 있지 않아 Setup.exe 생성은 건너뛰었습니다.")
-        print("         https://jrsoftware.org/isdl.php 설치 후 다시 실행하면 Setup.exe도 자동 생성됩니다.")
+    setup_exe_path = build_setup_installer(version)
 
     if BUILD_WORK.exists():
         shutil.rmtree(BUILD_WORK, ignore_errors=True)
@@ -327,8 +356,41 @@ def verify_and_package(version: str):
     print("========================================")
 
 
+def build_setup_installer(version: str) -> Path | None:
+    iss_path = STD_DIR / "installer.iss"
+    iscc = find_iscc()
+    if iscc and iss_path.is_file():
+        lang_file = find_inno_lang_file(iscc)
+        print(f"  Inno Setup 감지됨 ({iscc}, 언어: {lang_file}) -> Setup.exe 생성 중...")
+        run_step(
+            [
+                str(iscc),
+                f"/DMyAppVersion={version}",
+                f"/DSourceDir={RELEASE_DIR}",
+                f"/DOutputDir={OUT_ROOT}",
+                f"/DLangFile={lang_file}",
+                str(iss_path),
+            ],
+            STD_DIR,
+        )
+        candidate = OUT_ROOT / f"CircusStandard_Setup_v{version}.exe"
+        if candidate.is_file():
+            return candidate
+    else:
+        print("  (안내) Inno Setup 6/7이 감지되지 않아 Setup.exe 생성은 건너뛰었습니다.")
+        print("         https://jrsoftware.org/isdl.php 설치 후 다시 실행하면 Setup.exe도 자동 생성됩니다.")
+    return None
+
+
 def main():
     version = read_app_version()
+    if "--setup-only" in sys.argv[1:]:
+        if not (RELEASE_DIR / EXE_NAME).is_file():
+            raise FileNotFoundError(f"이미 빌드된 폴더가 없습니다: {RELEASE_DIR}")
+        setup_exe = build_setup_installer(version)
+        if setup_exe:
+            print(f"\n[OK] Setup.exe 생성 완료: {setup_exe}")
+        return
     ensure_build_deps()
     prepare_stage()
     build_with_nuitka(version)

@@ -10,6 +10,9 @@
 #ifndef OutputDir
   #define OutputDir "dist_nuitka"
 #endif
+#ifndef LangFile
+  #define LangFile "compiler:Default.isl"
+#endif
 
 [Setup]
 AppId={{9D3A5F22-6C01-4B42-AD5E-802B3312C002}
@@ -29,7 +32,7 @@ CloseApplications=yes
 UninstallDisplayName=LinMonitor 고급형
 
 [Languages]
-Name: "korean"; MessagesFile: "compiler:Languages\Korean.isl"
+Name: "mainlang"; MessagesFile: "{#LangFile}"
 
 [Tasks]
 Name: "desktopicon"; Description: "바탕화면에 바로가기 만들기"; GroupDescription: "추가 옵션:"
