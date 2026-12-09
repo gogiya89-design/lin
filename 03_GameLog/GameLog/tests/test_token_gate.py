@@ -152,6 +152,23 @@ class TokenGateTests(unittest.TestCase):
         self.assertLess(adv_main_start, adv_gate_pos)
         self.assertLess(adv_gate_pos, adv_inst_pos)
 
+    def test_token_gate_dialogs_are_thread_safe_and_well_formed(self):
+        uc_src = (GAMELOG_DIR / "update_client.py").read_text(encoding="utf-8")
+        qt_start = uc_src.index("def ensure_qt_token_gate(")
+        tk_start = uc_src.index("def ensure_tk_token_gate(")
+        qt_src = uc_src[qt_start:tk_start]
+        tk_src = uc_src[tk_start:]
+
+        self.assertIn("sigs = _GateSignals()", qt_src)
+        self.assertIn("dlg._gate_sigs = sigs", qt_src)
+        self.assertIn("result_q: queue.Queue", tk_src)
+        self.assertIn("dlg.after(80, _poll_queue)", tk_src)
+        bg_start = tk_src.index("def _bg():")
+        bg_end = tk_src.index("threading.Thread(target=_bg", bg_start)
+        bg_body = tk_src[bg_start:bg_end]
+        self.assertNotIn("dlg.after", bg_body)
+        self.assertIn("result_q.put", bg_body)
+
 
 if __name__ == "__main__":
     unittest.main()

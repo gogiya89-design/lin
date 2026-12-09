@@ -17,6 +17,7 @@ import hashlib
 import json
 import os
 import platform
+import queue
 import re
 import shutil
 import socket
@@ -799,6 +800,7 @@ def ensure_qt_token_gate(
     layout.addLayout(btn_row)
 
     sigs = _GateSignals()
+    dlg._gate_sigs = sigs
     result = {"token": None, "busy": False}
 
     def _toggle_echo():
@@ -836,7 +838,10 @@ def ensure_qt_token_gate(
         _set_busy(True, "서버에서 회원 및 기기 권한을 확인 중입니다...", "#93c5fd")
 
         def _bg():
-            ok, code, msg, _body = verify_upload_token(root_url, tok)
+            try:
+                ok, code, msg, _body = verify_upload_token(root_url, tok)
+            except Exception as exc:
+                ok, code, msg = False, 0, f"인증 확인 중 오류가 발생했습니다: {exc}"
             sigs.done.emit(ok, code, msg, tok)
 
         threading.Thread(target=_bg, daemon=True).start()
@@ -930,6 +935,7 @@ def ensure_tk_token_gate(
     btn_row.pack(fill="x")
 
     result: dict[str, Any] = {"token": None, "busy": False, "closed": False}
+    result_q: queue.Queue[tuple[bool, str, str]] = queue.Queue()
 
     def _set_busy(busy: bool, msg: str = "", color: str = "#94a3b8"):
         if result["closed"]:
@@ -953,6 +959,23 @@ def ensure_tk_token_gate(
         else:
             _set_busy(False, msg, "#f87171")
 
+    def _poll_queue():
+        if result["closed"]:
+            return
+        try:
+            while True:
+                ok, msg, tok = result_q.get_nowait()
+                _on_done(ok, msg, tok)
+                if result["closed"]:
+                    return
+        except queue.Empty:
+            pass
+        try:
+            if dlg.winfo_exists():
+                dlg.after(80, _poll_queue)
+        except Exception:
+            pass
+
     def _start_verify(_event=None):
         if result["busy"] or result["closed"]:
             return
@@ -963,12 +986,11 @@ def ensure_tk_token_gate(
         _set_busy(True, "서버에서 회원 및 기기 권한을 확인 중입니다...", "#93c5fd")
 
         def _bg():
-            ok, _code, msg, _body = verify_upload_token(root_url, tok)
-            if not result["closed"]:
-                try:
-                    dlg.after(0, lambda o=ok, m=msg, t=tok: _on_done(o, m, t))
-                except Exception:
-                    pass
+            try:
+                ok, _code, msg, _body = verify_upload_token(root_url, tok)
+            except Exception as exc:
+                ok, msg = False, f"인증 확인 중 오류가 발생했습니다: {exc}"
+            result_q.put((ok, msg, tok))
 
         threading.Thread(target=_bg, daemon=True).start()
 
@@ -1003,8 +1025,18 @@ def ensure_tk_token_gate(
     h = max(210, dlg.winfo_reqheight())
     sw, sh = dlg.winfo_screenwidth(), dlg.winfo_screenheight()
     dlg.geometry(f"{w}x{h}+{(sw - w) // 2}+{(sh - h) // 2}")
-    dlg.grab_set()
+    dlg.deiconify()
+    dlg.lift()
+    try:
+        dlg.grab_set()
+    except Exception:
+        pass
+    try:
+        entry.focus_set()
+    except Exception:
+        pass
 
+    dlg.after(80, _poll_queue)
     if len(init_tok) >= 24 and not reason_message:
         dlg.after(120, _start_verify)
 
