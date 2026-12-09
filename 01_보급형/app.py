@@ -190,6 +190,10 @@ class AppController:
         if self._auth_lock_active:
             return
         self._auth_lock_active = True
+        app = QApplication.instance()
+        prev_quit_last = app.quitOnLastWindowClosed() if app is not None else True
+        if app is not None:
+            app.setQuitOnLastWindowClosed(False)
         try:
             try:
                 self.win.buff_timer.stop()
@@ -208,7 +212,6 @@ class AppController:
             uc = _import_update_client()
             if uc is None:
                 QMessageBox.critical(None, "인증 오류", "인증 모듈을 불러올 수 없어 프로그램을 종료합니다.")
-                app = QApplication.instance()
                 if app is not None:
                     app.quit()
                 return
@@ -222,7 +225,6 @@ class AppController:
                 reason_message=reason or "회원 인증이 만료되었거나 차단되었습니다. 다시 인증해 주세요.",
             )
             if not new_tok:
-                app = QApplication.instance()
                 if app is not None:
                     app.quit()
                 return
@@ -236,6 +238,8 @@ class AppController:
             self.sync_svc.start()
             self.win.show()
         finally:
+            if app is not None:
+                app.setQuitOnLastWindowClosed(prev_quit_last)
             self._auth_lock_active = False
 
     def _start_update_check(self):

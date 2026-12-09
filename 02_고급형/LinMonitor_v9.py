@@ -1645,6 +1645,7 @@ class LineageMonitorApp:
         self.last_scan = {k: 0 for k in KEYS}
         self.scan_busy = {}                 # 감시 창(또는 'screen') 단위로 따로 스캔 → 한 창이 느려도 다른 창은 영향 없음
         self.result_queue = queue.Queue()
+        self._ui_event_queue = queue.Queue()
         self._status_job = None
         self._seen_errors = set()
         self.manager = None
@@ -2593,7 +2594,7 @@ class LineageMonitorApp:
                 on_boss_alarm=_boss_alarm,
                 client_mode="advanced",
                 on_monitor_alert_log=_mon_alert_log,
-                on_auth_revoked=lambda _code, msg: self.root.after(0, lambda m=str(msg or ""): self._handle_auth_revoked(m)),
+                on_auth_revoked=lambda _code, msg: self._ui_event_queue.put(("auth_revoked", str(msg or ""))),
             )
             self.homepage_sync.start()
             enabled_var = getattr(self, "ext_alert_enabled_var", None)
@@ -2672,6 +2673,10 @@ class LineageMonitorApp:
                 except Exception:
                     pass
             try:
+                self.root.deiconify()
+            except Exception:
+                pass
+            try:
                 if hasattr(self, "monitor_win") and self.monitor_win is not None:
                     self.monitor_win.deiconify()
             except Exception:
@@ -2715,10 +2720,7 @@ class LineageMonitorApp:
         def _bg():
             rel = uc.fetch_latest_release(base_url, token, "advanced", APP_VERSION)
             if rel:
-                try:
-                    self.root.after(0, lambda r=rel: self._handle_update_release(r))
-                except Exception:
-                    pass
+                self._ui_event_queue.put(("update_release", rel))
 
         threading.Thread(target=_bg, daemon=True).start()
 
@@ -4472,6 +4474,18 @@ class LineageMonitorApp:
             self.result_queue.put(result)
 
     def _poll_results(self):
+        while True:
+            try:
+                ev_kind, ev_payload = self._ui_event_queue.get_nowait()
+            except queue.Empty:
+                break
+            try:
+                if ev_kind == "auth_revoked":
+                    self._handle_auth_revoked(str(ev_payload or ""))
+                elif ev_kind == "update_release":
+                    self._handle_update_release(ev_payload)
+            except Exception:
+                _log(f"ui_event({ev_kind}): " + traceback.format_exc())
         while True:
             try:
                 res = self.result_queue.get_nowait()

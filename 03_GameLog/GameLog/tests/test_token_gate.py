@@ -169,6 +169,15 @@ class TokenGateTests(unittest.TestCase):
         self.assertNotIn("dlg.after", bg_body)
         self.assertIn("result_q.put", bg_body)
 
+        std_app = (REPO_ROOT / "01_보급형" / "app.py").read_text(encoding="utf-8")
+        self.assertIn("setQuitOnLastWindowClosed(False)", std_app)
+
+        adv_app = (REPO_ROOT / "02_고급형" / "LinMonitor_v9.py").read_text(encoding="utf-8")
+        self.assertIn("self._ui_event_queue = queue.Queue()", adv_app)
+        self.assertIn('self._ui_event_queue.put(("auth_revoked"', adv_app)
+        self.assertIn('self._ui_event_queue.put(("update_release"', adv_app)
+        self.assertIn("self.root.deiconify()", adv_app)
+
 
 if __name__ == "__main__":
     unittest.main()
