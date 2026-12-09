@@ -1083,7 +1083,7 @@
           <button class="nav-link" type="button" data-view="records">핵심 노트</button>
           <button class="nav-link" type="button" data-view="analysis">📊 상세 분석</button>
           <button class="nav-link" type="button" data-view="boss">⏰ 보스타임</button>
-          <button class="nav-link" type="button" data-view="skin">스킨</button>
+          <button class="nav-link" type="button" data-view="down">다운</button>
           <button id="navAdminBtn" class="nav-link hidden" type="button" data-view="admin">마스터 관리</button>
         </nav>
         <div class="top-actions">
@@ -1619,11 +1619,15 @@
           <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:10px;">
             <div>
               <h3 style="margin:0; font-size:16px;">앱 릴리즈 · 자동 업데이트 관리 (R2: pier-rot)</h3>
-              <p class="section-sub" style="margin:4px 0 0;">보급형·고급형 업데이트 ZIP을 등록하고, 미루기 횟수(기본 2회) 또는 즉시 강제 업데이트를 제어합니다.</p>
+              <p class="section-sub" style="margin:4px 0 0;">설치형(.exe) 및 자동 업데이트(.zip)를 관리합니다. (.zip은 업데이터용, .exe는 홈페이지 다운 탭 배포용)</p>
             </div>
-            <button id="adminReleasesRefreshBtn" class="btn btn-secondary btn-sm" type="button">새로고침</button>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button id="adminR2ObjectsBtn" class="btn btn-secondary btn-sm" type="button">R2 버킷 파일 불러오기</button>
+              <button id="adminReleasesRefreshBtn" class="btn btn-secondary btn-sm" type="button">새로고침</button>
+            </div>
           </div>
           <div id="adminR2StatusBanner" class="notice-banner info" style="margin-bottom:12px;">R2 연결 상태 확인 중...</div>
+          <div id="adminR2ObjectsWrap" class="hidden" style="margin-bottom:14px;"></div>
 
           <form id="adminReleaseForm" style="margin-bottom:16px;">
             <div class="split-grid">
@@ -1635,8 +1639,8 @@
                 </select>
               </div>
               <div class="field">
-                <label for="relVersion">버전 (예: 1.1.0)</label>
-                <input id="relVersion" class="input mono" type="text" placeholder="1.1.0" required />
+                <label for="relVersion">버전 (예: 1.0.0 또는 1.1.0)</label>
+                <input id="relVersion" class="input mono" type="text" placeholder="1.0.0" required />
               </div>
             </div>
             <div class="split-grid">
@@ -1644,7 +1648,7 @@
                 <label for="relUploadMode">등록 방식</label>
                 <select id="relUploadMode" class="select">
                   <option value="file">파일 직접 업로드 (최대 95MB)</option>
-                  <option value="r2key">R2 키 등록 (95MB 초과 대용량 · manifest.json 입력)</option>
+                  <option value="r2key">R2 키 등록 (95MB 초과 대용량 · R2 버킷 파일 연결)</option>
                 </select>
               </div>
               <div class="field">
@@ -1658,18 +1662,18 @@
               </div>
             </div>
             <div id="relFileModeWrap" class="field">
-              <label for="relFileInput">업데이트 파일 (.zip 또는 .exe)</label>
+              <label for="relFileInput">업데이트/설치 파일 (.zip 또는 .exe)</label>
               <input id="relFileInput" class="input" type="file" accept=".zip,.exe" />
             </div>
             <div id="relR2KeyModeWrap" class="hidden">
               <div class="split-grid">
                 <div class="field">
-                  <label for="relR2Key">R2 객체 키 (예: releases/standard/v1.1.0/CircusStandard_v1.1.0.zip)</label>
-                  <input id="relR2Key" class="input mono" type="text" placeholder="releases/standard/v1.1.0/..." />
+                  <label for="relR2Key">R2 객체 키 (예: CircusStandard_Setup_v1.0.0.exe)</label>
+                  <input id="relR2Key" class="input mono" type="text" placeholder="CircusStandard_Setup_v1.0.0.exe 또는 releases/standard/v1.1.0/..." />
                 </div>
                 <div class="field">
-                  <label for="relSha256">SHA-256 해시 (64자리 · manifest.json 참고)</label>
-                  <input id="relSha256" class="input mono" type="text" maxlength="64" placeholder="64자리 hex" />
+                  <label for="relSha256">SHA-256 해시 (.zip 자동 업데이트 필수 / .exe 설치형 선택)</label>
+                  <input id="relSha256" class="input mono" type="text" maxlength="64" placeholder="64자리 hex (.exe 설치형은 비워도 됨)" />
                 </div>
               </div>
             </div>
@@ -1882,15 +1886,38 @@
         <div id="bossViewRoot"></div>
       </section>
 
-      <!-- Skin Placeholder View -->
-      <section id="skinView" class="hidden">
+      <!-- Downloads & Skins View -->
+      <section id="downView" class="hidden">
         <div class="section-head">
           <div>
-            <h2 class="section-title">스킨</h2>
+            <h2 class="section-title">다운</h2>
+            <p class="section-sub">서커스단 승인 회원 전용 프로그램 설치 파일 및 스킨 다운로드</p>
+          </div>
+          <button id="downloadsRefreshBtn" class="btn btn-secondary btn-sm" type="button">새로고침</button>
+        </div>
+
+        <div class="panel">
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:12px;">
+            <div>
+              <h3 style="margin:0; font-size:16px;">프로그램 다운로드</h3>
+              <p class="section-sub" style="margin:4px 0 0;">로그인된 단원만 다운로드할 수 있습니다. 설치 후 마이페이지의 업로드 토큰을 입력하면 자동 업데이트가 연동됩니다.</p>
+            </div>
+          </div>
+          <div id="downloadR2Notice" class="notice-banner info hidden" style="margin-bottom:12px;"></div>
+          <div id="downloadAppsGrid" class="split-grid">
+            <div class="empty-state" style="padding: 28px 16px;">다운로드 정보를 불러오는 중...</div>
+          </div>
+          <div class="notice-banner info" style="margin-top:14px;">
+            Windows에서 "Windows의 PC 보호" 창이 표시되면 <strong>[추가 정보] → [실행]</strong>을 눌러 설치를 진행해 주세요.
           </div>
         </div>
-        <div class="panel">
-          <div class="empty-state" style="padding: 48px 16px; font-size: 15px;">구현중...</div>
+
+        <div class="panel" style="margin-top: 16px;">
+          <div style="margin-bottom:12px;">
+            <h3 style="margin:0; font-size:16px;">스킨</h3>
+            <p class="section-sub" style="margin:4px 0 0;">인게임 · UI 커스텀 스킨 자료실</p>
+          </div>
+          <div class="empty-state" style="padding: 40px 16px; font-size: 15px; border: 1px dashed var(--line); border-radius: 10px;">제작중...</div>
         </div>
       </section>
     </main>
@@ -2608,6 +2635,7 @@
     });
 
     function switchView(view) {
+      if (view === 'skin') view = 'down';
       if (view === 'admin' && !isMasterEffective()) {
         view = 'notice';
       }
@@ -2624,7 +2652,7 @@
       $('#recordsView').classList.add('hidden');
       $('#analysisView').classList.add('hidden');
       $('#bossView')?.classList.add('hidden');
-      $('#skinView')?.classList.add('hidden');
+      $('#downView')?.classList.add('hidden');
       $('#adminView').classList.add('hidden');
       $('#mypageView').classList.add('hidden');
 
@@ -2649,8 +2677,9 @@
         if (window.BossTimerUI) {
           window.BossTimerUI.init();
         }
-      } else if (view === 'skin') {
-        $('#skinView')?.classList.remove('hidden');
+      } else if (view === 'down') {
+        $('#downView')?.classList.remove('hidden');
+        loadDownloadsView();
       } else if (view === 'admin') {
         $('#adminView').classList.remove('hidden');
         loadAdminPanel();
@@ -7184,6 +7213,166 @@
         banner.textContent = `릴리즈 목록 로드 실패: ${err.message}`;
       }
     }
+
+    async function loadDownloadsView() {
+      const grid = document.getElementById('downloadAppsGrid');
+      const notice = document.getElementById('downloadR2Notice');
+      if (!grid) return;
+      grid.innerHTML = '';
+      grid.appendChild(el('div', { className: 'empty-state', style: 'padding:28px 16px;', text: '다운로드 정보를 불러오는 중...' }));
+      if (notice) {
+        notice.className = 'notice-banner info hidden';
+        notice.textContent = '';
+      }
+      try {
+        const data = await apiFetch('/api/downloads');
+        if (notice && !data.r2Bound) {
+          notice.className = 'notice-banner info';
+          notice.textContent = '로컬 미리보기 환경입니다. 실제 Cloudflare 배포 환경에서는 R2 버킷(pier-rot)에서 바로 다운로드됩니다.';
+        }
+        grid.innerHTML = '';
+
+        const renderProductCard = (title, desc, itemSet) => {
+          const card = el('div', {
+            style: 'border:1px solid var(--line); border-radius:12px; padding:16px; background:var(--panel-2, rgba(255,255,255,0.02)); display:flex; flex-direction:column; justify-content:space-between; gap:12px;',
+          });
+          const head = el('div', {}, [
+            el('div', { style: 'display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;' }, [
+              el('h4', { style: 'margin:0; font-size:16px;', text: title }),
+              itemSet?.installer || itemSet?.archive
+                ? el('span', {
+                    className: 'mono',
+                    style: 'font-size:12px; padding:2px 8px; border-radius:999px; border:1px solid var(--line);',
+                    text: `v${(itemSet.installer || itemSet.archive).version}`,
+                  })
+                : el('span', { style: 'font-size:12px; color:var(--muted);', text: '준비중' }),
+            ]),
+            el('p', { className: 'section-sub', style: 'margin:6px 0 0;', text: desc }),
+          ]);
+          card.appendChild(head);
+
+          const body = el('div', { style: 'display:flex; flex-direction:column; gap:8px;' });
+          const fmtSize = (sz) => (Number(sz) > 0 ? `${(Number(sz) / (1024 * 1024)).toFixed(1)} MB` : '');
+
+          if (itemSet?.installer) {
+            const inst = itemSet.installer;
+            const metaLine = [inst.file_name, fmtSize(inst.file_size)].filter(Boolean).join(' · ');
+            body.appendChild(
+              el('div', { className: 'mono', style: 'font-size:12px; color:var(--muted); word-break:break-all;', text: metaLine })
+            );
+            if (inst.changelog) {
+              body.appendChild(
+                el('div', { style: 'font-size:12px; white-space:pre-line; color:var(--text); opacity:0.9;', text: inst.changelog })
+              );
+            }
+            body.appendChild(
+              el('a', {
+                href: inst.download_url,
+                download: inst.file_name || 'Setup.exe',
+                className: 'btn btn-primary btn-sm',
+                style: 'text-align:center; text-decoration:none;',
+                text: `설치 프로그램 다운로드 (v${inst.version})`,
+              })
+            );
+          } else {
+            body.appendChild(
+              el('div', { className: 'empty-state', style: 'padding:14px 10px; font-size:13px;', text: '설치 파일 준비중...' })
+            );
+          }
+
+          if (itemSet?.archive) {
+            const arc = itemSet.archive;
+            const arcSize = fmtSize(arc.file_size);
+            body.appendChild(
+              el('a', {
+                href: arc.download_url,
+                download: arc.file_name || 'update.zip',
+                className: 'btn btn-secondary btn-sm',
+                style: 'text-align:center; text-decoration:none;',
+                text: `수동/무설치 ZIP 받기 (v${arc.version}${arcSize ? ` · ${arcSize}` : ''})`,
+              })
+            );
+          }
+
+          card.appendChild(body);
+          return card;
+        };
+
+        grid.appendChild(
+          renderProductCard(
+            '보급형 (CircusStandard)',
+            '실시간 모니터링 + 자동 업데이터 포함 설치 패키지 (.exe)',
+            data.standard
+          )
+        );
+        grid.appendChild(
+          renderProductCard(
+            '고급형 (LinMonitor)',
+            '고급 기능 + 자동 업데이터 포함 설치 패키지 (.exe)',
+            data.advanced
+          )
+        );
+      } catch (err) {
+        grid.innerHTML = '';
+        grid.appendChild(el('div', { className: 'notice-banner error', text: `다운로드 목록을 불러오지 못했습니다: ${err.message}` }));
+      }
+    }
+
+    async function loadAdminR2Objects() {
+      const wrap = document.getElementById('adminR2ObjectsWrap');
+      if (!wrap) return;
+      wrap.classList.remove('hidden');
+      wrap.innerHTML = '';
+      wrap.appendChild(el('div', { className: 'notice-banner info', text: 'R2 버킷(pier-rot) 파일 목록 조회 중...' }));
+      try {
+        const data = await apiFetch('/api/admin/r2-objects');
+        wrap.innerHTML = '';
+        if (!data.r2Bound) {
+          wrap.appendChild(el('div', { className: 'notice-banner info', text: data.error || 'R2 버킷이 연결되지 않았습니다.' }));
+          return;
+        }
+        const objs = Array.isArray(data.objects) ? data.objects : [];
+        if (!objs.length) {
+          wrap.appendChild(el('div', { className: 'notice-banner info', text: 'R2 버킷(pier-rot)에 .exe 또는 .zip 파일이 없습니다.' }));
+          return;
+        }
+        const box = el('div', { style: 'border:1px solid var(--line); border-radius:10px; padding:10px 12px; display:flex; flex-direction:column; gap:8px;' });
+        box.appendChild(el('div', { style: 'font-size:13px; font-weight:600;', text: `R2 버킷(pier-rot) 감지 파일 (${objs.length}개)` }));
+        for (const o of objs) {
+          const mb = o.size > 0 ? `${(o.size / (1024 * 1024)).toFixed(1)} MB` : '-';
+          const fillBtn = el('button', {
+            type: 'button',
+            className: 'btn btn-secondary btn-sm',
+            text: '양식 채우기',
+            onClick: () => {
+              const keyStr = String(o.key || '');
+              const isAdv = /linmonitor|advanced/i.test(keyStr);
+              const verMatch = keyStr.match(/v?(\d+\.\d+\.\d+)/i);
+              $('#relProduct').value = isAdv ? 'advanced' : 'standard';
+              $('#relVersion').value = verMatch ? verMatch[1] : '1.0.0';
+              $('#relUploadMode').value = 'r2key';
+              $('#relFileModeWrap').classList.add('hidden');
+              $('#relR2KeyModeWrap').classList.remove('hidden');
+              $('#relR2Key').value = keyStr;
+              showBanner('globalAlert', `"${keyStr}" 정보를 릴리즈 등록 양식에 채웠습니다.`, 'info');
+            },
+          });
+          box.appendChild(
+            el('div', { style: 'display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;' }, [
+              el('span', { className: 'mono', style: 'font-size:12px; word-break:break-all;', text: `${o.key} (${mb})` }),
+              fillBtn,
+            ])
+          );
+        }
+        wrap.appendChild(box);
+      } catch (err) {
+        wrap.innerHTML = '';
+        wrap.appendChild(el('div', { className: 'notice-banner error', text: `R2 목록 조회 실패: ${err.message}` }));
+      }
+    }
+
+    document.getElementById('downloadsRefreshBtn')?.addEventListener('click', () => loadDownloadsView());
+    document.getElementById('adminR2ObjectsBtn')?.addEventListener('click', () => loadAdminR2Objects());
 
     document.getElementById('relUploadMode')?.addEventListener('change', () => {
       const mode = $('#relUploadMode').value;

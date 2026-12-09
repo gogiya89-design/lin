@@ -186,10 +186,20 @@ function sanitizeReleaseFileName(raw, product, version) {
   return `${label}_v${version}.zip`;
 }
 
-function isSafeR2ReleaseKey(key, product) {
+function isSafeR2ReleaseKey(key, product = '') {
   const s = String(key || '').trim();
-  if (!s || s.includes('..') || s.includes('\\') || s.length > 220) return false;
-  return new RegExp(`^releases/${product}/[A-Za-z0-9._/-]+\\.(zip|exe)$`, 'i').test(s);
+  if (!s || s.startsWith('/') || s.includes('..') || s.includes('\\') || s.length > 220) return false;
+  if (!/^[A-Za-z0-9._/-]+\.(zip|exe)$/i.test(s)) return false;
+  if (s.startsWith('releases/')) {
+    return product ? new RegExp(`^releases/${product}/[A-Za-z0-9._/-]+\\.(zip|exe)$`, 'i').test(s) : true;
+  }
+  return /^(CircusStandard|LinMonitor)/i.test(s);
+}
+
+function isSafeR2DownloadKey(key) {
+  const s = String(key || '').trim();
+  if (!s || s.startsWith('/') || s.includes('..') || s.includes('\\') || s.length > 220) return false;
+  return /^(?:releases\/(?:standard|advanced)\/)?(?:CircusStandard|LinMonitor)[A-Za-z0-9._/-]*\.(?:exe|zip)$/i.test(s);
 }
 
 async function sha256HexBuffer(arrayBuffer) {
@@ -6144,7 +6154,7 @@ export function createApiRouter() {
     const row = await db
       .prepare(
         `SELECT * FROM app_releases
-         WHERE product = ? AND is_active = 1
+         WHERE product = ? AND is_active = 1 AND lower(file_name) LIKE '%.zip'
          ORDER BY id DESC LIMIT 1`
       )
       .bind(product)
@@ -6155,6 +6165,140 @@ export function createApiRouter() {
     const rel = formatReleaseRow(row);
     delete rel.r2_key;
     return c.json({ ok: true, product, hasRelease: true, release: rel });
+  });
+
+  function extractVersionFromName(name) {
+    const m = String(name || '').match(/v?(\d+\.\d+\.\d+)/i);
+    return m ? m[1] : '1.0.0';
+  }
+
+  function compareSemverDesc(a, b) {
+    const pa = String(a || '0.0.0').split('.').map((n) => Number.parseInt(n, 10) || 0);
+    const pb = String(b || '0.0.0').split('.').map((n) => Number.parseInt(n, 10) || 0);
+    for (let i = 0; i < 3; i++) {
+      if ((pb[i] || 0) !== (pa[i] || 0)) return (pb[i] || 0) - (pa[i] || 0);
+    }
+    return 0;
+  }
+
+  // 로그인 + 승인 회원 전용 다운로드 목록 ('다운' 탭용)
+  api.get('/downloads', requireAuth, async (c) => {
+    const db = c.get('db');
+    const bucket = c.get('env')?.RELEASES_BUCKET;
+    const r2Bound = Boolean(bucket && typeof bucket.get === 'function');
+
+    const { results } = await db
+      .prepare('SELECT * FROM app_releases WHERE is_active = 1 ORDER BY id DESC LIMIT 60')
+      .all()
+      .catch(() => ({ results: [] }));
+    const rows = results || [];
+
+    const pickDbItem = (product, ext) => {
+      const match = rows.find(
+        (r) =>
+          r.product === product &&
+          String(r.file_name || '').toLowerCase().endsWith(ext)
+      );
+      if (!match) return null;
+      return {
+        source: 'release',
+        id: Number(match.id),
+        product: match.product,
+        version: match.version,
+        file_name: match.file_name,
+        file_size: Number(match.file_size || 0),
+        changelog: match.changelog || '',
+        created_at: match.created_at,
+        download_url: `/api/updates/download/${match.id}`,
+      };
+    };
+
+    const result = {
+      standard: {
+        installer: pickDbItem('standard', '.exe'),
+        archive: pickDbItem('standard', '.zip'),
+      },
+      advanced: {
+        installer: pickDbItem('advanced', '.exe'),
+        archive: pickDbItem('advanced', '.zip'),
+      },
+    };
+
+    // DB에 아직 수동 등록하지 않았더라도 R2 버킷에 올라간 Setup.exe / ZIP을 자동 감지
+    if (bucket && typeof bucket.list === 'function') {
+      try {
+        const listed = await bucket.list({ limit: 100 });
+        const objects = (listed?.objects || []).filter((obj) => isSafeR2DownloadKey(obj.key));
+        const findR2Best = (prefixRegex, ext) => {
+          const matches = objects
+            .filter((o) => {
+              const base = String(o.key).split('/').pop() || '';
+              return prefixRegex.test(base) && base.toLowerCase().endsWith(ext);
+            })
+            .map((o) => {
+              const base = String(o.key).split('/').pop() || o.key;
+              return {
+                source: 'r2',
+                key: o.key,
+                version: extractVersionFromName(base),
+                file_name: base,
+                file_size: Number(o.size || 0),
+                changelog: '',
+                created_at: o.uploaded ? new Date(o.uploaded).toISOString() : '',
+                download_url: `/api/downloads/r2?key=${encodeURIComponent(o.key)}`,
+              };
+            })
+            .sort((a, b) => compareSemverDesc(a.version, b.version) || String(b.created_at).localeCompare(String(a.created_at)));
+          return matches[0] || null;
+        };
+
+        if (!result.standard.installer) {
+          result.standard.installer = findR2Best(/^CircusStandard_Setup/i, '.exe');
+        }
+        if (!result.standard.archive) {
+          result.standard.archive = findR2Best(/^CircusStandard(?!_Setup)/i, '.zip');
+        }
+        if (!result.advanced.installer) {
+          result.advanced.installer = findR2Best(/^LinMonitor.*Setup/i, '.exe');
+        }
+        if (!result.advanced.archive) {
+          result.advanced.archive = findR2Best(/^LinMonitor(?!.*Setup)/i, '.zip');
+        }
+      } catch (err) {
+        console.error('R2 list in /downloads failed:', err?.message || err);
+      }
+    }
+
+    return c.json({ ok: true, r2Bound, ...result });
+  });
+
+  // 회원 전용 R2 직접 프록시 다운로드 (공개 개발 URL 없이 Worker 인증으로 안전 제공)
+  api.get('/downloads/r2', requireAuth, async (c) => {
+    const key = String(c.req.query('key') || '').trim();
+    if (!isSafeR2DownloadKey(key)) {
+      return c.json({ error: '허용되지 않은 다운로드 파일 경로입니다.' }, 400);
+    }
+    const bucket = c.get('env')?.RELEASES_BUCKET;
+    if (!bucket || typeof bucket.get !== 'function') {
+      return c.json({ error: 'R2 버킷(pier-rot)이 연결되지 않은 환경입니다.' }, 503);
+    }
+    const obj = await bucket.get(key);
+    if (!obj) {
+      return c.json({ error: 'R2 저장소에서 요청한 파일을 찾을 수 없습니다.' }, 404);
+    }
+    const baseName = String(key).split('/').pop() || 'download.exe';
+    const safeName = baseName.replace(/[^A-Za-z0-9._-]/g, '_');
+    const contentType = safeName.toLowerCase().endsWith('.exe')
+      ? 'application/octet-stream'
+      : 'application/zip';
+    const headers = new Headers();
+    headers.set('Content-Type', contentType);
+    headers.set('Content-Disposition', `attachment; filename="${safeName}"`);
+    headers.set('Cache-Control', 'no-store');
+    if (typeof obj.size === 'number' && obj.size > 0) {
+      headers.set('Content-Length', String(obj.size));
+    }
+    return new Response(obj.body, { status: 200, headers });
   });
 
   api.get('/updates/download/:id', async (c) => {
@@ -6221,6 +6365,22 @@ export function createApiRouter() {
       bucketName: 'pier-rot',
       releases: (results || []).map(formatReleaseRow),
     });
+  });
+
+  api.get('/admin/r2-objects', requireAuth, requireMaster, async (c) => {
+    const bucket = c.get('env')?.RELEASES_BUCKET;
+    if (!bucket || typeof bucket.list !== 'function') {
+      return c.json({ ok: false, r2Bound: false, objects: [], error: 'R2 버킷(pier-rot)이 연결되지 않았습니다.' });
+    }
+    const listed = await bucket.list({ limit: 100 });
+    const objects = (listed?.objects || [])
+      .filter((o) => /\.(exe|zip)$/i.test(String(o.key || '')))
+      .map((o) => ({
+        key: o.key,
+        size: Number(o.size || 0),
+        uploaded: o.uploaded ? new Date(o.uploaded).toISOString() : '',
+      }));
+    return c.json({ ok: true, r2Bound: true, objects });
   });
 
   api.post('/admin/releases', requireAuth, requireMaster, async (c) => {
@@ -6302,10 +6462,14 @@ export function createApiRouter() {
         return c.json({ error: '버전은 1.0.0 형식으로 입력해 주세요.' }, 400);
       }
       if (!isSafeR2ReleaseKey(r2Key, product)) {
-        return c.json({ error: `R2 키는 releases/${product}/...(.zip/.exe) 형식이어야 합니다.` }, 400);
+        return c.json({ error: 'R2 키는 CircusStandard_..., LinMonitor_... 또는 releases/product/...(.zip/.exe) 형식이어야 합니다.' }, 400);
       }
-      if (!/^[a-f0-9]{64}$/.test(sha256)) {
-        return c.json({ error: 'SHA-256 해시(64자리 소문자/대문자 hex)를 정확히 입력해 주세요.' }, 400);
+      const isZipUpdate = r2Key.toLowerCase().endsWith('.zip');
+      if (isZipUpdate && !/^[a-f0-9]{64}$/.test(sha256)) {
+        return c.json({ error: '자동 업데이트(.zip)는 SHA-256 해시(64자리 hex)를 정확히 입력해 주세요.' }, 400);
+      }
+      if (!isZipUpdate && sha256 && !/^[a-f0-9]{64}$/.test(sha256)) {
+        return c.json({ error: 'SHA-256 해시를 입력할 경우 64자리 hex 형식이어야 합니다.' }, 400);
       }
       fileName = sanitizeReleaseFileName(body.file_name || r2Key, product, version);
       if (bucket && typeof bucket.head === 'function') {
