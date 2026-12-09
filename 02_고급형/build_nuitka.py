@@ -18,17 +18,42 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import zipfile
 from pathlib import Path
 
 ADV_DIR = Path(__file__).resolve().parent
 REPO_ROOT = ADV_DIR.parent
 GAMELOG_DIR = REPO_ROOT / "03_GameLog" / "GameLog"
-STAGE_DIR = ADV_DIR / "_nuitka_stage"
 OUT_ROOT = ADV_DIR / "dist_nuitka"
 RELEASE_DIR = OUT_ROOT / "서커스단_고급형"
 EXE_NAME = "LinMonitor_v9.exe"
 UPDATER_NAME = "LinUpdater.exe"
+
+
+def _ascii_build_root(tag: str = "adv") -> Path:
+    """Return a pure-ASCII build root so MinGW64 ld.exe never hits Korean 8.3 short paths."""
+    candidates = [
+        Path(tempfile.gettempdir()) / f"lin_nuitka_{tag}",
+        Path(os.environ.get("ProgramData") or r"C:\ProgramData") / f"lin_nuitka_{tag}",
+        Path(r"C:\_lin_nuitka_tmp") / tag,
+    ]
+    for cand in candidates:
+        if str(cand).isascii():
+            try:
+                cand.mkdir(parents=True, exist_ok=True)
+                return cand
+            except Exception:
+                continue
+    fallback = Path(tempfile.gettempdir()) / f"lin_nuitka_{tag}"
+    fallback.mkdir(parents=True, exist_ok=True)
+    return fallback
+
+
+BUILD_WORK = _ascii_build_root("advanced")
+STAGE_DIR = BUILD_WORK / "stage"
+BUILD_OUT = BUILD_WORK / "out"
+STAGE_PKG_DIR = BUILD_OUT / "pkg"
 
 SHARED_PY_MODULES = [
     "process_manager",
@@ -111,7 +136,10 @@ def prepare_stage():
 
 def build_with_nuitka(version: str):
     ver4 = f"{version}.0"
-    print(f"[3/5] Nuitka C 네이티브 컴파일 중 (고급형 v{version})...")
+    print(f"[3/5] Nuitka C 네이티브 컴파일 중 (고급형 v{version}, ASCII 임시 빌드경로: {BUILD_WORK})...")
+    if BUILD_OUT.exists():
+        shutil.rmtree(BUILD_OUT)
+    BUILD_OUT.mkdir(parents=True, exist_ok=True)
     if OUT_ROOT.exists():
         shutil.rmtree(OUT_ROOT)
     OUT_ROOT.mkdir(parents=True, exist_ok=True)
@@ -131,7 +159,7 @@ def build_with_nuitka(version: str):
         "--include-package=PIL",
         "--include-package=cv2",
         "--include-package=pyautogui",
-        f"--output-dir={OUT_ROOT}",
+        f"--output-dir={BUILD_OUT}",
         f"--output-filename={EXE_NAME}",
         "--company-name=Circus",
         "--product-name=LinMonitor",
@@ -145,13 +173,15 @@ def build_with_nuitka(version: str):
     cmd_main.append(str(STAGE_DIR / "LinMonitor_v9.py"))
     run_step(cmd_main, STAGE_DIR, env=env)
 
-    dist_folder = OUT_ROOT / "LinMonitor_v9.dist"
+    dist_folder = BUILD_OUT / "LinMonitor_v9.dist"
     if not dist_folder.is_dir():
         raise RuntimeError(f"Nuitka 출력 폴더를 찾을 수 없습니다: {dist_folder}")
-    dist_folder.rename(RELEASE_DIR)
+    if STAGE_PKG_DIR.exists():
+        shutil.rmtree(STAGE_PKG_DIR)
+    dist_folder.rename(STAGE_PKG_DIR)
 
     print("[4/5] 공통 업데이터 LinUpdater.exe 컴파일 중...")
-    upd_out = OUT_ROOT / "_updater_tmp"
+    upd_out = BUILD_OUT / "_updater_tmp"
     upd_out.mkdir(parents=True, exist_ok=True)
     cmd_upd = [
         sys.executable, "-m", "nuitka",
@@ -173,8 +203,9 @@ def build_with_nuitka(version: str):
     built_upd = upd_out / UPDATER_NAME
     if not built_upd.is_file():
         raise RuntimeError(f"LinUpdater.exe 빌드 결과를 찾을 수 없습니다: {built_upd}")
-    shutil.copy2(built_upd, RELEASE_DIR / UPDATER_NAME)
+    shutil.copy2(built_upd, STAGE_PKG_DIR / UPDATER_NAME)
     shutil.rmtree(upd_out, ignore_errors=True)
+    shutil.copytree(STAGE_PKG_DIR, RELEASE_DIR)
 
 
 def verify_and_package(version: str):
@@ -236,8 +267,8 @@ def verify_and_package(version: str):
     else:
         print("  (안내) Inno Setup 6가 설치되어 있지 않아 Setup.exe 생성은 건너뛰었습니다.")
 
-    if STAGE_DIR.exists():
-        shutil.rmtree(STAGE_DIR, ignore_errors=True)
+    if BUILD_WORK.exists():
+        shutil.rmtree(BUILD_WORK, ignore_errors=True)
 
     size_mb = zip_size / (1024 * 1024)
     print("\n========================================")
