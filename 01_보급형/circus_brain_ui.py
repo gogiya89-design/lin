@@ -389,7 +389,7 @@ class MainWindow(QMainWindow):
         lbl.setObjectName("muted")
         self.token = QLineEdit(str(prefs.get("homepage_upload_token") or ""))
         self.token.setEchoMode(QLineEdit.EchoMode.Password)
-        self.token.setPlaceholderText("마이페이지 업로드 토큰")
+        self.token.setPlaceholderText("홈페이지 [다운] 탭 연동 토큰")
         btn_save = QPushButton("저장")
         tok.addWidget(lbl)
         tok.addWidget(self.token, 1)

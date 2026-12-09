@@ -147,22 +147,29 @@ class UiSignals(QObject):
     sync = Signal(str, str)
     account_note = Signal(int, str)
     update_found = Signal(object)
+    auth_revoked = Signal(str)
+    token_check_done = Signal(bool, int, str, str)
 
 
 class AppController:
     def __init__(self, win: MainWindow, cfg: StandardConfig):
         self.win = win
         self.cfg = cfg
+        self._auth_lock_active = False
+        self._last_verified_token = str(cfg.get("homepage_upload_token") or "").strip()
         self.signals = UiSignals()
         self.signals.accounts.connect(self.refresh_accounts)
         self.signals.sync.connect(self._show_sync)
         self.signals.account_note.connect(self._account_note)
         self.signals.update_found.connect(self._handle_update_release)
+        self.signals.auth_revoked.connect(self._handle_auth_revoked)
+        self.signals.token_check_done.connect(self._on_token_check_done)
 
         self.accounts = AccountWorkerManager(on_update=self.signals.accounts.emit)
         self.sync_svc = HomepageSyncService(
             cfg,
             on_status=lambda text, fg, running: self.signals.sync.emit(text, fg),
+            on_auth_revoked=lambda _code, msg: self.signals.auth_revoked.emit(str(msg or "인증이 만료되었거나 차단되었습니다.")),
         )
         self.win.prefs_hook = self.persist
         self.win.close_guard = self.close_guard
@@ -178,6 +185,58 @@ class AppController:
         if os.name == "nt":
             QTimer.singleShot(500, self._maybe_prompt_desktop_shortcut)
         QTimer.singleShot(1200, self._start_update_check)
+
+    def _handle_auth_revoked(self, reason: str):
+        if self._auth_lock_active:
+            return
+        self._auth_lock_active = True
+        try:
+            try:
+                self.win.buff_timer.stop()
+            except Exception:
+                pass
+            try:
+                self.sync_svc.stop()
+            except Exception:
+                pass
+            try:
+                self.accounts.shutdown_all(graceful=True, stop_workers=True)
+            except Exception:
+                pass
+            self.win.hide()
+
+            uc = _import_update_client()
+            if uc is None:
+                QMessageBox.critical(None, "인증 오류", "인증 모듈을 불러올 수 없어 프로그램을 종료합니다.")
+                app = QApplication.instance()
+                if app is not None:
+                    app.quit()
+                return
+
+            base_url = self.sync_svc.get_homepage_url() or uc.DEFAULT_HOMEPAGE_URL
+            new_tok = uc.ensure_qt_token_gate(
+                None,
+                base_url=base_url,
+                initial_token=str(self.cfg.get("homepage_upload_token") or "").strip(),
+                app_name="서커스단 보급형",
+                reason_message=reason or "회원 인증이 만료되었거나 차단되었습니다. 다시 인증해 주세요.",
+            )
+            if not new_tok:
+                app = QApplication.instance()
+                if app is not None:
+                    app.quit()
+                return
+
+            self._last_verified_token = new_tok
+            self.cfg.set("homepage_upload_token", new_tok)
+            self.cfg.save()
+            self.win.token.setText(new_tok)
+            self.win.set_sync_status("토큰 재인증 완료", "#198754")
+            self.accounts.start_polling()
+            self.sync_svc.start()
+            self.win.show()
+        finally:
+            self._auth_lock_active = False
 
     def _start_update_check(self):
         uc = _import_update_client()
@@ -239,7 +298,11 @@ class AppController:
         self.cfg.set("buff_alarm", not win.shield.muted)
         self.cfg.set("dark", bool(win.dark))
         self.cfg.set("homepage_auto_sync", bool(win.chk_auto.isChecked()))
-        self.cfg.set("homepage_upload_token", win.token.text().strip())
+        tok_txt = win.token.text().strip()
+        if len(tok_txt) >= 24:
+            self.cfg.set("homepage_upload_token", tok_txt)
+        elif self._last_verified_token:
+            self.cfg.set("homepage_upload_token", self._last_verified_token)
         if hasattr(win, "slot1_label") and hasattr(win, "slot2_label"):
             self.cfg.set("homepage_slot1_label", win.slot1_label.currentText().strip() or "계정1")
             self.cfg.set("homepage_slot2_label", win.slot2_label.currentText().strip() or "계정2")
@@ -404,21 +467,40 @@ class AppController:
 
     def on_save_token(self):
         token = self.win.token.text().strip()
-        self.cfg.set("homepage_upload_token", token)
-        self.cfg.save()
         if len(token) < 24:
-            self.win.set_sync_status("토큰이 짧습니다. 24자 이상이어야 합니다.", "#d44c60")
+            if self._last_verified_token:
+                self.win.token.setText(self._last_verified_token)
+            self.win.set_sync_status("토큰이 짧아 기존 인증 토큰을 유지했습니다. (24자 이상)", "#d44c60")
             self.win.say("토큰이 너무 짧습니다.")
             return
+        uc = _import_update_client()
+        if uc is None:
+            self.win.set_sync_status("인증 모듈을 불러올 수 없습니다.", "#d44c60")
+            return
         self.win.set_sync_status("토큰 확인 중...")
+        base_url = self.sync_svc.get_homepage_url() or uc.DEFAULT_HOMEPAGE_URL
 
         def work():
-            ok, msg = self.sync_svc.verify_token(token)
-            color = "#198754" if ok else "#d44c60"
-            prefix = "연결됨 · " if ok else "연결 실패 · "
-            self.signals.sync.emit(prefix + msg, color)
+            ok, code, msg, _body = uc.verify_upload_token(base_url, token)
+            self.signals.token_check_done.emit(ok, code, msg, token)
 
         threading.Thread(target=work, daemon=True).start()
+
+    def _on_token_check_done(self, ok: bool, code: int, msg: str, token: str):
+        if ok:
+            self._last_verified_token = token
+            self.cfg.set("homepage_upload_token", token)
+            self.cfg.save()
+            self.win.set_sync_status(f"연결됨 · {msg}", "#198754")
+            self.win.say("새 연동 토큰이 확인되었습니다.")
+            return
+        if code == 403:
+            self._handle_auth_revoked(msg)
+            return
+        if self._last_verified_token:
+            self.win.token.setText(self._last_verified_token)
+        self.win.set_sync_status(f"연결 실패 · {msg}", "#d44c60")
+        self.win.say(msg, 6000)
 
     def on_sync(self):
         self.persist()
@@ -477,7 +559,26 @@ def main():
     font = QFont("Malgun Gothic")
     font.setPixelSize(13)
     app.setFont(font)
+
     cfg = StandardConfig()
+    uc = _import_update_client()
+    if uc is None:
+        QMessageBox.critical(None, "오류", "인증 모듈(update_client)을 불러올 수 없어 프로그램을 종료합니다.")
+        sys.exit(1)
+
+    base_url = str(cfg.get("homepage_url") or uc.DEFAULT_HOMEPAGE_URL).strip() or uc.DEFAULT_HOMEPAGE_URL
+    verified_tok = uc.ensure_qt_token_gate(
+        None,
+        base_url=base_url,
+        initial_token=str(cfg.get("homepage_upload_token") or "").strip(),
+        app_name="서커스단 보급형",
+    )
+    if not verified_tok:
+        sys.exit(0)
+
+    cfg.set("homepage_upload_token", verified_tok)
+    cfg.save()
+
     win = MainWindow(cfg.data)
     AppController(win, cfg)
     win.show()

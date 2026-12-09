@@ -58,6 +58,7 @@ class HomepageSyncService:
         on_boss_alarm=None,
         client_mode: str = "standard",
         on_monitor_alert_log=None,
+        on_auth_revoked=None,
     ):
         self.config = config
         self.local_dir = Path(local_dir) if local_dir else get_local_data_dir()
@@ -66,6 +67,7 @@ class HomepageSyncService:
         self.on_boss_alarm = on_boss_alarm
         self.client_mode = "advanced" if str(client_mode).lower() == "advanced" else "standard"
         self.on_monitor_alert_log = on_monitor_alert_log
+        self.on_auth_revoked = on_auth_revoked
         self._process_lock_path = self.local_dir / "homepage_sync.lock"
         self.stop_evt = threading.Event()
         self.trigger_evt = threading.Event()
@@ -244,6 +246,7 @@ class HomepageSyncService:
                     get_refresh_interval_sec=self.get_sync_interval_sec,
                     client_mode=self.client_mode,
                     on_monitor_alert_log=self.on_monitor_alert_log,
+                    on_auth_revoked=self.on_auth_revoked,
                 )
             self._boss_alarm.start()
         except Exception:
@@ -350,6 +353,11 @@ class HomepageSyncService:
                 err_msg = json.loads(raw).get("error") or raw[:120]
             except Exception:
                 err_msg = raw[:120]
+            if e.code in (401, 403) and callable(getattr(self, "on_auth_revoked", None)):
+                try:
+                    self.on_auth_revoked(int(e.code), str(err_msg))
+                except Exception:
+                    pass
             return False, f"HTTP {e.code}: {err_msg}", None
         except Exception as e:
             return False, f"{type(e).__name__}: {e}", None
@@ -357,7 +365,7 @@ class HomepageSyncService:
     def verify_token(self, token: str | None = None) -> tuple[bool, str]:
         tok = str(token if token is not None else self.get_token()).strip()
         if len(tok) < 24:
-            return False, "토큰이 너무 짧습니다. 홈페이지 마이페이지의 업로드 토큰을 확인하세요."
+            return False, "토큰이 너무 짧습니다. 홈페이지 [다운] 탭의 연동 토큰을 확인하세요."
         ok, msg, body = self._post_api("/api/ingest", {}, tok)
         if not ok:
             return False, msg

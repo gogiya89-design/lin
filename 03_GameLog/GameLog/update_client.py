@@ -629,3 +629,385 @@ def show_tk_update_dialog(
     dlg.geometry(f"{w}x{h}+{(sw - w) // 2}+{(sh - h) // 2}")
     root.wait_window(dlg)
     return choice["value"]
+
+
+def verify_upload_token(
+    base_url: str,
+    token: str,
+    timeout_sec: float = 8.0,
+) -> tuple[bool, int, str, dict[str, Any] | None]:
+    """Verify upload token + IP/HWID blacklist against Worker `/api/ingest`.
+
+    Returns `(ok, http_status, message, body)`.
+    """
+    tok = str(token or "").strip()
+    if len(tok) < 24:
+        return (
+            False,
+            0,
+            "연동 토큰을 입력해 주세요. (홈페이지 [다운] 탭에서 24자 이상의 토큰을 복사하세요.)",
+            None,
+        )
+
+    root = str(base_url or DEFAULT_HOMEPAGE_URL).strip().rstrip("/")
+    url = f"{root}/api/ingest"
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {tok}",
+        "X-Upload-Token": tok,
+        "Accept": "application/json",
+        "User-Agent": "CircusTokenGate/1.0",
+        **get_device_headers(),
+    }
+    req = urllib.request.Request(url, data=b"{}", method="POST", headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+            try:
+                body = json.loads(raw)
+            except Exception:
+                body = {}
+            if isinstance(body, dict) and body.get("ok"):
+                nick = str(body.get("nickname") or "승인 회원").strip()
+                return True, int(getattr(resp, "status", 200)), f"인증 완료 ({nick})", body
+            return False, int(getattr(resp, "status", 200)), "서버 인증 응답이 올바르지 않습니다.", None
+    except urllib.error.HTTPError as exc:
+        raw = exc.read().decode("utf-8", errors="replace")
+        err_msg = ""
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict):
+                err_msg = str(parsed.get("error") or "").strip()
+        except Exception:
+            pass
+        if not err_msg:
+            if exc.code == 401:
+                err_msg = "유효하지 않은 토큰입니다. 홈페이지 [다운] 탭에서 토큰을 확인해 주세요."
+            elif exc.code == 403:
+                err_msg = "승인되지 않았거나 차단된 계정/기기입니다."
+            else:
+                err_msg = f"인증 서버 오류 (HTTP {exc.code})"
+        return False, int(exc.code), err_msg, None
+    except Exception:
+        return (
+            False,
+            0,
+            "홈페이지 서버에 연결할 수 없습니다. 인터넷 연결을 확인한 뒤 다시 시도해 주세요.",
+            None,
+        )
+
+
+def ensure_qt_token_gate(
+    parent: Any,
+    *,
+    base_url: str,
+    initial_token: str = "",
+    app_name: str = "서커스단",
+    reason_message: str = "",
+) -> str | None:
+    """Require server-verified upload token via PySide6 dialog. Returns token or None."""
+    import webbrowser
+    from PySide6.QtCore import QObject, Qt, Signal
+    from PySide6.QtWidgets import (
+        QDialog,
+        QHBoxLayout,
+        QLabel,
+        QLineEdit,
+        QPushButton,
+        QVBoxLayout,
+    )
+
+    class _GateSignals(QObject):
+        done = Signal(bool, int, str, str)
+
+    root_url = str(base_url or DEFAULT_HOMEPAGE_URL).strip().rstrip("/")
+    init_tok = str(initial_token or "").strip()
+
+    dlg = QDialog(parent)
+    dlg.setWindowTitle(f"{app_name} — 회원 토큰 인증")
+    dlg.setModal(True)
+    dlg.setFixedWidth(460)
+    dlg.setStyleSheet(
+        """
+        QDialog { background: #11161f; color: #f1f5f9; border: 1px solid #263144; }
+        QLabel { color: #e2e8f0; }
+        QLineEdit {
+            background: #0b0f16; color: #f8fafc; border: 1px solid #334155;
+            border-radius: 6px; padding: 8px 10px; font-size: 13px;
+        }
+        QLineEdit:focus { border-color: #3b82f6; }
+        QPushButton#primaryBtn {
+            background: #2563eb; color: #ffffff; border: none; border-radius: 6px;
+            padding: 9px 14px; font-weight: bold; font-size: 13px;
+        }
+        QPushButton#primaryBtn:hover { background: #1d4ed8; }
+        QPushButton#primaryBtn:disabled { background: #334155; color: #94a3b8; }
+        QPushButton#secondaryBtn {
+            background: #1e293b; color: #cbd5e1; border: 1px solid #334155;
+            border-radius: 6px; padding: 9px 12px; font-size: 12px;
+        }
+        QPushButton#secondaryBtn:hover { background: #273549; }
+        """
+    )
+
+    layout = QVBoxLayout(dlg)
+    layout.setContentsMargins(22, 20, 22, 18)
+    layout.setSpacing(10)
+
+    heading = QLabel("회원 인증 필요")
+    heading.setStyleSheet("font-size: 17px; font-weight: bold; color: #60a5fa;")
+    layout.addWidget(heading)
+
+    desc = QLabel(
+        "승인된 서커스단 회원만 프로그램을 실행할 수 있습니다.\n"
+        "홈페이지 [다운] 탭의 'PC 통합 프로그램 연동 토큰'을 복사해 입력해 주세요."
+    )
+    desc.setWordWrap(True)
+    desc.setStyleSheet("font-size: 12px; color: #cbd5e1;")
+    layout.addWidget(desc)
+
+    inp_row = QHBoxLayout()
+    inp_row.setSpacing(6)
+    token_edit = QLineEdit(init_tok)
+    token_edit.setEchoMode(QLineEdit.EchoMode.Password)
+    token_edit.setPlaceholderText("홈페이지 [다운] 탭 연동 토큰 입력")
+    toggle_btn = QPushButton("보기")
+    toggle_btn.setObjectName("secondaryBtn")
+    toggle_btn.setFixedWidth(60)
+    inp_row.addWidget(token_edit, 1)
+    inp_row.addWidget(toggle_btn)
+    layout.addLayout(inp_row)
+
+    status_lbl = QLabel(reason_message or "")
+    status_lbl.setWordWrap(True)
+    status_lbl.setStyleSheet(
+        "font-size: 12px; color: #f87171;" if reason_message else "font-size: 12px; color: #94a3b8;"
+    )
+    layout.addWidget(status_lbl)
+
+    btn_row = QHBoxLayout()
+    btn_row.setSpacing(8)
+    verify_btn = QPushButton("인증 후 시작")
+    verify_btn.setObjectName("primaryBtn")
+    open_web_btn = QPushButton("홈페이지 열기")
+    open_web_btn.setObjectName("secondaryBtn")
+    exit_btn = QPushButton("종료")
+    exit_btn.setObjectName("secondaryBtn")
+    btn_row.addWidget(verify_btn, 1)
+    btn_row.addWidget(open_web_btn)
+    btn_row.addWidget(exit_btn)
+    layout.addLayout(btn_row)
+
+    sigs = _GateSignals()
+    result = {"token": None, "busy": False}
+
+    def _toggle_echo():
+        if token_edit.echoMode() == QLineEdit.EchoMode.Password:
+            token_edit.setEchoMode(QLineEdit.EchoMode.Normal)
+            toggle_btn.setText("숨김")
+        else:
+            token_edit.setEchoMode(QLineEdit.EchoMode.Password)
+            toggle_btn.setText("보기")
+
+    def _set_busy(busy: bool, msg: str = "", color: str = "#94a3b8"):
+        result["busy"] = busy
+        verify_btn.setEnabled(not busy)
+        token_edit.setEnabled(not busy)
+        verify_btn.setText("인증 확인 중..." if busy else "인증 후 시작")
+        if msg:
+            status_lbl.setStyleSheet(f"font-size: 12px; color: {color};")
+            status_lbl.setText(msg)
+
+    def _on_done(ok: bool, _code: int, msg: str, tok: str):
+        if ok:
+            result["token"] = tok
+            _set_busy(False, msg, "#4ade80")
+            dlg.accept()
+        else:
+            _set_busy(False, msg, "#f87171")
+
+    def _start_verify():
+        if result["busy"]:
+            return
+        tok = token_edit.text().strip()
+        if len(tok) < 24:
+            _set_busy(False, "연동 토큰을 입력해 주세요. (24자 이상)", "#f87171")
+            return
+        _set_busy(True, "서버에서 회원 및 기기 권한을 확인 중입니다...", "#93c5fd")
+
+        def _bg():
+            ok, code, msg, _body = verify_upload_token(root_url, tok)
+            sigs.done.emit(ok, code, msg, tok)
+
+        threading.Thread(target=_bg, daemon=True).start()
+
+    sigs.done.connect(_on_done)
+    toggle_btn.clicked.connect(_toggle_echo)
+    verify_btn.clicked.connect(_start_verify)
+    token_edit.returnPressed.connect(_start_verify)
+    open_web_btn.clicked.connect(lambda: webbrowser.open(root_url))
+    exit_btn.clicked.connect(dlg.reject)
+
+    # 저장된 토큰이 있고 강제 재입력 사유가 없으면 자동 검증부터 시도한다.
+    if len(init_tok) >= 24 and not reason_message:
+        _start_verify()
+
+    dlg.exec()
+    return result["token"]
+
+
+def ensure_tk_token_gate(
+    root: Any,
+    *,
+    base_url: str,
+    initial_token: str = "",
+    app_name: str = "LinMonitor",
+    reason_message: str = "",
+) -> str | None:
+    """Require server-verified upload token via Tkinter dialog. Returns token or None."""
+    import tkinter as tk
+    import webbrowser
+
+    root_url = str(base_url or DEFAULT_HOMEPAGE_URL).strip().rstrip("/")
+    init_tok = str(initial_token or "").strip()
+
+    dlg = tk.Toplevel(root)
+    dlg.title(f"{app_name} — 회원 토큰 인증")
+    dlg.configure(bg="#11161f")
+    dlg.resizable(False, False)
+    dlg.attributes("-topmost", True)
+
+    wrap = tk.Frame(dlg, bg="#11161f", padx=22, pady=18)
+    wrap.pack(fill="both", expand=True)
+
+    tk.Label(
+        wrap, text="회원 인증 필요", fg="#60a5fa", bg="#11161f",
+        font=("Malgun Gothic", 14, "bold"), anchor="w",
+    ).pack(fill="x", pady=(0, 6))
+
+    tk.Label(
+        wrap,
+        text="승인된 서커스단 회원만 프로그램을 실행할 수 있습니다.\n홈페이지 [다운] 탭의 'PC 통합 프로그램 연동 토큰'을 복사해 입력해 주세요.",
+        fg="#cbd5e1", bg="#11161f", font=("Malgun Gothic", 9),
+        justify="left", anchor="w", wraplength=410,
+    ).pack(fill="x", pady=(0, 10))
+
+    inp_row = tk.Frame(wrap, bg="#11161f")
+    inp_row.pack(fill="x", pady=(0, 6))
+
+    tok_var = tk.StringVar(value=init_tok)
+    entry = tk.Entry(
+        inp_row, textvariable=tok_var, show="*", width=42,
+        bg="#0b0f16", fg="#f8fafc", insertbackground="#f8fafc",
+        relief="flat", highlightthickness=1, highlightbackground="#334155",
+        font=("Consolas", 10),
+    )
+    entry.pack(side="left", fill="x", expand=True, ipady=6)
+
+    shown = {"val": False}
+
+    def _toggle_show():
+        shown["val"] = not shown["val"]
+        entry.configure(show="" if shown["val"] else "*")
+        show_btn.configure(text="숨김" if shown["val"] else "보기")
+
+    show_btn = tk.Button(
+        inp_row, text="보기", command=_toggle_show,
+        bg="#1e293b", fg="#cbd5e1", relief="flat", font=("Malgun Gothic", 9),
+        padx=10, pady=4, cursor="hand2",
+    )
+    show_btn.pack(side="left", padx=(6, 0))
+
+    status_lbl = tk.Label(
+        wrap, text=reason_message or "",
+        fg="#f87171" if reason_message else "#94a3b8",
+        bg="#11161f", font=("Malgun Gothic", 9),
+        justify="left", anchor="w", wraplength=410,
+    )
+    status_lbl.pack(fill="x", pady=(2, 10))
+
+    btn_row = tk.Frame(wrap, bg="#11161f")
+    btn_row.pack(fill="x")
+
+    result: dict[str, Any] = {"token": None, "busy": False, "closed": False}
+
+    def _set_busy(busy: bool, msg: str = "", color: str = "#94a3b8"):
+        if result["closed"]:
+            return
+        result["busy"] = busy
+        verify_btn.configure(
+            state=("disabled" if busy else "normal"),
+            text=("인증 확인 중..." if busy else "인증 후 시작"),
+        )
+        entry.configure(state=("disabled" if busy else "normal"))
+        if msg:
+            status_lbl.configure(text=msg, fg=color)
+
+    def _on_done(ok: bool, msg: str, tok: str):
+        if result["closed"]:
+            return
+        if ok:
+            result["token"] = tok
+            result["closed"] = True
+            dlg.destroy()
+        else:
+            _set_busy(False, msg, "#f87171")
+
+    def _start_verify(_event=None):
+        if result["busy"] or result["closed"]:
+            return
+        tok = tok_var.get().strip()
+        if len(tok) < 24:
+            _set_busy(False, "연동 토큰을 입력해 주세요. (24자 이상)", "#f87171")
+            return
+        _set_busy(True, "서버에서 회원 및 기기 권한을 확인 중입니다...", "#93c5fd")
+
+        def _bg():
+            ok, _code, msg, _body = verify_upload_token(root_url, tok)
+            if not result["closed"]:
+                try:
+                    dlg.after(0, lambda o=ok, m=msg, t=tok: _on_done(o, m, t))
+                except Exception:
+                    pass
+
+        threading.Thread(target=_bg, daemon=True).start()
+
+    def _on_exit():
+        result["token"] = None
+        result["closed"] = True
+        dlg.destroy()
+
+    verify_btn = tk.Button(
+        btn_row, text="인증 후 시작", command=_start_verify,
+        bg="#2563eb", fg="#ffffff", activebackground="#1d4ed8", activeforeground="#ffffff",
+        relief="flat", font=("Malgun Gothic", 10, "bold"), padx=14, pady=7, cursor="hand2",
+    )
+    verify_btn.pack(side="left", fill="x", expand=True)
+
+    tk.Button(
+        btn_row, text="홈페이지 열기", command=lambda: webbrowser.open(root_url),
+        bg="#1e293b", fg="#cbd5e1", relief="flat", font=("Malgun Gothic", 9),
+        padx=10, pady=7, cursor="hand2",
+    ).pack(side="left", padx=(6, 0))
+
+    tk.Button(
+        btn_row, text="종료", command=_on_exit,
+        bg="#1e293b", fg="#cbd5e1", relief="flat", font=("Malgun Gothic", 9),
+        padx=10, pady=7, cursor="hand2",
+    ).pack(side="left", padx=(6, 0))
+
+    entry.bind("<Return>", _start_verify)
+    dlg.protocol("WM_DELETE_WINDOW", _on_exit)
+    dlg.update_idletasks()
+    w = max(450, dlg.winfo_reqwidth())
+    h = max(210, dlg.winfo_reqheight())
+    sw, sh = dlg.winfo_screenwidth(), dlg.winfo_screenheight()
+    dlg.geometry(f"{w}x{h}+{(sw - w) // 2}+{(sh - h) // 2}")
+    dlg.grab_set()
+
+    if len(init_tok) >= 24 and not reason_message:
+        dlg.after(120, _start_verify)
+
+    root.wait_window(dlg)
+    return result["token"]
+

@@ -350,12 +350,14 @@ class BossAlarmClient:
         get_refresh_interval_sec=None,
         client_mode: str = "standard",
         on_monitor_alert_log=None,
+        on_auth_revoked=None,
     ):
         self.get_base_url = get_base_url
         self.get_token = get_token
         self.on_alarm = on_alarm
         self.get_refresh_interval_sec = get_refresh_interval_sec
         self.client_mode = "advanced" if str(client_mode).lower() == "advanced" else "standard"
+        self.on_auth_revoked = on_auth_revoked
         self.direct_alerts = (
             DirectMonitorAlertSender(on_log=on_monitor_alert_log)
             if self.client_mode == "advanced"
@@ -428,6 +430,19 @@ class BossAlarmClient:
                 prefix = str(self._fmt.get("prefix") or "[서커스단]")
                 self.direct_alerts.update_config(data.get("monitor_alerts"), prefix=prefix)
             return True
+        except urllib.error.HTTPError as exc:
+            if exc.code in (401, 403) and callable(getattr(self, "on_auth_revoked", None)):
+                raw = exc.read().decode("utf-8", errors="replace")
+                err_msg = ""
+                try:
+                    err_msg = str((json.loads(raw) or {}).get("error") or "").strip()
+                except Exception:
+                    err_msg = raw[:120]
+                try:
+                    self.on_auth_revoked(int(exc.code), err_msg or "인증이 만료되었거나 차단되었습니다.")
+                except Exception:
+                    pass
+            return False
         except Exception:
             return False
 

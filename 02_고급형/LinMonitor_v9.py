@@ -1606,7 +1606,7 @@ class GameLogManager:
 
 # ───────────────────────── Homepage Sync (Phase 4 STEP 1) ─────────────────────────
 class LineageMonitorApp:
-    def __init__(self, root):
+    def __init__(self, root, verified_token: str = ""):
         self.root = root
         self.root.title("서커스단장의 뇌")
         self.root.geometry("390x840")
@@ -1614,6 +1614,8 @@ class LineageMonitorApp:
         self.root.resizable(True, True)
         self.root.attributes('-topmost', True)
 
+        self._verified_token = str(verified_token or "").strip()
+        self._auth_lock_active = False
         self.is_running = False
         self.deckup_end_time = 0
         self._buff_job = None
@@ -1724,6 +1726,8 @@ class LineageMonitorApp:
             "gamelog_dir": "", "homepage_upload_token": "", "homepage_auto_sync": False
         }
         self.load_config()
+        if self._verified_token:
+            self.config["homepage_upload_token"] = self._verified_token
         # 설정 파일의 gamelog_dir 우선순위까지 반영해 공통 GameLog 위치를 찾는다.
         self.gamelog_dir = self._find_gamelog_dir()
         self.disc_alarm_var = tk.BooleanVar(value=bool(self.config.get("alarm_on_disconnect", True)))
@@ -2361,14 +2365,35 @@ class LineageMonitorApp:
     # ───────── Homepage Sync (Phase 4 STEP 1) ─────────
     def _save_homepage_token(self):
         token = self.homepage_token_var.get().strip()
-        self.config["homepage_upload_token"] = token
-        self.save_config()
-        if token and len(token) >= 24:
-            messagebox.showinfo("토큰 저장", "토큰이 저장되었습니다.")
-        elif token:
-            messagebox.showwarning("토큰 형식", "토큰이 너무 짧습니다. 다시 복사해 주세요.")
-        else:
-            messagebox.showinfo("토큰 저장", "토큰이 비워졌습니다.")
+        if len(token) < 24:
+            if self._verified_token:
+                self.homepage_token_var.set(self._verified_token)
+            messagebox.showwarning("토큰 필수", "토큰은 24자 이상이어야 합니다. 기존 인증 토큰을 유지합니다.")
+            return
+        uc = self._import_update_client()
+        if uc is None:
+            messagebox.showerror("오류", "인증 모듈을 불러올 수 없습니다.")
+            return
+        base_url = uc.DEFAULT_HOMEPAGE_URL
+        if self.homepage_sync is not None and hasattr(self.homepage_sync, "get_homepage_url"):
+            base_url = self.homepage_sync.get_homepage_url() or base_url
+        self.homepage_status_label.config(text="◐ 토큰 서버 인증 확인 중...", fg="#b07820")
+        self.root.update_idletasks()
+        ok, code, msg, _body = uc.verify_upload_token(base_url, token)
+        if ok:
+            self._verified_token = token
+            self.config["homepage_upload_token"] = token
+            self.save_config()
+            self.homepage_status_label.config(text=f"● {msg}", fg="#198754")
+            messagebox.showinfo("토큰 저장", f"인증 완료 후 저장되었습니다.\n({msg})")
+            return
+        if code == 403:
+            self._handle_auth_revoked(msg)
+            return
+        if self._verified_token:
+            self.homepage_token_var.set(self._verified_token)
+        self.homepage_status_label.config(text=f"● 인증 실패: {msg}", fg="#b02a37")
+        messagebox.showwarning("토큰 인증 실패", f"{msg}\n기존 인증 토큰을 유지합니다.")
 
     def _toggle_homepage_auto(self):
         enabled = bool(self.homepage_auto_var.get())
@@ -2568,6 +2593,7 @@ class LineageMonitorApp:
                 on_boss_alarm=_boss_alarm,
                 client_mode="advanced",
                 on_monitor_alert_log=_mon_alert_log,
+                on_auth_revoked=lambda _code, msg: self.root.after(0, lambda m=str(msg or ""): self._handle_auth_revoked(m)),
             )
             self.homepage_sync.start()
             enabled_var = getattr(self, "ext_alert_enabled_var", None)
@@ -2578,6 +2604,81 @@ class LineageMonitorApp:
             _log(f"HomepageSyncService init: {exc!r}")
         finally:
             self.root.after(400, self._start_update_check)
+
+    def _handle_auth_revoked(self, reason: str):
+        if self._auth_lock_active:
+            return
+        self._auth_lock_active = True
+        try:
+            self.is_running = False
+            if self.homepage_sync is not None:
+                try:
+                    self.homepage_sync.stop()
+                except Exception:
+                    pass
+            if self.gamelog is not None:
+                try:
+                    self.gamelog.shutdown_all(stop_workers=True)
+                except Exception:
+                    pass
+            try:
+                self.root.withdraw()
+            except Exception:
+                pass
+            try:
+                if hasattr(self, "monitor_win") and self.monitor_win is not None:
+                    self.monitor_win.withdraw()
+            except Exception:
+                pass
+
+            uc = self._import_update_client()
+            if uc is None:
+                messagebox.showerror("인증 오류", "인증 모듈을 불러올 수 없어 프로그램을 종료합니다.")
+                try:
+                    self.root.destroy()
+                except Exception:
+                    os._exit(1)
+                return
+
+            base_url = uc.DEFAULT_HOMEPAGE_URL
+            try:
+                if self.homepage_sync is not None and hasattr(self.homepage_sync, "get_homepage_url"):
+                    base_url = self.homepage_sync.get_homepage_url() or base_url
+            except Exception:
+                pass
+
+            new_tok = uc.ensure_tk_token_gate(
+                self.root,
+                base_url=base_url,
+                initial_token=str(self.config.get("homepage_upload_token") or "").strip(),
+                app_name="LinMonitor 고급형",
+                reason_message=reason or "회원 인증이 만료되었거나 차단되었습니다. 다시 인증해 주세요.",
+            )
+            if not new_tok:
+                try:
+                    self.root.destroy()
+                except Exception:
+                    os._exit(0)
+                return
+
+            self._verified_token = new_tok
+            self.config["homepage_upload_token"] = new_tok
+            if hasattr(self, "homepage_token_var"):
+                self.homepage_token_var.set(new_tok)
+            self.save_config()
+            if self.homepage_sync is not None:
+                try:
+                    self.homepage_sync.start()
+                except Exception:
+                    pass
+            try:
+                if hasattr(self, "monitor_win") and self.monitor_win is not None:
+                    self.monitor_win.deiconify()
+            except Exception:
+                pass
+            self.homepage_status_label.config(text="● 토큰 재인증 완료", fg="#198754")
+        finally:
+            self._auth_lock_active = False
 
     def _import_update_client(self):
         try:
@@ -4585,12 +4686,67 @@ class LineageMonitorApp:
             self._persist_monitor_stats(force=True)
 
 
+def _load_startup_update_client(cfg_gamelog_dir: str = ""):
+    try:
+        import update_client
+        return update_client
+    except Exception:
+        cands = []
+        if cfg_gamelog_dir:
+            cands.append(cfg_gamelog_dir)
+        cands.append(os.path.abspath(os.path.join(BASE_DIR, "..", "03_GameLog", "GameLog")))
+        cands.append(os.path.abspath(os.path.join(BASE_DIR, "03_GameLog", "GameLog")))
+        for p in cands:
+            if p and os.path.isdir(p) and p not in sys.path:
+                sys.path.insert(0, p)
+        try:
+            import update_client
+            return update_client
+        except Exception:
+            return None
+
+
 def main():
     def _thread_hook(args):
         _log("thread error: " + "".join(traceback.format_exception(args.exc_type, args.exc_value, args.exc_traceback)))
     threading.excepthook = _thread_hook
     root = tk.Tk()
-    app = LineageMonitorApp(root)
+    root.withdraw()
+
+    saved_tok = ""
+    saved_url = ""
+    saved_gl = ""
+    try:
+        if os.path.exists(CONFIG_FILE):
+            with open(CONFIG_FILE, "r", encoding="utf-8") as f:
+                saved = json.load(f)
+                saved_tok = str(saved.get("homepage_upload_token") or "").strip()
+                saved_url = str(saved.get("homepage_url") or "").strip()
+                saved_gl = str(saved.get("gamelog_dir") or "").strip()
+    except Exception:
+        pass
+
+    uc = _load_startup_update_client(saved_gl)
+    if uc is None:
+        messagebox.showerror("인증 오류", "인증 모듈(update_client)을 불러올 수 없어 프로그램을 종료합니다.")
+        root.destroy()
+        sys.exit(1)
+
+    verified_tok = uc.ensure_tk_token_gate(
+        root,
+        base_url=saved_url or uc.DEFAULT_HOMEPAGE_URL,
+        initial_token=saved_tok,
+        app_name="LinMonitor 고급형",
+    )
+    if not verified_tok:
+        try:
+            root.destroy()
+        except Exception:
+            pass
+        sys.exit(0)
+
+    root.deiconify()
+    app = LineageMonitorApp(root, verified_token=verified_tok)
     root.report_callback_exception = app.report_callback_exception
     root.mainloop()
 
