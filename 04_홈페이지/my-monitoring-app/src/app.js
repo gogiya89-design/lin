@@ -112,7 +112,55 @@ const SESSION_TTL_DAYS = 30;
 const SESSION_COOKIE_NAME = 'circus_session';
 const MAX_LOGIN_FAILURES = 5;
 const LOGIN_LOCK_MINUTES = 5;
-const CURRENT_SCHEMA_VERSION = '24';
+const CURRENT_SCHEMA_VERSION = '25';
+const VALID_RELEASE_PRODUCTS = new Set(['standard', 'advanced']);
+const MAX_WORKER_RELEASE_UPLOAD_BYTES = 95 * 1024 * 1024;
+
+function normalizeReleaseVersion(raw) {
+  const cleaned = String(raw || '').trim().replace(/^[vV]/, '');
+  if (!/^\d{1,3}\.\d{1,3}\.\d{1,3}(?:-[A-Za-z0-9.]{1,16})?$/.test(cleaned)) return '';
+  return cleaned;
+}
+
+function sanitizeReleaseFileName(raw, product, version) {
+  const base = String(raw || '').split(/[\\/]/).pop() || '';
+  const cleaned = base.replace(/[^A-Za-z0-9._-]/g, '_').replace(/^\.+/, '');
+  if (cleaned && /\.(zip|exe)$/i.test(cleaned)) return cleaned.slice(0, 120);
+  const label = product === 'advanced' ? 'LinMonitor_v9' : 'CircusStandard';
+  return `${label}_v${version}.zip`;
+}
+
+function isSafeR2ReleaseKey(key, product) {
+  const s = String(key || '').trim();
+  if (!s || s.includes('..') || s.includes('\\') || s.length > 220) return false;
+  return new RegExp(`^releases/${product}/[A-Za-z0-9._/-]+\\.(zip|exe)$`, 'i').test(s);
+}
+
+async function sha256HexBuffer(arrayBuffer) {
+  const digest = await crypto.subtle.digest('SHA-256', arrayBuffer);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function formatReleaseRow(row) {
+  if (!row) return null;
+  return {
+    id: Number(row.id),
+    product: row.product,
+    version: row.version,
+    changelog: row.changelog || '',
+    r2_key: row.r2_key,
+    file_name: row.file_name,
+    file_size: Number(row.file_size || 0),
+    sha256: row.sha256,
+    force_update: Boolean(row.force_update),
+    max_defers: Math.max(0, Math.min(5, Number(row.max_defers ?? 2))),
+    is_active: Boolean(row.is_active),
+    download_url: `/api/updates/download/${Number(row.id)}`,
+    created_at: row.created_at,
+  };
+}
 const MAX_ATTACHMENT_BYTES = 512 * 1024;
 const REFERRAL_TARGET_DAYS = 30;
 const REFERRAL_REWARD_POINTS = 100;
@@ -979,6 +1027,22 @@ async function ensureSchemaMigrated(db) {
       UNIQUE(user_id, account_label, server_name, character_name, captured_at)
     )`).run();
     await db.prepare('CREATE INDEX IF NOT EXISTS idx_asset_snapshots_character ON character_asset_snapshots(user_id, account_label, server_name, character_name, captured_at DESC)').run();
+    await db.prepare(`CREATE TABLE IF NOT EXISTS app_releases (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      product TEXT NOT NULL CHECK (product IN ('standard', 'advanced')),
+      version TEXT NOT NULL,
+      changelog TEXT NOT NULL DEFAULT '',
+      r2_key TEXT NOT NULL UNIQUE,
+      file_name TEXT NOT NULL,
+      file_size INTEGER NOT NULL DEFAULT 0,
+      sha256 TEXT NOT NULL,
+      force_update INTEGER NOT NULL DEFAULT 0,
+      max_defers INTEGER NOT NULL DEFAULT 2,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL
+    )`).run();
+    await db.prepare('CREATE INDEX IF NOT EXISTS idx_app_releases_product_active ON app_releases(product, is_active, id DESC)').run();
 
     await db
       .prepare(
@@ -5433,6 +5497,265 @@ export function createApiRouter() {
     const db = c.get('db');
     const result = await cleanupExpiredData(db, true, c.get('env'));
     return c.json({ ok: true, ...result });
+  });
+
+  // ═══════════════════════════════════════════════════════════
+  // 앱 자동 업데이트 (Cloudflare R2: pier-rot)
+  // ═══════════════════════════════════════════════════════════
+  async function resolveUpdateUser(c) {
+    const sess = await getSessionUser(c);
+    if (sess?.user) return sess.user;
+    const db = c.get('db');
+    const authHeader = String(c.req.header('authorization') || '');
+    const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const uploadToken = String(c.req.header('x-upload-token') || bearer || '').trim();
+    if (!uploadToken || uploadToken.length < 16) return null;
+    const row = await db
+      .prepare("SELECT id, username, nickname, role, status FROM users WHERE upload_token = ? AND status = 'active' LIMIT 1")
+      .bind(uploadToken)
+      .first();
+    return row || null;
+  }
+
+  api.get('/updates/latest', async (c) => {
+    const caller = await resolveUpdateUser(c);
+    if (!caller) {
+      return c.json({ error: '승인된 회원 인증(로그인 또는 업로드 토큰)이 필요합니다.' }, 401);
+    }
+    const product = String(c.req.query('product') || '').trim().toLowerCase();
+    if (!VALID_RELEASE_PRODUCTS.has(product)) {
+      return c.json({ error: 'product는 standard 또는 advanced 이어야 합니다.' }, 400);
+    }
+    const db = c.get('db');
+    const row = await db
+      .prepare(
+        `SELECT * FROM app_releases
+         WHERE product = ? AND is_active = 1
+         ORDER BY id DESC LIMIT 1`
+      )
+      .bind(product)
+      .first();
+    if (!row) {
+      return c.json({ ok: true, product, hasRelease: false, release: null });
+    }
+    const rel = formatReleaseRow(row);
+    delete rel.r2_key;
+    return c.json({ ok: true, product, hasRelease: true, release: rel });
+  });
+
+  api.get('/updates/download/:id', async (c) => {
+    const caller = await resolveUpdateUser(c);
+    if (!caller) {
+      return c.json({ error: '승인된 회원 인증이 필요합니다.' }, 401);
+    }
+    const id = Number.parseInt(String(c.req.param('id') || ''), 10);
+    if (!Number.isFinite(id) || id <= 0) {
+      return c.json({ error: '잘못된 릴리즈 ID입니다.' }, 400);
+    }
+    const db = c.get('db');
+    const row = await db
+      .prepare('SELECT * FROM app_releases WHERE id = ? AND is_active = 1')
+      .bind(id)
+      .first();
+    if (!row) {
+      return c.json({ error: '릴리즈를 찾을 수 없습니다.' }, 404);
+    }
+    const bucket = c.get('env')?.RELEASES_BUCKET;
+    if (!bucket || typeof bucket.get !== 'function') {
+      return c.json({ error: 'R2 버킷(pier-rot)이 연결되지 않은 환경입니다.' }, 503);
+    }
+    const obj = await bucket.get(row.r2_key);
+    if (!obj) {
+      return c.json({ error: 'R2 저장소에서 배포 파일을 찾을 수 없습니다.' }, 404);
+    }
+    const safeName = sanitizeReleaseFileName(row.file_name, row.product, row.version);
+    const contentType = safeName.toLowerCase().endsWith('.exe')
+      ? 'application/octet-stream'
+      : 'application/zip';
+    const headers = new Headers();
+    headers.set('Content-Type', contentType);
+    headers.set('Content-Disposition', `attachment; filename="${safeName}"`);
+    headers.set('Cache-Control', 'no-store');
+    headers.set('X-Content-SHA256', String(row.sha256 || ''));
+    if (typeof obj.size === 'number' && obj.size > 0) {
+      headers.set('Content-Length', String(obj.size));
+    } else if (Number(row.file_size) > 0) {
+      headers.set('Content-Length', String(row.file_size));
+    }
+    return new Response(obj.body, { status: 200, headers });
+  });
+
+  api.get('/admin/releases', requireAuth, requireMaster, async (c) => {
+    const db = c.get('db');
+    const { results } = await db
+      .prepare('SELECT * FROM app_releases ORDER BY id DESC LIMIT 50')
+      .all();
+    const r2Bound = Boolean(c.get('env')?.RELEASES_BUCKET && typeof c.get('env').RELEASES_BUCKET.get === 'function');
+    return c.json({
+      ok: true,
+      r2Bound,
+      bucketName: 'pier-rot',
+      releases: (results || []).map(formatReleaseRow),
+    });
+  });
+
+  api.post('/admin/releases', requireAuth, requireMaster, async (c) => {
+    const db = c.get('db');
+    const user = c.get('user');
+    const bucket = c.get('env')?.RELEASES_BUCKET;
+    const ct = String(c.req.header('content-type') || '').toLowerCase();
+
+    let product = '';
+    let version = '';
+    let changelog = '';
+    let forceUpdate = 0;
+    let maxDefers = 2;
+    let fileName = '';
+    let fileSize = 0;
+    let sha256 = '';
+    let r2Key = '';
+
+    if (ct.includes('multipart/form-data')) {
+      if (!bucket || typeof bucket.put !== 'function') {
+        return c.json(
+          { error: 'R2 버킷(pier-rot)이 연결된 Cloudflare Worker 환경에서만 직접 업로드할 수 있습니다.' },
+          503
+        );
+      }
+      const form = await c.req.formData().catch(() => null);
+      if (!form) return c.json({ error: '업로드 폼 데이터를 읽을 수 없습니다.' }, 400);
+
+      product = String(form.get('product') || '').trim().toLowerCase();
+      version = normalizeReleaseVersion(form.get('version'));
+      changelog = String(form.get('changelog') || '').trim().slice(0, 4000);
+      forceUpdate = ['1', 'true', 'on', 'yes'].includes(String(form.get('force_update') || '').toLowerCase()) ? 1 : 0;
+      const rawDefers = Number.parseInt(String(form.get('max_defers') ?? '2'), 10);
+      maxDefers = Number.isFinite(rawDefers) ? Math.max(0, Math.min(5, rawDefers)) : 2;
+
+      const file = form.get('file');
+      if (!file || typeof file.arrayBuffer !== 'function') {
+        return c.json({ error: '배포 파일(.zip 또는 .exe)을 선택해 주세요.' }, 400);
+      }
+      if (!VALID_RELEASE_PRODUCTS.has(product)) {
+        return c.json({ error: '제품은 standard(보급형) 또는 advanced(고급형)만 가능합니다.' }, 400);
+      }
+      if (!version) {
+        return c.json({ error: '버전은 1.0.0 형식으로 입력해 주세요.' }, 400);
+      }
+      if (file.size <= 0 || file.size > MAX_WORKER_RELEASE_UPLOAD_BYTES) {
+        return c.json(
+          { error: '웹 직접 업로드는 최대 95MB까지 지원합니다. 대용량 파일은 R2(wrangler)로 올린 뒤 [R2 키 등록]을 사용해 주세요.' },
+          400
+        );
+      }
+      fileName = sanitizeReleaseFileName(file.name, product, version);
+      const buf = await file.arrayBuffer();
+      fileSize = buf.byteLength;
+      sha256 = await sha256HexBuffer(buf);
+      r2Key = `releases/${product}/v${version}/${Date.now()}_${fileName}`;
+      await bucket.put(r2Key, buf, {
+        httpMetadata: {
+          contentType: fileName.toLowerCase().endsWith('.exe') ? 'application/octet-stream' : 'application/zip',
+        },
+        customMetadata: { product, version, sha256 },
+      });
+    } else {
+      const body = await c.req.json().catch(() => ({}));
+      product = String(body.product || '').trim().toLowerCase();
+      version = normalizeReleaseVersion(body.version);
+      changelog = String(body.changelog || '').trim().slice(0, 4000);
+      forceUpdate = body.force_update === true || Number(body.force_update) === 1 ? 1 : 0;
+      const rawDefers = Number.parseInt(String(body.max_defers ?? '2'), 10);
+      maxDefers = Number.isFinite(rawDefers) ? Math.max(0, Math.min(5, rawDefers)) : 2;
+      r2Key = String(body.r2_key || '').trim();
+      sha256 = String(body.sha256 || '').trim().toLowerCase();
+      fileSize = Math.max(0, Number.parseInt(String(body.file_size || 0), 10) || 0);
+
+      if (!VALID_RELEASE_PRODUCTS.has(product)) {
+        return c.json({ error: '제품은 standard(보급형) 또는 advanced(고급형)만 가능합니다.' }, 400);
+      }
+      if (!version) {
+        return c.json({ error: '버전은 1.0.0 형식으로 입력해 주세요.' }, 400);
+      }
+      if (!isSafeR2ReleaseKey(r2Key, product)) {
+        return c.json({ error: `R2 키는 releases/${product}/...(.zip/.exe) 형식이어야 합니다.` }, 400);
+      }
+      if (!/^[a-f0-9]{64}$/.test(sha256)) {
+        return c.json({ error: 'SHA-256 해시(64자리 소문자/대문자 hex)를 정확히 입력해 주세요.' }, 400);
+      }
+      fileName = sanitizeReleaseFileName(body.file_name || r2Key, product, version);
+      if (bucket && typeof bucket.head === 'function') {
+        const head = await bucket.head(r2Key);
+        if (!head) {
+          return c.json({ error: `R2 버킷(pier-rot)에서 "${r2Key}" 파일을 찾을 수 없습니다.` }, 404);
+        }
+        if (typeof head.size === 'number' && head.size > 0) fileSize = head.size;
+      }
+    }
+
+    const dup = await db.prepare('SELECT id FROM app_releases WHERE r2_key = ?').bind(r2Key).first();
+    if (dup) {
+      return c.json({ error: '이미 등록된 R2 파일 키입니다.' }, 409);
+    }
+
+    const now = nowIso();
+    const res = await db
+      .prepare(
+        `INSERT INTO app_releases(
+           product, version, changelog, r2_key, file_name, file_size, sha256,
+           force_update, max_defers, is_active, created_by, created_at
+         )
+         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+      )
+      .bind(product, version, changelog, r2Key, fileName, fileSize, sha256, forceUpdate, maxDefers, user.id, now)
+      .run();
+    const newId = Number(res?.meta?.last_row_id ?? res?.lastInsertRowid);
+    const created = await db.prepare('SELECT * FROM app_releases WHERE id = ?').bind(newId).first();
+    return c.json({ ok: true, release: formatReleaseRow(created) });
+  });
+
+  api.patch('/admin/releases/:id', requireAuth, requireMaster, async (c) => {
+    const db = c.get('db');
+    const id = Number.parseInt(String(c.req.param('id') || ''), 10);
+    if (!Number.isFinite(id) || id <= 0) return c.json({ error: '잘못된 ID입니다.' }, 400);
+    const cur = await db.prepare('SELECT * FROM app_releases WHERE id = ?').bind(id).first();
+    if (!cur) return c.json({ error: '릴리즈를 찾을 수 없습니다.' }, 404);
+
+    const body = await c.req.json().catch(() => ({}));
+    const nextForce = Object.prototype.hasOwnProperty.call(body, 'force_update')
+      ? (body.force_update === true || Number(body.force_update) === 1 ? 1 : 0)
+      : Number(cur.force_update ? 1 : 0);
+    const nextActive = Object.prototype.hasOwnProperty.call(body, 'is_active')
+      ? (body.is_active === true || Number(body.is_active) === 1 ? 1 : 0)
+      : Number(cur.is_active ? 1 : 0);
+    const nextDefers = Object.prototype.hasOwnProperty.call(body, 'max_defers')
+      ? Math.max(0, Math.min(5, Number.parseInt(String(body.max_defers), 10) || 0))
+      : Number(cur.max_defers ?? 2);
+    const nextChangelog = Object.prototype.hasOwnProperty.call(body, 'changelog')
+      ? String(body.changelog || '').trim().slice(0, 4000)
+      : String(cur.changelog || '');
+
+    await db
+      .prepare('UPDATE app_releases SET force_update = ?, is_active = ?, max_defers = ?, changelog = ? WHERE id = ?')
+      .bind(nextForce, nextActive, nextDefers, nextChangelog, id)
+      .run();
+    const updated = await db.prepare('SELECT * FROM app_releases WHERE id = ?').bind(id).first();
+    return c.json({ ok: true, release: formatReleaseRow(updated) });
+  });
+
+  api.delete('/admin/releases/:id', requireAuth, requireMaster, async (c) => {
+    const db = c.get('db');
+    const id = Number.parseInt(String(c.req.param('id') || ''), 10);
+    if (!Number.isFinite(id) || id <= 0) return c.json({ error: '잘못된 ID입니다.' }, 400);
+    const cur = await db.prepare('SELECT * FROM app_releases WHERE id = ?').bind(id).first();
+    if (!cur) return c.json({ error: '릴리즈를 찾을 수 없습니다.' }, 404);
+
+    const bucket = c.get('env')?.RELEASES_BUCKET;
+    if (bucket && typeof bucket.delete === 'function') {
+      await bucket.delete(cur.r2_key).catch(() => {});
+    }
+    await db.prepare('DELETE FROM app_releases WHERE id = ?').bind(id).run();
+    return c.json({ ok: true });
   });
 
   // ═══════════════════════════════════════════════════════════

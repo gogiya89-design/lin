@@ -1,13 +1,20 @@
 # -*- coding: utf-8 -*-
-"""One-click Nuitka C-native compiler builder for 01_보급형 (CircusStandard.exe).
+"""One-click Nuitka C-native compiler builder for 01_보급형 (CircusStandard.exe + LinUpdater.exe).
 
-Compiles BOTH the UI (01_보급형) AND the shared GameLog engine (03_GameLog/GameLog)
-into native machine code inside a single standalone folder with ZERO plaintext .py
-source files and ZERO personal DB/log/token files shipped.
+Produces in 01_보급형/dist_nuitka/:
+  1. 서커스단_보급형/                      — standalone encrypted native folder (NO plaintext .py)
+     - CircusStandard.exe                 — compiled main app + embedded GameLog engine
+     - LinUpdater.exe                     — compiled shared auto-updater
+  2. CircusStandard_v{VERSION}.zip        — auto-update ZIP for Cloudflare R2 (pier-rot)
+  3. manifest_standard_v{VERSION}.json    — version, SHA-256, file_size, R2 key hint
+  4. CircusStandard_Setup_v{VERSION}.exe  — Windows installer (auto-built when Inno Setup ISCC.exe is installed)
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -20,8 +27,8 @@ GAMELOG_DIR = REPO_ROOT / "03_GameLog" / "GameLog"
 STAGE_DIR = STD_DIR / "_nuitka_stage"
 OUT_ROOT = STD_DIR / "dist_nuitka"
 RELEASE_DIR = OUT_ROOT / "서커스단_보급형"
-RELEASE_ZIP = OUT_ROOT / "서커스단_보급형.zip"
 EXE_NAME = "CircusStandard.exe"
+UPDATER_NAME = "LinUpdater.exe"
 
 SHARED_PY_MODULES = [
     "process_manager",
@@ -30,32 +37,59 @@ SHARED_PY_MODULES = [
     "plaync_parser",
     "character_identity",
     "retention",
+    "update_client",
 ]
 
 USER_GUIDE_TXT = """========================================
  린클 서커스단 보급형 사용법 (필독)
 ========================================
 
-1. 압축 해제
-   - 반드시 ZIP 파일의 압축을 폴더에 완전히 푼 뒤 실행하세요.
-   - 폴더 안의 CircusStandard.exe만 따로 빼면 실행되지 않습니다.
-
-2. 첫 실행
-   - CircusStandard.exe 를 더블클릭합니다.
+1. 설치 및 실행
+   - 설치형(Setup.exe)으로 설치하면 바탕화면/시작메뉴 바로가기가 자동 생성됩니다.
+   - ZIP 버전은 반드시 폴더에 압축을 완전히 푼 뒤 CircusStandard.exe 를 실행하세요.
    - Windows "PC 보호" 파란 창이 뜨면: [추가 정보] -> [실행] 클릭.
-   - 데이터·로그 폴더(%LOCALAPPDATA%\\GameLogLocal)는 첫 실행 시 자동으로 생성됩니다.
+
+2. 자동 업데이트
+   - 홈페이지 업로드 토큰을 저장해 두면 새 버전 배포 시 자동으로 업데이트 창이 표시됩니다.
+   - [지금 업데이트]를 누르면 LinUpdater.exe 가 안전하게 교체 후 재실행합니다.
+   - 데이터·로그 폴더(%LOCALAPPDATA%\\GameLogLocal)는 업데이트 시 그대로 보존됩니다.
 
 3. 필수 조건
    - PC에 Google Chrome(크롬 브라우저)이 설치되어 있어야 합니다.
    - Python 등 별도 개발 프로그램 설치는 필요 없습니다.
-
-4. 홈페이지 연동
-   - 서커스단 홈페이지 마이페이지에서 [업로드 토큰]을 복사합니다.
-   - 프로그램의 토큰 칸에 붙여넣고 [저장]을 누릅니다.
-   - 전송 계정(계정1~6)을 선택하고 [로그인] 버튼으로 PlayNC에 로그인하면 10분마다 자동 수집되며,
-     자동 sync (원격 주기 적용)으로 서버 설정 주기(기본 30분)에 맞춰 자동 전송됩니다.
-   - 완전 종료가 필요할 때는 [수집까지 종료]를 선택하세요.
 """
+
+
+def read_app_version() -> str:
+    text = (STD_DIR / "app.py").read_text(encoding="utf-8")
+    m = re.search(r'^APP_VERSION\s*=\s*["\']([0-9]+\.[0-9]+\.[0-9]+)["\']', text, re.M)
+    return m.group(1) if m else "1.0.0"
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        while True:
+            chunk = fh.read(1024 * 1024)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest().lower()
+
+
+def find_iscc() -> Path | None:
+    which = shutil.which("ISCC") or shutil.which("iscc")
+    if which:
+        return Path(which)
+    candidates = [
+        Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Inno Setup 6" / "ISCC.exe",
+        Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Inno Setup 6" / "ISCC.exe",
+        Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Inno Setup 6" / "ISCC.exe",
+    ]
+    for c in candidates:
+        if c.is_file():
+            return c
+    return None
 
 
 def run_step(cmd: list[str], cwd: Path, env: dict | None = None):
@@ -66,21 +100,22 @@ def run_step(cmd: list[str], cwd: Path, env: dict | None = None):
 
 
 def ensure_build_deps():
-    print("[1/4] 필수 패키지 및 Nuitka 확인 중...")
+    print("[1/5] 필수 패키지 및 Nuitka 확인 중...")
     run_step([sys.executable, "-m", "pip", "install", "--upgrade", "pip"], STD_DIR)
     run_step([sys.executable, "-m", "pip", "install", "-r", str(STD_DIR / "requirements.txt")], STD_DIR)
     run_step([sys.executable, "-m", "pip", "install", "nuitka", "ordered-set", "zstandard"], STD_DIR)
 
 
 def prepare_stage():
-    print("[2/4] 빌드 스테이징 폴더 준비 중 (개인 DB/JSON/토큰 제외)...")
+    print("[2/5] 빌드 스테이징 폴더 준비 중 (개인 DB/JSON/토큰 제외)...")
     if not (GAMELOG_DIR / "app.py").exists():
         raise FileNotFoundError(f"공통 GameLog 엔진을 찾을 수 없습니다: {GAMELOG_DIR}")
+    if not (GAMELOG_DIR / "updater_app.py").exists():
+        raise FileNotFoundError(f"공통 업데이터 소스를 찾을 수 없습니다: {GAMELOG_DIR / 'updater_app.py'}")
     if STAGE_DIR.exists():
         shutil.rmtree(STAGE_DIR)
     STAGE_DIR.mkdir(parents=True, exist_ok=True)
 
-    # Copy 01_보급형 source files
     shutil.copy2(STD_DIR / "app.py", STAGE_DIR / "app.py")
     shutil.copy2(STD_DIR / "circus_brain_ui.py", STAGE_DIR / "circus_brain_ui.py")
     shutil.copytree(
@@ -89,7 +124,6 @@ def prepare_stage():
         ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
     )
 
-    # Copy shared GameLog Python modules (compiled directly into C by Nuitka)
     for mod in SHARED_PY_MODULES:
         src = GAMELOG_DIR / f"{mod}.py"
         if src.exists():
@@ -97,20 +131,23 @@ def prepare_stage():
         else:
             print(f"  (경고) 선택 모듈 없음: {src.name}")
 
-    # Stage GameLog/app.py as gamelog_worker_mod.py so --worker runs compiled C code
     shutil.copy2(GAMELOG_DIR / "app.py", STAGE_DIR / "gamelog_worker_mod.py")
+    shutil.copy2(GAMELOG_DIR / "updater_app.py", STAGE_DIR / "updater_app.py")
 
 
-def build_with_nuitka():
-    print("[3/4] Nuitka C 네이티브 컴파일 중... (최초 실행 시 MinGW64 자동 다운로드, 3~10분 소요)")
+def build_with_nuitka(version: str):
+    ver4 = f"{version}.0"
+    print(f"[3/5] Nuitka C 네이티브 컴파일 중 (v{version})...")
     if OUT_ROOT.exists():
         shutil.rmtree(OUT_ROOT)
     OUT_ROOT.mkdir(parents=True, exist_ok=True)
 
-    cmd = [
-        sys.executable,
-        "-m",
-        "nuitka",
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(STAGE_DIR)
+
+    # 3-A. Main app (CircusStandard.exe)
+    cmd_main = [
+        sys.executable, "-m", "nuitka",
         "--standalone",
         "--assume-yes-for-downloads",
         "--enable-plugin=pyside6",
@@ -125,37 +162,60 @@ def build_with_nuitka():
         f"--output-filename={EXE_NAME}",
         "--company-name=Circus",
         "--product-name=CircusStandard",
-        "--file-version=1.0.0.0",
-        "--product-version=1.0.0.0",
-        "--file-description=린클 서커스단 보급형 수집기",
+        f"--file-version={ver4}",
+        f"--product-version={ver4}",
+        "--file-description=Circus Standard Monitor",
     ]
     for mod in SHARED_PY_MODULES:
         if (STAGE_DIR / f"{mod}.py").exists():
-            cmd.append(f"--include-module={mod}")
+            cmd_main.append(f"--include-module={mod}")
 
     web_dir = GAMELOG_DIR / "web"
     if web_dir.is_dir():
-        cmd.append(f"--include-data-dir={web_dir}=web")
-
-    cmd.append(str(STAGE_DIR / "app.py"))
-
-    env = dict(os.environ)
-    env["PYTHONPATH"] = str(STAGE_DIR)
-    run_step(cmd, STAGE_DIR, env=env)
+        cmd_main.append(f"--include-data-dir={web_dir}=web")
+    cmd_main.append(str(STAGE_DIR / "app.py"))
+    run_step(cmd_main, STAGE_DIR, env=env)
 
     dist_folder = OUT_ROOT / "app.dist"
     if not dist_folder.is_dir():
         raise RuntimeError(f"Nuitka 출력 폴더를 찾을 수 없습니다: {dist_folder}")
     dist_folder.rename(RELEASE_DIR)
 
+    # 3-B. Shared updater (LinUpdater.exe — lightweight onefile binary inside release folder)
+    print("[4/5] 공통 업데이터 LinUpdater.exe 컴파일 중...")
+    upd_out = OUT_ROOT / "_updater_tmp"
+    upd_out.mkdir(parents=True, exist_ok=True)
+    cmd_upd = [
+        sys.executable, "-m", "nuitka",
+        "--onefile",
+        "--assume-yes-for-downloads",
+        "--enable-plugin=tk-inter",
+        "--windows-console-mode=disable",
+        "--remove-output",
+        f"--output-dir={upd_out}",
+        f"--output-filename={UPDATER_NAME}",
+        "--company-name=Circus",
+        "--product-name=LinUpdater",
+        f"--file-version={ver4}",
+        f"--product-version={ver4}",
+        "--file-description=Circus Auto Updater",
+        str(STAGE_DIR / "updater_app.py"),
+    ]
+    run_step(cmd_upd, STAGE_DIR, env=env)
+    built_upd = upd_out / UPDATER_NAME
+    if not built_upd.is_file():
+        raise RuntimeError(f"LinUpdater.exe 빌드 결과를 찾을 수 없습니다: {built_upd}")
+    shutil.copy2(built_upd, RELEASE_DIR / UPDATER_NAME)
+    shutil.rmtree(upd_out, ignore_errors=True)
 
-def verify_and_package():
-    print("[4/4] 소스 노출 점검 및 배포 ZIP 생성 중...")
-    # Remove any stray .py files belonging to our own modules if any slipped in
+
+def verify_and_package(version: str):
+    print("[5/5] 소스 노출 점검, 업데이트 ZIP / manifest / Setup.exe 생성 중...")
     own_py_names = {
         "app.py",
         "circus_brain_ui.py",
         "gamelog_worker_mod.py",
+        "updater_app.py",
         *(f"{m}.py" for m in SHARED_PY_MODULES),
     }
     leaked = [p for p in RELEASE_DIR.rglob("*.py") if p.name in own_py_names]
@@ -172,29 +232,73 @@ def verify_and_package():
     if common_guide_src.exists():
         shutil.copy2(common_guide_src, RELEASE_DIR / "공용 사용안내.txt")
 
-    with zipfile.ZipFile(RELEASE_ZIP, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+    zip_name = f"CircusStandard_v{version}.zip"
+    release_zip = OUT_ROOT / zip_name
+    with zipfile.ZipFile(release_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
         for file_path in sorted(RELEASE_DIR.rglob("*")):
             if file_path.is_file():
                 arcname = Path(RELEASE_DIR.name) / file_path.relative_to(RELEASE_DIR)
                 zf.write(file_path, arcname)
 
+    zip_sha = sha256_file(release_zip)
+    zip_size = release_zip.stat().st_size
+    r2_key = f"releases/standard/v{version}/{zip_name}"
+    manifest = {
+        "product": "standard",
+        "version": version,
+        "file_name": zip_name,
+        "file_size": zip_size,
+        "sha256": zip_sha,
+        "r2_key": r2_key,
+        "wrangler_upload_cmd": f'npx wrangler r2 object put pier-rot/{r2_key} --file "{release_zip}"',
+    }
+    manifest_path = OUT_ROOT / f"manifest_standard_v{version}.json"
+    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    setup_exe_path: Path | None = None
+    iss_path = STD_DIR / "installer.iss"
+    iscc = find_iscc()
+    if iscc and iss_path.is_file():
+        print(f"  Inno Setup 감지됨 ({iscc}) -> Setup.exe 생성 중...")
+        run_step(
+            [
+                str(iscc),
+                f"/DMyAppVersion={version}",
+                f"/DSourceDir={RELEASE_DIR}",
+                f"/DOutputDir={OUT_ROOT}",
+                str(iss_path),
+            ],
+            STD_DIR,
+        )
+        candidate = OUT_ROOT / f"CircusStandard_Setup_v{version}.exe"
+        if candidate.is_file():
+            setup_exe_path = candidate
+    else:
+        print("  (안내) Inno Setup 6가 설치되어 있지 않아 Setup.exe 생성은 건너뛰었습니다.")
+        print("         https://jrsoftware.org/isdl.php 설치 후 다시 실행하면 Setup.exe도 자동 생성됩니다.")
+
     if STAGE_DIR.exists():
         shutil.rmtree(STAGE_DIR, ignore_errors=True)
 
-    size_mb = RELEASE_ZIP.stat().st_size / (1024 * 1024)
+    size_mb = zip_size / (1024 * 1024)
     print("\n========================================")
-    print(" 빌드 완료!")
-    print(f" 배포 폴더: {RELEASE_DIR}")
-    print(f" 배포 ZIP : {RELEASE_ZIP} ({size_mb:.1f} MB)")
-    print(" -> ZIP 파일 그대로 전달하면 첫 사용자도 바로 실행 가능합니다.")
+    print(f" 보급형 빌드 완료! (v{version})")
+    print(f" 배포 폴더  : {RELEASE_DIR}")
+    print(f" 업데이트ZIP: {release_zip} ({size_mb:.1f} MB)")
+    print(f" SHA-256    : {zip_sha}")
+    print(f" Manifest   : {manifest_path}")
+    if setup_exe_path:
+        print(f" 설치형 EXE : {setup_exe_path} ({setup_exe_path.stat().st_size / (1024 * 1024):.1f} MB)")
+    print(f" R2 업로드  : {manifest['wrangler_upload_cmd']}")
     print("========================================")
 
 
 def main():
+    version = read_app_version()
     ensure_build_deps()
     prepare_stage()
-    build_with_nuitka()
-    verify_and_package()
+    build_with_nuitka(version)
+    verify_and_package(version)
 
 
 if __name__ == "__main__":

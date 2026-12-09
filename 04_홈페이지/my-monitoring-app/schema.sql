@@ -497,3 +497,21 @@ CREATE TABLE IF NOT EXISTS wallet_score_events (
 CREATE INDEX IF NOT EXISTS idx_wallet_score_events_user
   ON wallet_score_events(user_id, captured_at DESC);
 
+-- 보급형(standard) · 고급형(advanced) 앱 자동 업데이트 릴리즈 메타 (파일 본문은 Cloudflare R2 pier-rot 보관)
+CREATE TABLE IF NOT EXISTS app_releases (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  product TEXT NOT NULL CHECK (product IN ('standard', 'advanced')),
+  version TEXT NOT NULL,
+  changelog TEXT NOT NULL DEFAULT '',
+  r2_key TEXT NOT NULL UNIQUE,
+  file_name TEXT NOT NULL,
+  file_size INTEGER NOT NULL DEFAULT 0,
+  sha256 TEXT NOT NULL,
+  force_update INTEGER NOT NULL DEFAULT 0,
+  max_defers INTEGER NOT NULL DEFAULT 2,
+  is_active INTEGER NOT NULL DEFAULT 1,
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_app_releases_product_active
+  ON app_releases(product, is_active, id DESC);

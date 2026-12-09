@@ -25,9 +25,26 @@ from core.paths import get_app_root, get_local_data_dir, is_frozen_binary, run_e
 from core.sync import HomepageSyncService, format_account_summary
 
 
+APP_VERSION = "1.0.0"
+
 if __name__ == "__main__" and "--worker" in sys.argv:
     run_embedded_worker()
     sys.exit(0)
+
+
+def _import_update_client():
+    try:
+        import update_client
+        return update_client
+    except Exception:
+        gamelog_dir = get_app_root().parent / "03_GameLog" / "GameLog"
+        if gamelog_dir.is_dir() and str(gamelog_dir) not in sys.path:
+            sys.path.insert(0, str(gamelog_dir))
+        try:
+            import update_client
+            return update_client
+        except Exception:
+            return None
 
 
 def _ui_log_path() -> Path:
@@ -129,6 +146,7 @@ class UiSignals(QObject):
     accounts = Signal()
     sync = Signal(str, str)
     account_note = Signal(int, str)
+    update_found = Signal(object)
 
 
 class AppController:
@@ -139,6 +157,7 @@ class AppController:
         self.signals.accounts.connect(self.refresh_accounts)
         self.signals.sync.connect(self._show_sync)
         self.signals.account_note.connect(self._account_note)
+        self.signals.update_found.connect(self._handle_update_release)
 
         self.accounts = AccountWorkerManager(on_update=self.signals.accounts.emit)
         self.sync_svc = HomepageSyncService(
@@ -158,6 +177,61 @@ class AppController:
         self._startup_notes()
         if os.name == "nt":
             QTimer.singleShot(500, self._maybe_prompt_desktop_shortcut)
+        QTimer.singleShot(1200, self._start_update_check)
+
+    def _start_update_check(self):
+        uc = _import_update_client()
+        if uc is None:
+            return
+        install_dir = Path(sys.executable).resolve().parent if is_frozen_binary() else get_app_root()
+        uc.apply_pending_updater_swap(install_dir)
+        token = str(self.cfg.get("homepage_upload_token") or "").strip()
+        if not token:
+            return
+        base_url = self.sync_svc.get_homepage_url() or uc.DEFAULT_HOMEPAGE_URL
+
+        def _bg():
+            rel = uc.fetch_latest_release(base_url, token, "standard", APP_VERSION)
+            if rel:
+                self.signals.update_found.emit(rel)
+
+        threading.Thread(target=_bg, daemon=True).start()
+
+    def _handle_update_release(self, release):
+        uc = _import_update_client()
+        if uc is None or not isinstance(release, dict):
+            return
+        action = uc.show_qt_update_dialog(
+            self.win,
+            product="standard",
+            app_name="서커스단 보급형",
+            current_version=APP_VERSION,
+            release=release,
+        )
+        if action == "update":
+            install_dir = Path(sys.executable).resolve().parent if is_frozen_binary() else get_app_root()
+            target_exe = Path(sys.executable).resolve() if is_frozen_binary() else (get_app_root() / "app.py")
+            token = str(self.cfg.get("homepage_upload_token") or "").strip()
+            ok, err = uc.launch_updater(
+                product="standard",
+                app_name="서커스단 보급형",
+                install_dir=install_dir,
+                target_exe=target_exe,
+                release=release,
+                token=token,
+            )
+            if not ok:
+                QMessageBox.warning(self.win, "업데이트 실행 실패", err)
+                return
+            self._shutdown(stop_workers=True)
+            app = QApplication.instance()
+            if app is not None:
+                app.quit()
+        elif action == "exit":
+            self._shutdown(stop_workers=False)
+            app = QApplication.instance()
+            if app is not None:
+                app.quit()
 
     def persist(self):
         win = self.win

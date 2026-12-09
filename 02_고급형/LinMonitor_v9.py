@@ -12,9 +12,16 @@ import os
 import importlib
 
 
+APP_VERSION = "1.0.0"
+
+
+def _is_compiled_binary():
+    return bool(getattr(sys, "frozen", False) or ("__compiled__" in globals()))
+
+
 def _app_base_dir():
-    # EXE(PyInstaller)로 실행하면 EXE 위치, 아니면 이 파일 위치를 기준 폴더로 사용
-    if getattr(sys, "frozen", False):
+    # EXE(Nuitka/PyInstaller)로 실행하면 EXE 위치, 아니면 이 파일 위치를 기준 폴더로 사용
+    if _is_compiled_binary():
         return os.path.dirname(os.path.abspath(sys.executable))
     return os.path.dirname(os.path.abspath(__file__))
 
@@ -2569,6 +2576,97 @@ class LineageMonitorApp:
             _log("공통 HomepageSyncService 시작 (고급 감시 통계 + PC 직접 외부 알림 연결)")
         except Exception as exc:
             _log(f"HomepageSyncService init: {exc!r}")
+        finally:
+            self.root.after(400, self._start_update_check)
+
+    def _import_update_client(self):
+        try:
+            import update_client
+            return update_client
+        except Exception:
+            if getattr(self, "gamelog_dir", "") and self.gamelog_dir not in sys.path:
+                sys.path.insert(0, self.gamelog_dir)
+            sibling = os.path.abspath(os.path.join(BASE_DIR, "..", "03_GameLog", "GameLog"))
+            if os.path.isdir(sibling) and sibling not in sys.path:
+                sys.path.insert(0, sibling)
+            try:
+                import update_client
+                return update_client
+            except Exception:
+                return None
+
+    def _start_update_check(self):
+        uc = self._import_update_client()
+        if uc is None:
+            return
+        from pathlib import Path as _Path
+        uc.apply_pending_updater_swap(_Path(BASE_DIR))
+        token = str(self.config.get("homepage_upload_token") or "").strip()
+        if not token:
+            return
+        base_url = uc.DEFAULT_HOMEPAGE_URL
+        try:
+            if self.homepage_sync is not None and hasattr(self.homepage_sync, "get_homepage_url"):
+                base_url = self.homepage_sync.get_homepage_url() or base_url
+        except Exception:
+            pass
+
+        def _bg():
+            rel = uc.fetch_latest_release(base_url, token, "advanced", APP_VERSION)
+            if rel:
+                try:
+                    self.root.after(0, lambda r=rel: self._handle_update_release(r))
+                except Exception:
+                    pass
+
+        threading.Thread(target=_bg, daemon=True).start()
+
+    def _handle_update_release(self, release):
+        uc = self._import_update_client()
+        if uc is None or not isinstance(release, dict):
+            return
+        from pathlib import Path as _Path
+        action = uc.show_tk_update_dialog(
+            self.root,
+            product="advanced",
+            app_name="LinMonitor",
+            current_version=APP_VERSION,
+            release=release,
+        )
+        if action == "update":
+            install_dir = _Path(BASE_DIR)
+            target_exe = _Path(sys.executable).resolve() if _is_compiled_binary() else _Path(__file__).resolve()
+            token = str(self.config.get("homepage_upload_token") or "").strip()
+            ok, err = uc.launch_updater(
+                product="advanced",
+                app_name="LinMonitor",
+                install_dir=install_dir,
+                target_exe=target_exe,
+                release=release,
+                token=token,
+            )
+            if not ok:
+                messagebox.showwarning("업데이트 실행 실패", err)
+                return
+            try:
+                if self.homepage_sync is not None:
+                    self.homepage_sync.stop()
+            except Exception:
+                pass
+            try:
+                self.root.destroy()
+            except Exception:
+                os._exit(0)
+        elif action == "exit":
+            try:
+                if self.homepage_sync is not None:
+                    self.homepage_sync.stop()
+            except Exception:
+                pass
+            try:
+                self.root.destroy()
+            except Exception:
+                os._exit(0)
 
     def _toggle_ext_alert_enabled(self):
         enabled = bool(self.ext_alert_enabled_var.get()) if getattr(self, "ext_alert_enabled_var", None) else False

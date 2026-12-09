@@ -1,0 +1,264 @@
+# -*- coding: utf-8 -*-
+"""One-click Nuitka C-native compiler builder for 02_고급형 (LinMonitor_v9.exe + LinUpdater.exe).
+
+Produces in 02_고급형/dist_nuitka/:
+  1. 서커스단_고급형/                     — standalone encrypted native folder (NO plaintext .py)
+     - LinMonitor_v9.exe                 — compiled main app + shared GameLog modules
+     - LinUpdater.exe                    — compiled shared auto-updater
+  2. LinMonitor_v9_v{VERSION}.zip        — auto-update ZIP for Cloudflare R2 (pier-rot)
+  3. manifest_advanced_v{VERSION}.json   — version, SHA-256, file_size, R2 key hint
+  4. LinMonitor_v9_Setup_v{VERSION}.exe  — Windows installer (auto-built when Inno Setup ISCC.exe is installed)
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+ADV_DIR = Path(__file__).resolve().parent
+REPO_ROOT = ADV_DIR.parent
+GAMELOG_DIR = REPO_ROOT / "03_GameLog" / "GameLog"
+STAGE_DIR = ADV_DIR / "_nuitka_stage"
+OUT_ROOT = ADV_DIR / "dist_nuitka"
+RELEASE_DIR = OUT_ROOT / "서커스단_고급형"
+EXE_NAME = "LinMonitor_v9.exe"
+UPDATER_NAME = "LinUpdater.exe"
+
+SHARED_PY_MODULES = [
+    "process_manager",
+    "homepage_sync",
+    "boss_alarm_client",
+    "plaync_parser",
+    "character_identity",
+    "retention",
+    "update_client",
+]
+
+
+def read_app_version() -> str:
+    text = (ADV_DIR / "LinMonitor_v9.py").read_text(encoding="utf-8")
+    m = re.search(r'^APP_VERSION\s*=\s*["\']([0-9]+\.[0-9]+\.[0-9]+)["\']', text, re.M)
+    return m.group(1) if m else "1.0.0"
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        while True:
+            chunk = fh.read(1024 * 1024)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest().lower()
+
+
+def find_iscc() -> Path | None:
+    which = shutil.which("ISCC") or shutil.which("iscc")
+    if which:
+        return Path(which)
+    candidates = [
+        Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Inno Setup 6" / "ISCC.exe",
+        Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Inno Setup 6" / "ISCC.exe",
+        Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Inno Setup 6" / "ISCC.exe",
+    ]
+    for c in candidates:
+        if c.is_file():
+            return c
+    return None
+
+
+def run_step(cmd: list[str], cwd: Path, env: dict | None = None):
+    print(f"\n>>> {' '.join(cmd)}")
+    proc = subprocess.run(cmd, cwd=str(cwd), env=env)
+    if proc.returncode != 0:
+        raise SystemExit(proc.returncode)
+
+
+def ensure_build_deps():
+    print("[1/5] 필수 패키지 및 Nuitka 확인 중...")
+    run_step([sys.executable, "-m", "pip", "install", "--upgrade", "pip"], ADV_DIR)
+    run_step(
+        [
+            sys.executable, "-m", "pip", "install", "--upgrade",
+            "pyautogui", "pillow", "numpy", "opencv-python", "pywin32", "windows-capture",
+            "nuitka", "ordered-set", "zstandard",
+        ],
+        ADV_DIR,
+    )
+
+
+def prepare_stage():
+    print("[2/5] 빌드 스테이징 폴더 준비 중 (개인 설정/로그 제외)...")
+    if not (GAMELOG_DIR / "updater_app.py").exists():
+        raise FileNotFoundError(f"공통 업데이터 소스를 찾을 수 없습니다: {GAMELOG_DIR / 'updater_app.py'}")
+    if STAGE_DIR.exists():
+        shutil.rmtree(STAGE_DIR)
+    STAGE_DIR.mkdir(parents=True, exist_ok=True)
+
+    shutil.copy2(ADV_DIR / "LinMonitor_v9.py", STAGE_DIR / "LinMonitor_v9.py")
+    for mod in SHARED_PY_MODULES:
+        src = GAMELOG_DIR / f"{mod}.py"
+        if src.exists():
+            shutil.copy2(src, STAGE_DIR / f"{mod}.py")
+    shutil.copy2(GAMELOG_DIR / "updater_app.py", STAGE_DIR / "updater_app.py")
+
+
+def build_with_nuitka(version: str):
+    ver4 = f"{version}.0"
+    print(f"[3/5] Nuitka C 네이티브 컴파일 중 (고급형 v{version})...")
+    if OUT_ROOT.exists():
+        shutil.rmtree(OUT_ROOT)
+    OUT_ROOT.mkdir(parents=True, exist_ok=True)
+
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(STAGE_DIR)
+
+    cmd_main = [
+        sys.executable, "-m", "nuitka",
+        "--standalone",
+        "--assume-yes-for-downloads",
+        "--enable-plugin=tk-inter",
+        "--enable-plugin=numpy",
+        "--windows-console-mode=disable",
+        "--remove-output",
+        "--include-package=windows_capture",
+        "--include-package=PIL",
+        "--include-package=cv2",
+        "--include-package=pyautogui",
+        f"--output-dir={OUT_ROOT}",
+        f"--output-filename={EXE_NAME}",
+        "--company-name=Circus",
+        "--product-name=LinMonitor",
+        f"--file-version={ver4}",
+        f"--product-version={ver4}",
+        "--file-description=Circus LinMonitor Advanced",
+    ]
+    for mod in SHARED_PY_MODULES:
+        if (STAGE_DIR / f"{mod}.py").exists():
+            cmd_main.append(f"--include-module={mod}")
+    cmd_main.append(str(STAGE_DIR / "LinMonitor_v9.py"))
+    run_step(cmd_main, STAGE_DIR, env=env)
+
+    dist_folder = OUT_ROOT / "LinMonitor_v9.dist"
+    if not dist_folder.is_dir():
+        raise RuntimeError(f"Nuitka 출력 폴더를 찾을 수 없습니다: {dist_folder}")
+    dist_folder.rename(RELEASE_DIR)
+
+    print("[4/5] 공통 업데이터 LinUpdater.exe 컴파일 중...")
+    upd_out = OUT_ROOT / "_updater_tmp"
+    upd_out.mkdir(parents=True, exist_ok=True)
+    cmd_upd = [
+        sys.executable, "-m", "nuitka",
+        "--onefile",
+        "--assume-yes-for-downloads",
+        "--enable-plugin=tk-inter",
+        "--windows-console-mode=disable",
+        "--remove-output",
+        f"--output-dir={upd_out}",
+        f"--output-filename={UPDATER_NAME}",
+        "--company-name=Circus",
+        "--product-name=LinUpdater",
+        f"--file-version={ver4}",
+        f"--product-version={ver4}",
+        "--file-description=Circus Auto Updater",
+        str(STAGE_DIR / "updater_app.py"),
+    ]
+    run_step(cmd_upd, STAGE_DIR, env=env)
+    built_upd = upd_out / UPDATER_NAME
+    if not built_upd.is_file():
+        raise RuntimeError(f"LinUpdater.exe 빌드 결과를 찾을 수 없습니다: {built_upd}")
+    shutil.copy2(built_upd, RELEASE_DIR / UPDATER_NAME)
+    shutil.rmtree(upd_out, ignore_errors=True)
+
+
+def verify_and_package(version: str):
+    print("[5/5] 소스 노출 점검, 업데이트 ZIP / manifest / Setup.exe 생성 중...")
+    own_py_names = {
+        "LinMonitor_v9.py",
+        "updater_app.py",
+        *(f"{m}.py" for m in SHARED_PY_MODULES),
+    }
+    leaked = [p for p in RELEASE_DIR.rglob("*.py") if p.name in own_py_names]
+    if leaked:
+        raise RuntimeError(f"배포 폴더에 원본 .py 파일이 남아 있습니다: {leaked}")
+
+    common_guide_src = REPO_ROOT / "공용 사용안내.txt"
+    if common_guide_src.exists():
+        shutil.copy2(common_guide_src, RELEASE_DIR / "공용 사용안내.txt")
+
+    zip_name = f"LinMonitor_v9_v{version}.zip"
+    release_zip = OUT_ROOT / zip_name
+    with zipfile.ZipFile(release_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+        for file_path in sorted(RELEASE_DIR.rglob("*")):
+            if file_path.is_file():
+                arcname = Path(RELEASE_DIR.name) / file_path.relative_to(RELEASE_DIR)
+                zf.write(file_path, arcname)
+
+    zip_sha = sha256_file(release_zip)
+    zip_size = release_zip.stat().st_size
+    r2_key = f"releases/advanced/v{version}/{zip_name}"
+    manifest = {
+        "product": "advanced",
+        "version": version,
+        "file_name": zip_name,
+        "file_size": zip_size,
+        "sha256": zip_sha,
+        "r2_key": r2_key,
+        "wrangler_upload_cmd": f'npx wrangler r2 object put pier-rot/{r2_key} --file "{release_zip}"',
+    }
+    manifest_path = OUT_ROOT / f"manifest_advanced_v{version}.json"
+    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    setup_exe_path: Path | None = None
+    iss_path = ADV_DIR / "installer.iss"
+    iscc = find_iscc()
+    if iscc and iss_path.is_file():
+        print(f"  Inno Setup 감지됨 ({iscc}) -> Setup.exe 생성 중...")
+        run_step(
+            [
+                str(iscc),
+                f"/DMyAppVersion={version}",
+                f"/DSourceDir={RELEASE_DIR}",
+                f"/DOutputDir={OUT_ROOT}",
+                str(iss_path),
+            ],
+            ADV_DIR,
+        )
+        candidate = OUT_ROOT / f"LinMonitor_v9_Setup_v{version}.exe"
+        if candidate.is_file():
+            setup_exe_path = candidate
+    else:
+        print("  (안내) Inno Setup 6가 설치되어 있지 않아 Setup.exe 생성은 건너뛰었습니다.")
+
+    if STAGE_DIR.exists():
+        shutil.rmtree(STAGE_DIR, ignore_errors=True)
+
+    size_mb = zip_size / (1024 * 1024)
+    print("\n========================================")
+    print(f" 고급형 빌드 완료! (v{version})")
+    print(f" 배포 폴더  : {RELEASE_DIR}")
+    print(f" 업데이트ZIP: {release_zip} ({size_mb:.1f} MB)")
+    print(f" SHA-256    : {zip_sha}")
+    print(f" Manifest   : {manifest_path}")
+    if setup_exe_path:
+        print(f" 설치형 EXE : {setup_exe_path} ({setup_exe_path.stat().st_size / (1024 * 1024):.1f} MB)")
+    print(f" R2 업로드  : {manifest['wrangler_upload_cmd']}")
+    print("========================================")
+
+
+def main():
+    version = read_app_version()
+    ensure_build_deps()
+    prepare_stage()
+    build_with_nuitka(version)
+    verify_and_package(version)
+
+
+if __name__ == "__main__":
+    main()

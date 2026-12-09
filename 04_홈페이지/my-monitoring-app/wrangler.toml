@@ -13,6 +13,11 @@ binding = "DB"
 database_name = "circus-db"
 database_id = "5714a084-c923-4d40-bc93-5cc33cc76b0b"
 
+# 2. Cloudflare R2 (비공개 배포 · 자동 업데이트 파일 저장소)
+[[r2_buckets]]
+binding = "RELEASES_BUCKET"
+bucket_name = "pier-rot"
+
 # 매 1분 보스타임 외부 알림(Discord/Telegram ON 유저만) + 매일 새벽 4시(KST, UTC 19:00) 자동 정리
 [triggers]
 crons = ["* * * * *", "0 19 * * *"]

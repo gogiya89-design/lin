@@ -1570,6 +1570,94 @@
             </div>
           </div>
         </div>
+
+        <div class="panel" style="margin-top: 16px;">
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:10px;">
+            <div>
+              <h3 style="margin:0; font-size:16px;">앱 릴리즈 · 자동 업데이트 관리 (R2: pier-rot)</h3>
+              <p class="section-sub" style="margin:4px 0 0;">보급형·고급형 업데이트 ZIP을 등록하고, 미루기 횟수(기본 2회) 또는 즉시 강제 업데이트를 제어합니다.</p>
+            </div>
+            <button id="adminReleasesRefreshBtn" class="btn btn-secondary btn-sm" type="button">새로고침</button>
+          </div>
+          <div id="adminR2StatusBanner" class="notice-banner info" style="margin-bottom:12px;">R2 연결 상태 확인 중...</div>
+
+          <form id="adminReleaseForm" style="margin-bottom:16px;">
+            <div class="split-grid">
+              <div class="field">
+                <label for="relProduct">제품 구분</label>
+                <select id="relProduct" class="select" required>
+                  <option value="standard">보급형 (CircusStandard)</option>
+                  <option value="advanced">고급형 (LinMonitor)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="relVersion">버전 (예: 1.1.0)</label>
+                <input id="relVersion" class="input mono" type="text" placeholder="1.1.0" required />
+              </div>
+            </div>
+            <div class="split-grid">
+              <div class="field">
+                <label for="relUploadMode">등록 방식</label>
+                <select id="relUploadMode" class="select">
+                  <option value="file">파일 직접 업로드 (최대 95MB)</option>
+                  <option value="r2key">R2 키 등록 (95MB 초과 대용량 · manifest.json 입력)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="relMaxDefers">최대 미루기 횟수 (기본 2회: 1회 알림 → 2회 마지막 → 3회 필수)</label>
+                <select id="relMaxDefers" class="select">
+                  <option value="2" selected>2회 미루기 허용 (3번째 실행 필수)</option>
+                  <option value="1">1회 미루기 허용 (2번째 실행 필수)</option>
+                  <option value="0">0회 (즉시 필수)</option>
+                  <option value="3">3회 미루기 허용</option>
+                </select>
+              </div>
+            </div>
+            <div id="relFileModeWrap" class="field">
+              <label for="relFileInput">업데이트 파일 (.zip 또는 .exe)</label>
+              <input id="relFileInput" class="input" type="file" accept=".zip,.exe" />
+            </div>
+            <div id="relR2KeyModeWrap" class="hidden">
+              <div class="split-grid">
+                <div class="field">
+                  <label for="relR2Key">R2 객체 키 (예: releases/standard/v1.1.0/CircusStandard_v1.1.0.zip)</label>
+                  <input id="relR2Key" class="input mono" type="text" placeholder="releases/standard/v1.1.0/..." />
+                </div>
+                <div class="field">
+                  <label for="relSha256">SHA-256 해시 (64자리 · manifest.json 참고)</label>
+                  <input id="relSha256" class="input mono" type="text" maxlength="64" placeholder="64자리 hex" />
+                </div>
+              </div>
+            </div>
+            <div class="field">
+              <label for="relChangelog">주요 변경 사항 (줄바꿈으로 항목 구분)</label>
+              <textarea id="relChangelog" class="textarea" style="min-height:76px;" placeholder="- 감지 안정성 개선&#10;- 오류 수정&#10;- 프로그램 최적화"></textarea>
+            </div>
+            <label class="checkbox-row" style="margin-bottom:12px;">
+              <input id="relForceUpdate" type="checkbox" />
+              <span>즉시 강제 업데이트 (미루기 버튼 없이 바로 필수 업데이트 표시)</span>
+            </label>
+            <button id="adminReleaseSubmitBtn" class="btn btn-primary btn-sm" type="submit">릴리즈 등록 / 배포</button>
+          </form>
+
+          <div class="table-wrap" style="margin-top:0;">
+            <table>
+              <thead>
+                <tr>
+                  <th>제품</th>
+                  <th>버전</th>
+                  <th>파일명 / 크기</th>
+                  <th>SHA-256</th>
+                  <th>정책</th>
+                  <th>상태</th>
+                  <th>등록일</th>
+                  <th>관리</th>
+                </tr>
+              </thead>
+              <tbody id="adminReleasesBody"></tbody>
+            </table>
+          </div>
+        </div>
       </section>
 
       <!-- My Page View (All Users) -->
@@ -6688,10 +6776,180 @@
 
         renderAdminUsers();
         renderFilteredAdminTables();
+        loadAdminReleases();
       } catch (err) {
         showBanner('globalAlert', err.message, 'error');
       }
     }
+
+    async function loadAdminReleases() {
+      const tbody = $('#adminReleasesBody');
+      const banner = $('#adminR2StatusBanner');
+      if (!tbody || !banner) return;
+      try {
+        const data = await apiFetch('/api/admin/releases');
+        if (data.r2Bound) {
+          banner.className = 'notice-banner success';
+          banner.textContent = `Cloudflare R2 버킷(${data.bucketName || 'pier-rot'})이 연결되어 있습니다. 승인된 회원 토큰으로만 다운로드됩니다.`;
+        } else {
+          banner.className = 'notice-banner info';
+          banner.textContent = '로컬 미리보기 환경입니다. Cloudflare Worker 배포 시 R2 버킷(pier-rot)과 자동 연결됩니다.';
+        }
+        const rows = Array.isArray(data.releases) ? data.releases : [];
+        tbody.innerHTML = '';
+        if (!rows.length) {
+          tbody.appendChild(
+            el('tr', {}, el('td', { colspan: '8', className: 'empty-state', style: 'padding:18px 8px;', text: '등록된 앱 릴리즈가 없습니다.' }))
+          );
+          return;
+        }
+        for (const r of rows) {
+          const prodLabel = r.product === 'advanced' ? '고급형' : '보급형';
+          const sizeTxt = r.file_size > 0 ? `${(r.file_size / (1024 * 1024)).toFixed(1)} MB` : '-';
+          const policyTxt = r.force_update ? '강제 (즉시 필수)' : `미루기 ${r.max_defers}회`;
+          const statusTxt = r.is_active ? '배포중' : '비활성';
+          const shaShort = r.sha256 ? `${String(r.sha256).slice(0, 12)}...` : '-';
+
+          const toggleForceBtn = el('button', {
+            type: 'button',
+            className: r.force_update ? 'btn btn-danger btn-sm' : 'btn btn-secondary btn-sm',
+            text: r.force_update ? '강제 해제' : '강제 전환',
+            onClick: async () => {
+              try {
+                await apiFetch(`/api/admin/releases/${r.id}`, {
+                  method: 'PATCH',
+                  body: JSON.stringify({ force_update: !r.force_update }),
+                });
+                loadAdminReleases();
+              } catch (err) {
+                showBanner('globalAlert', err.message, 'error');
+              }
+            },
+          });
+          const toggleActiveBtn = el('button', {
+            type: 'button',
+            className: 'btn btn-secondary btn-sm',
+            text: r.is_active ? '중지' : '활성',
+            onClick: async () => {
+              try {
+                await apiFetch(`/api/admin/releases/${r.id}`, {
+                  method: 'PATCH',
+                  body: JSON.stringify({ is_active: !r.is_active }),
+                });
+                loadAdminReleases();
+              } catch (err) {
+                showBanner('globalAlert', err.message, 'error');
+              }
+            },
+          });
+          const delBtn = el('button', {
+            type: 'button',
+            className: 'btn btn-danger btn-sm',
+            text: '삭제',
+            onClick: () => {
+              showConfirmModal(
+                '릴리즈 삭제',
+                `${prodLabel} v${r.version} (${r.file_name})을 삭제하시겠습니까? R2 파일도 함께 삭제됩니다.`,
+                async () => {
+                  try {
+                    await apiFetch(`/api/admin/releases/${r.id}`, { method: 'DELETE' });
+                    loadAdminReleases();
+                    showBanner('globalAlert', `${prodLabel} v${r.version} 릴리즈가 삭제되었습니다.`, 'success');
+                  } catch (err) {
+                    showBanner('globalAlert', err.message, 'error');
+                  }
+                },
+                '삭제'
+              );
+            },
+          });
+
+          tbody.appendChild(
+            el('tr', {}, [
+              el('td', { text: prodLabel }),
+              el('td', { className: 'mono', text: `v${r.version}` }),
+              el('td', { text: `${r.file_name} (${sizeTxt})` }),
+              el('td', { className: 'mono', title: r.sha256 || '', text: shaShort }),
+              el('td', { text: policyTxt }),
+              el('td', { text: statusTxt }),
+              el('td', { className: 'mono', text: fmtDate(r.created_at) }),
+              el('td', {}, el('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;' }, [toggleForceBtn, toggleActiveBtn, delBtn])),
+            ])
+          );
+        }
+      } catch (err) {
+        banner.className = 'notice-banner error';
+        banner.textContent = `릴리즈 목록 로드 실패: ${err.message}`;
+      }
+    }
+
+    document.getElementById('relUploadMode')?.addEventListener('change', () => {
+      const mode = $('#relUploadMode').value;
+      $('#relFileModeWrap').classList.toggle('hidden', mode !== 'file');
+      $('#relR2KeyModeWrap').classList.toggle('hidden', mode !== 'r2key');
+    });
+
+    document.getElementById('adminReleasesRefreshBtn')?.addEventListener('click', () => loadAdminReleases());
+
+    document.getElementById('adminReleaseForm')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = $('#adminReleaseSubmitBtn');
+      const mode = $('#relUploadMode').value;
+      const product = $('#relProduct').value;
+      const version = $('#relVersion').value.trim();
+      const maxDefers = Number($('#relMaxDefers').value);
+      const changelog = $('#relChangelog').value;
+      const forceUpdate = $('#relForceUpdate').checked;
+      btn.disabled = true;
+      btn.textContent = '등록 중...';
+      try {
+        if (mode === 'file') {
+          const fileInput = $('#relFileInput');
+          const file = fileInput.files && fileInput.files[0];
+          if (!file) throw new Error('업로드할 .zip 또는 .exe 파일을 선택해 주세요.');
+          const fd = new FormData();
+          fd.append('product', product);
+          fd.append('version', version);
+          fd.append('max_defers', String(maxDefers));
+          fd.append('changelog', changelog);
+          fd.append('force_update', forceUpdate ? '1' : '0');
+          fd.append('file', file);
+          const headers = {};
+          if (authToken) headers['Authorization'] = `Bearer ${authToken}`;
+          const resp = await fetch('/api/admin/releases', {
+            method: 'POST',
+            headers,
+            credentials: 'same-origin',
+            body: fd,
+          });
+          const data = await resp.json().catch(() => ({}));
+          if (!resp.ok) throw new Error(data.error || `업로드 실패 (${resp.status})`);
+        } else {
+          await apiFetch('/api/admin/releases', {
+            method: 'POST',
+            body: JSON.stringify({
+              product,
+              version,
+              max_defers: maxDefers,
+              changelog,
+              force_update: forceUpdate,
+              r2_key: $('#relR2Key').value.trim(),
+              sha256: $('#relSha256').value.trim(),
+            }),
+          });
+        }
+        $('#adminReleaseForm').reset();
+        $('#relFileModeWrap').classList.remove('hidden');
+        $('#relR2KeyModeWrap').classList.add('hidden');
+        loadAdminReleases();
+        showBanner('globalAlert', `v${version} 릴리즈가 등록되었습니다.`, 'success');
+      } catch (err) {
+        showBanner('globalAlert', err.message, 'error');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '릴리즈 등록 / 배포';
+      }
+    });
 
     function statusLabel(st) {
       if (st === 'pending') return '승인 대기';
