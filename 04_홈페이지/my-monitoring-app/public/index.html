@@ -1020,7 +1020,7 @@
             </div>
           </div>
 
-          <button class="btn btn-primary btn-full" type="submit">가입 신청하기</button>
+          <button id="registerSubmitBtn" class="btn btn-primary btn-full" type="submit">가입 신청하기</button>
         </form>
 
         <form id="findIdForm" class="hidden">
@@ -1434,6 +1434,22 @@
             </div>
           </div>
           <p id="adminMaxAccountsHint" class="section-sub" style="margin: 4px 0 0;">현재 회원당 최대 6개 계정 연동 허용 (계정1 ~ 계정6) · 랭킹은 각 부문별 유저당 최고점수 상위 2개만 반영</p>
+        </div>
+
+        <div class="panel" style="margin-bottom: 18px;">
+          <div class="section-head" style="margin-bottom: 6px;">
+            <div>
+              <h3 style="margin: 0 0 4px; font-size: 16px;">회원가입 승인제 잠금 / 해제</h3>
+              <p class="section-sub" style="margin: 0;">필요할 때만 잠깐 승인제를 풀어 즉시 자동 승인(바로 로그인 가능)으로 전환하고, 끝나면 다시 잠글 수 있습니다.</p>
+            </div>
+            <div class="inline-actions">
+              <div id="adminSignupApprovalBar" class="seg-bar" role="group" aria-label="회원가입 승인제 설정">
+                <button class="seg-tab active" type="button" data-signup-approval="true">🔒 승인제 잠금 (단장 승인)</button>
+                <button class="seg-tab" type="button" data-signup-approval="false">🔓 승인제 해제 (자동 승인)</button>
+              </div>
+            </div>
+          </div>
+          <p id="adminSignupApprovalHint" class="section-sub" style="margin: 4px 0 0;">현재 승인제 잠금 상태 · 신규 가입 시 단장 승인 후 로그인 가능</p>
         </div>
 
         <div class="panel" style="margin-bottom: 18px;">
@@ -1940,6 +1956,7 @@
     let rankingPublic = false;
     let canViewRankings = false;
     let envMasterManaged = false;
+    let signupApprovalRequired = true;
     let previewAsUser = false;
     let todayKstDate = '';
     let rankSort = 'level';
@@ -2387,6 +2404,11 @@
         window.__CIRCUS_SYNC_INTERVAL_MIN = initSyncMin;
         canViewRankings = Boolean(status.canViewRankings);
         envMasterManaged = Boolean(status.envMasterManaged);
+        signupApprovalRequired = status.signupApprovalRequired !== false;
+        const regSubmitBtn = $('#registerSubmitBtn');
+        if (regSubmitBtn) {
+          regSubmitBtn.textContent = signupApprovalRequired ? '가입 신청하기' : '가입하기 (즉시 자동 승인)';
+        }
         todayKstDate = status.todayKstDate || '';
 
         if (status.authenticated && status.user) {
@@ -2494,9 +2516,15 @@
             agreedEmailMarketing: $('#registerAgreeEmailMarketing').checked,
           }),
         });
+        const submittedUsername = $('#regUsername').value.trim();
         $('#registerForm').reset();
         showAuthGateMode('login');
-        showBanner('gateAlert', res.message || '가입 신청이 완료되었습니다. 단장의 승인 후 로그인 가능합니다.', 'success');
+        if (res.autoApproved || res.pending === false) {
+          if (submittedUsername) $('#loginUsername').value = submittedUsername;
+          showBanner('gateAlert', res.message || '회원가입이 완료되었습니다. 바로 로그인하실 수 있습니다.', 'success');
+        } else {
+          showBanner('gateAlert', res.message || '가입 신청이 완료되었습니다. 단장의 승인 후 로그인 가능합니다.', 'success');
+        }
       } catch (err) {
         showBanner('gateAlert', err.message, 'error');
       }
@@ -6846,6 +6874,7 @@
         updateAdminRankingBtn();
         renderAdminSyncInterval(Number(usersData.syncIntervalMin) || 30, Boolean(usersData.supabaseEnabled));
         renderAdminMaxAccounts(Number(usersData.maxAccountsPerUser) || 6);
+        renderAdminSignupApproval(usersData.signupApprovalRequired !== false);
         cachedAdminUsers = usersData.users || [];
         cachedAdminRecords = recData.records || [];
         cachedAdminDaily = dailyData.summaries || [];
@@ -7762,6 +7791,61 @@
           });
           renderAdminMaxAccounts(res.maxAccountsPerUser ?? nextMax);
           showBanner('globalAlert', `회원당 최대 연동 계정 수를 ${res.maxAccountsPerUser ?? nextMax}개(계정1~계정${res.maxAccountsPerUser ?? nextMax})로 변경했습니다.`, 'success');
+        } catch (err) {
+          showBanner('globalAlert', err.message, 'error');
+        } finally {
+          buttons.forEach((b) => { b.disabled = false; });
+        }
+      });
+    }
+
+    let currentSignupApprovalRequired = true;
+
+    function renderAdminSignupApproval(required) {
+      currentSignupApprovalRequired = required !== false;
+      signupApprovalRequired = currentSignupApprovalRequired;
+      const bar = $('#adminSignupApprovalBar');
+      if (bar) {
+        bar.querySelectorAll('button[data-signup-approval]').forEach((btn) => {
+          const val = btn.getAttribute('data-signup-approval') === 'true';
+          btn.classList.toggle('active', val === currentSignupApprovalRequired);
+        });
+      }
+      const hint = $('#adminSignupApprovalHint');
+      if (hint) {
+        hint.textContent = currentSignupApprovalRequired
+          ? '🔒 현재 승인제 잠금 상태 · 신규 가입 시 [승인 대기]로 등록되며 단장 승인 후 로그인할 수 있습니다.'
+          : '🔓 현재 승인제 해제 상태 · 신규 가입 즉시 자동 승인(정상) 처리되어 바로 로그인 및 토큰 발급이 가능합니다. (블랙리스트 IP는 계속 차단)';
+      }
+      const regSubmitBtn = $('#registerSubmitBtn');
+      if (regSubmitBtn) {
+        regSubmitBtn.textContent = currentSignupApprovalRequired ? '가입 신청하기' : '가입하기 (즉시 자동 승인)';
+      }
+    }
+
+    const adminSignupApprovalBar = $('#adminSignupApprovalBar');
+    if (adminSignupApprovalBar) {
+      adminSignupApprovalBar.addEventListener('click', async (e) => {
+        const btn = e.target.closest('button[data-signup-approval]');
+        if (!btn) return;
+        const nextRequired = btn.getAttribute('data-signup-approval') === 'true';
+        if (nextRequired === currentSignupApprovalRequired) return;
+        const buttons = adminSignupApprovalBar.querySelectorAll('button[data-signup-approval]');
+        buttons.forEach((b) => { b.disabled = true; });
+        try {
+          const res = await apiFetch('/api/admin/settings', {
+            method: 'POST',
+            body: JSON.stringify({ signupApprovalRequired: nextRequired }),
+          });
+          const actual = res.signupApprovalRequired !== false;
+          renderAdminSignupApproval(actual);
+          showBanner(
+            'globalAlert',
+            actual
+              ? '🔒 회원가입 승인제를 잠금(단장 승인 후 로그인)으로 전환했습니다.'
+              : '🔓 회원가입 승인제를 해제(가입 즉시 자동 승인)로 전환했습니다.',
+            'success'
+          );
         } catch (err) {
           showBanner('globalAlert', err.message, 'error');
         } finally {

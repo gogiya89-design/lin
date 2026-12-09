@@ -393,3 +393,123 @@ test('구버전(v25) DB에서도 자동 마이그레이션으로 signup_ip, last
   sqlite.close();
 });
 
+test('마스터 관리에서 회원가입 승인제를 잠금/해제 전환할 수 있고 해제 시 즉시 자동 승인된다', async () => {
+  const { app, sqlite } = createTestServer();
+  const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+  assert.match(html, /id="adminSignupApprovalBar"/);
+  assert.match(html, /data-signup-approval="true"/);
+  assert.match(html, /data-signup-approval="false"/);
+
+  const masterSetup = await reqJson(app, 'POST', '/api/auth/setup', {
+    ip: '198.51.100.10',
+    body: {
+      username: 'master1',
+      nickname: '단장',
+      password: 'password123',
+      passwordConfirm: 'password123',
+    },
+  });
+  assert.equal(masterSetup.status, 200);
+  const masterToken = masterSetup.data.token;
+
+  // 기본값은 승인제 잠금(true)
+  const st1 = await reqJson(app, 'GET', '/api/auth/status', { ip: '198.51.100.10' });
+  assert.equal(st1.data.signupApprovalRequired, true);
+
+  const regLocked = await reqJson(app, 'POST', '/api/auth/register', {
+    ip: '203.0.113.11',
+    body: {
+      username: 'pendinguser',
+      nickname: '대기유저',
+      password: 'password123',
+      passwordConfirm: 'password123',
+      quizQuestion: 'q1',
+      quizAnswer: '기사',
+      agreedTerms: true,
+      agreedPrivacy: true,
+    },
+  });
+  assert.equal(regLocked.status, 200);
+  assert.equal(regLocked.data.pending, true);
+  assert.equal(regLocked.data.autoApproved, false);
+
+  const loginPending = await reqJson(app, 'POST', '/api/auth/login', {
+    ip: '203.0.113.11',
+    body: { username: 'pendinguser', password: 'password123' },
+  });
+  assert.equal(loginPending.status, 403);
+
+  // 마스터가 승인제 해제
+  const unlockRes = await reqJson(app, 'POST', '/api/admin/settings', {
+    ip: '198.51.100.10',
+    headers: { Authorization: `Bearer ${masterToken}` },
+    body: { signupApprovalRequired: false },
+  });
+  assert.equal(unlockRes.status, 200);
+  assert.equal(unlockRes.data.signupApprovalRequired, false);
+
+  const st2 = await reqJson(app, 'GET', '/api/auth/status', { ip: '203.0.113.12' });
+  assert.equal(st2.data.signupApprovalRequired, false);
+
+  // 해제 상태에서 가입하면 즉시 자동 승인되어 바로 로그인 가능
+  const regOpen = await reqJson(app, 'POST', '/api/auth/register', {
+    ip: '203.0.113.12',
+    body: {
+      username: 'autouser',
+      nickname: '자동유저',
+      password: 'password123',
+      passwordConfirm: 'password123',
+      quizQuestion: 'q1',
+      quizAnswer: '요정',
+      agreedTerms: true,
+      agreedPrivacy: true,
+    },
+  });
+  assert.equal(regOpen.status, 200);
+  assert.equal(regOpen.data.pending, false);
+  assert.equal(regOpen.data.autoApproved, true);
+
+  const loginAuto = await reqJson(app, 'POST', '/api/auth/login', {
+    ip: '203.0.113.12',
+    body: { username: 'autouser', password: 'password123' },
+  });
+  assert.equal(loginAuto.status, 200);
+  assert.equal(loginAuto.data.user.status, 'active');
+
+  // 일반 회원은 설정 변경 불가
+  const userToggleFail = await reqJson(app, 'POST', '/api/admin/settings', {
+    ip: '203.0.113.12',
+    headers: { Authorization: `Bearer ${loginAuto.data.token}` },
+    body: { signupApprovalRequired: true },
+  });
+  assert.equal(userToggleFail.status, 403);
+
+  // 마스터가 다시 승인제 잠금
+  const lockRes = await reqJson(app, 'POST', '/api/admin/settings', {
+    ip: '198.51.100.10',
+    headers: { Authorization: `Bearer ${masterToken}` },
+    body: { signupApprovalRequired: true },
+  });
+  assert.equal(lockRes.status, 200);
+  assert.equal(lockRes.data.signupApprovalRequired, true);
+
+  const regLockedAgain = await reqJson(app, 'POST', '/api/auth/register', {
+    ip: '203.0.113.13',
+    body: {
+      username: 'pendinguser2',
+      nickname: '대기유저2',
+      password: 'password123',
+      passwordConfirm: 'password123',
+      quizQuestion: 'q1',
+      quizAnswer: '법사',
+      agreedTerms: true,
+      agreedPrivacy: true,
+    },
+  });
+  assert.equal(regLockedAgain.status, 200);
+  assert.equal(regLockedAgain.data.pending, true);
+
+  sqlite.close();
+});
+
+

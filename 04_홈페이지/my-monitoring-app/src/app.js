@@ -1322,6 +1322,15 @@ async function getMaxAccountsPerUser(db) {
   }
 }
 
+async function getSignupApprovalRequired(db) {
+  try {
+    const raw = await getMetaFlag(db, 'signup_approval_required', '1');
+    return raw !== '0';
+  } catch {
+    return true;
+  }
+}
+
 function isAccountLabelAllowed(label, maxAccounts) {
   const raw = String(label || '').trim();
   if (!raw || raw === '공용') return true;
@@ -1588,6 +1597,7 @@ export function createApiRouter() {
     const authInfo = await getSessionUser(c);
     const rankingPublic = (await getMetaFlag(db, 'ranking_public', '0')) === '1';
     const syncIntervalMin = await getSyncIntervalMin(db);
+    const signupApprovalRequired = await getSignupApprovalRequired(db);
 
     return c.json({
       hasMaster,
@@ -1597,6 +1607,7 @@ export function createApiRouter() {
       user: authInfo ? sanitizeUser(authInfo.user) : null,
       rankingPublic,
       syncIntervalMin,
+      signupApprovalRequired,
       canViewRankings: Boolean(authInfo),
       todayKstDate: kstDateStr(0),
       consentInfoNotice: CONSENT_INFO_NOTICE,
@@ -1764,6 +1775,8 @@ export function createApiRouter() {
       return c.json({ error: '이미 사용 중인 닉네임입니다.' }, 409);
     }
 
+    const approvalRequired = await getSignupApprovalRequired(db);
+    const initialStatus = approvalRequired ? 'pending' : 'active';
     const now = nowIso();
     const pwHash = await hashPassword(password);
     const quizAnswerHash = await hashPassword(quizAnswerNorm);
@@ -1776,12 +1789,13 @@ export function createApiRouter() {
            email, email_marketing_agreed, quiz_question, quiz_answer_hash,
            admin_note, upload_token, created_at, updated_at, signup_ip, last_ip, last_ip_at
          )
-         VALUES(?, ?, ?, 'user', 'pending', 1, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?)`
+         VALUES(?, ?, ?, 'user', ?, 1, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?)`
       )
       .bind(
         username,
         nickname,
         pwHash,
+        initialStatus,
         ownRefCode,
         invitedByUserId,
         signupMemo,
@@ -1803,8 +1817,11 @@ export function createApiRouter() {
 
     return c.json({
       ok: true,
-      pending: true,
-      message: '가입 신청이 완료되었습니다. 단장의 승인 후 로그인 가능합니다.',
+      pending: approvalRequired,
+      autoApproved: !approvalRequired,
+      message: approvalRequired
+        ? '가입 신청이 완료되었습니다. 단장의 승인 후 로그인 가능합니다.'
+        : '회원가입이 완료되었습니다. 바로 로그인하실 수 있습니다.',
     });
   });
 
@@ -5609,6 +5626,7 @@ export function createApiRouter() {
     const rankingPublic = (await getMetaFlag(db, 'ranking_public', '0')) === '1';
     const syncIntervalMin = await getSyncIntervalMin(db);
     const maxAccountsPerUser = await getMaxAccountsPerUser(db);
+    const signupApprovalRequired = await getSignupApprovalRequired(db);
     const supabaseEnabled = isSupabaseSamplesEnabled(c.get('env'));
     const { results } = await db
       .prepare(
@@ -5671,7 +5689,7 @@ export function createApiRouter() {
       };
     });
 
-    return c.json({ rankingPublic, syncIntervalMin, maxAccountsPerUser, supabaseEnabled, users });
+    return c.json({ rankingPublic, syncIntervalMin, maxAccountsPerUser, signupApprovalRequired, supabaseEnabled, users });
   });
 
   api.post('/admin/settings', requireAuth, requireMaster, async (c) => {
@@ -5708,10 +5726,19 @@ export function createApiRouter() {
         .run();
     }
 
+    if (typeof body.signupApprovalRequired === 'boolean') {
+      const flag = body.signupApprovalRequired ? '1' : '0';
+      await db
+        .prepare("INSERT INTO meta(key, value) VALUES('signup_approval_required', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+        .bind(flag)
+        .run();
+    }
+
     const rankingPublic = (await getMetaFlag(db, 'ranking_public', '0')) === '1';
     const syncIntervalMin = await getSyncIntervalMin(db);
     const maxAccountsPerUser = await getMaxAccountsPerUser(db);
-    return c.json({ ok: true, rankingPublic, syncIntervalMin, maxAccountsPerUser });
+    const signupApprovalRequired = await getSignupApprovalRequired(db);
+    return c.json({ ok: true, rankingPublic, syncIntervalMin, maxAccountsPerUser, signupApprovalRequired });
   });
 
   api.post('/admin/users/:id/decision', requireAuth, requireMaster, async (c) => {
