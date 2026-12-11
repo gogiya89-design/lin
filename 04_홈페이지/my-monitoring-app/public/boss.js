@@ -22,7 +22,8 @@
   const state = {
     initialized: false,
     loaded: false,
-    subTab: 'schedule', // 'schedule' | 'settings'
+    subTab: 'quick', // 'quick' | 'schedule' | 'settings'
+    _pendingSubTab: null,
     timers: [],
     prefs: {
       channels: { discord: false, telegram: false, pc: true, web: false },
@@ -36,6 +37,10 @@
     configNextChangeAt: null,
     configMasked: { discordWebhook: '', telegramBotToken: '' },
     rawTelegramChatId: '',
+    // Quick simplified alarm selections (time + one-line memo)
+    quickHours: new Set(),
+    quickMinute: 0,
+    quickMemo: '',
     // Builder selections
     selectedHours: new Set(),
     selectedBosses: new Set(),
@@ -215,7 +220,7 @@
         const next = computeNextWave();
         cdEl.textContent = next
           ? `${next.timeText} · ${next.diffText} 남음 (${next.items.map((x) => x.boss).slice(0, 4).join(', ')}${next.items.length > 4 ? ` 외 ${next.items.length - 4}종` : ''})`
-          : '활성화된 보스 일정이 없습니다.';
+          : '활성화된 알람 일정이 없습니다.';
       }
       // Browser alarm ONLY runs if user explicitly enabled prefs.channels.web
       if (!state.loaded || !state.prefs.channels.web || !state.prefs.events.boss_alarm) return;
@@ -243,7 +248,7 @@
 
       playSound(state.prefs.format.sound);
       const names = due.map((d) => d.boss).join(', ');
-      const title = `${state.prefs.format.prefix ? state.prefs.format.prefix + ' ' : ''}보스타임 알림`;
+      const title = `${state.prefs.format.prefix ? state.prefs.format.prefix + ' ' : ''}알람 알림`;
       const body = `${formatTimeRange(due[0])} · ${names}`;
       if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
         try { new Notification(title, { body }); } catch {}
@@ -275,7 +280,7 @@
     } catch (err) {
       if (!silent) {
         render();
-        setStatus(err.message || '보스타임 정보를 불러오지 못했습니다.', 'error');
+        setStatus(err.message || '알람 설정 정보를 불러오지 못했습니다.', 'error');
       }
     }
   }
@@ -351,6 +356,90 @@
       if (q && !t.boss.toLowerCase().includes(q) && !(t.note || '').toLowerCase().includes(q) && !t.group.toLowerCase().includes(q)) return false;
       return true;
     });
+  }
+
+  function renderQuickTab() {
+    const hourButtons = Array.from({ length: 24 }, (_, h) => {
+      const sel = state.quickHours.has(h);
+      return `<button type="button" class="btn btn-sm ${sel ? 'btn-primary' : 'btn-secondary'}" data-quick-hour="${h}" style="min-width:46px;padding:5px 7px;font-size:12px;">${pad2(h)}시</button>`;
+    }).join('');
+
+    const minPresetButtons = [0, 10, 20, 30, 40, 50].map((m) => {
+      const sel = Number(state.quickMinute) === m;
+      return `<button type="button" class="btn btn-sm ${sel ? 'btn-primary' : 'btn-secondary'}" data-quick-min="${m}" style="padding:4px 8px;font-size:12px;">${pad2(m)}분</button>`;
+    }).join('');
+
+    const customTimers = state.timers
+      .filter((t) => t.group === '커스텀')
+      .slice()
+      .sort((a, b) => a.hour - b.hour || (a.minute || 0) - (b.minute || 0) || a.boss.localeCompare(b.boss, 'ko'));
+    const activeCustomCount = customTimers.filter((t) => t.enabled).length;
+
+    const listHtml = customTimers.length
+      ? `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:8px;">
+          ${customTimers.map((it) => `
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 12px;border-radius:8px;border:1px solid ${it.enabled ? 'var(--border)' : 'transparent'};background:${it.enabled ? 'var(--bg)' : 'var(--surface-alt)'};opacity:${it.enabled ? '1' : '0.58'};">
+              <label style="display:flex;align-items:center;gap:9px;cursor:pointer;flex:1;min-width:0;">
+                <input type="checkbox" data-quick-toggle="${esc(it.id)}" ${it.enabled ? 'checked' : ''} />
+                <span style="min-width:0;display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;">
+                  <span class="mono" style="font-size:14px;font-weight:700;color:var(--accent-text);flex:none;">${pad2(it.hour)}:${pad2(it.minute || 0)}</span>
+                  <span style="font-size:13px;font-weight:600;word-break:break-word;">${esc(it.boss)}</span>
+                </span>
+              </label>
+              <button type="button" class="btn btn-secondary btn-sm" data-quick-del="${esc(it.id)}" title="삭제" style="padding:2px 8px;font-size:11px;flex:none;">✕</button>
+            </div>
+          `).join('')}
+        </div>`
+      : '<div class="empty-state" style="padding:24px 0;">등록된 한줄메모 알람이 없습니다. 위에서 시간과 한줄메모를 입력해 등록해 보세요.</div>';
+
+    return `
+      <div class="panel" style="margin-bottom:16px;">
+        <div style="margin-bottom:12px;">
+          <h3 style="margin:0;font-size:16px;">⏰ 간편 알람 등록</h3>
+          <p class="section-sub" style="margin:3px 0 0;font-size:12px;">알림 받을 시간과 본인이 확인할 한줄메모만 조합해 바로 등록·저장합니다.</p>
+        </div>
+
+        <div style="margin-bottom:14px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+            <strong style="font-size:12px;">1) 시간 선택 (${state.quickHours.size}개 선택됨)</strong>
+            <div style="display:flex;gap:4px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-secondary btn-sm" data-quick-preset="all" style="font-size:11px;padding:2px 8px;">전체(24h)</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-quick-preset="even" style="font-size:11px;padding:2px 8px;">짝수시</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-quick-preset="odd" style="font-size:11px;padding:2px 8px;">홀수시</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-quick-preset="clear" style="font-size:11px;padding:2px 8px;">해제</button>
+            </div>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:10px;">${hourButtons}</div>
+
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span style="font-size:12px;font-weight:600;">분 선택:</span>
+            <div style="display:flex;gap:4px;flex-wrap:wrap;">${minPresetButtons}</div>
+            <div style="display:inline-flex;align-items:center;gap:4px;">
+              <input id="quickAlarmMinute" class="input mono" type="number" min="0" max="59" value="${state.quickMinute}" style="width:68px;min-height:30px;padding:4px 8px;font-size:12px;" aria-label="알람 분 직접 입력" />
+              <span style="font-size:12px;color:var(--muted);">분</span>
+            </div>
+          </div>
+        </div>
+
+        <div style="margin-bottom:4px;">
+          <label for="quickAlarmMemo" style="display:block;font-size:12px;font-weight:700;margin-bottom:6px;">2) 한줄메모</label>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <input id="quickAlarmMemo" class="input" type="text" maxlength="40" value="${esc(state.quickMemo)}" placeholder="예: 물약 보충, 아덴 정산, 카파탐 준비, 혈맹 레이드 (최대 40자)" style="flex:1;min-width:220px;" />
+            <button id="quickAlarmAddBtn" type="button" class="btn btn-primary" ${state.busy ? 'disabled' : ''}>${state.busy ? '저장 중...' : '알람 등록 및 저장'}</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+          <div>
+            <h3 style="margin:0;font-size:15px;">📝 내 한줄메모 알람 (${activeCustomCount} / ${customTimers.length}개 활성)</h3>
+            <p class="section-sub" style="margin:2px 0 0;font-size:12px;">체크 해제·삭제 시 즉시 저장됩니다. 기본 보스 시간표(94종)는 <b>[📋 보스 시간표 · 등록]</b> 탭에서 확인할 수 있습니다.</p>
+          </div>
+        </div>
+        ${listHtml}
+      </div>
+    `;
   }
 
   function renderScheduleTab() {
@@ -699,18 +788,25 @@
     const root = document.getElementById('bossViewRoot');
     if (!root) return;
     if (!state.loaded) {
-      root.innerHTML = '<div class="panel"><div class="empty-state">보스타임 설정을 불러오는 중...</div></div>';
+      root.innerHTML = '<div class="panel"><div class="empty-state">알람 설정을 불러오는 중...</div></div>';
       return;
     }
     const next = computeNextWave();
+    const tabContent =
+      state.subTab === 'schedule'
+        ? renderScheduleTab()
+        : state.subTab === 'settings'
+          ? renderSettingsTab()
+          : renderQuickTab();
     root.innerHTML = `
       <div class="section-head">
         <div>
-          <h2 class="section-title">⏰ 보스타임 · 외부 알림 설정</h2>
-          <p class="section-sub">1시간 단위로 원하는 보스 알람을 직접 구성하고, PC 프로그램 / Discord / Telegram 수신 여부와 메시지 내용을 설정합니다.</p>
+          <h2 class="section-title">⏰ 알람설정</h2>
+          <p class="section-sub">원하는 시간과 본인의 한줄메모만 조합해 간편하게 알람을 등록하거나, 보스 시간표·외부 알림 채널을 설정합니다.</p>
         </div>
         <div class="inline-actions">
           <div class="seg-bar" role="tablist">
+            <button type="button" class="seg-tab ${state.subTab === 'quick' ? 'active' : ''}" data-boss-subtab="quick">⏰ 간편 알람 설정</button>
             <button type="button" class="seg-tab ${state.subTab === 'schedule' ? 'active' : ''}" data-boss-subtab="schedule">📋 보스 시간표 · 등록</button>
             <button type="button" class="seg-tab ${state.subTab === 'settings' ? 'active' : ''}" data-boss-subtab="settings">🔔 알림 채널 · 내용 설정</button>
           </div>
@@ -722,8 +818,8 @@
       <div class="panel" style="margin-bottom:16px;padding:12px 16px;">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
           <div style="font-size:13px;">
-            <span style="color:var(--muted);margin-right:6px;">다음 예정 보스:</span>
-            <strong id="bossNextCountdown" class="mono">${next ? esc(`${next.timeText} · ${next.diffText} 남음 (${next.items.map((x) => x.boss).slice(0, 4).join(', ')}${next.items.length > 4 ? ` 외 ${next.items.length - 4}종` : ''})`) : '활성화된 보스 일정이 없습니다.'}</strong>
+            <span style="color:var(--muted);margin-right:6px;">다음 예정 알람:</span>
+            <strong id="bossNextCountdown" class="mono">${next ? esc(`${next.timeText} · ${next.diffText} 남음 (${next.items.map((x) => x.boss).slice(0, 4).join(', ')}${next.items.length > 4 ? ` 외 ${next.items.length - 4}종` : ''})`) : '활성화된 알람 일정이 없습니다.'}</strong>
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
             ${channelBadgesHtml()}
@@ -731,7 +827,7 @@
         </div>
       </div>
 
-      ${state.subTab === 'schedule' ? renderScheduleTab() : renderSettingsTab()}
+      ${tabContent}
     `;
     bindEvents(root);
   }
@@ -779,7 +875,110 @@
       });
     });
 
-    if (state.subTab === 'schedule') {
+    if (state.subTab === 'quick') {
+      root.querySelectorAll('[data-quick-hour]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const h = Number(btn.dataset.quickHour);
+          if (state.quickHours.has(h)) state.quickHours.delete(h);
+          else state.quickHours.add(h);
+          render();
+        });
+      });
+
+      root.querySelectorAll('[data-quick-preset]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const p = btn.dataset.quickPreset;
+          state.quickHours.clear();
+          if (p === 'all') for (let h = 0; h < 24; h++) state.quickHours.add(h);
+          else if (p === 'even') for (let h = 0; h < 24; h += 2) state.quickHours.add(h);
+          else if (p === 'odd') for (let h = 1; h < 24; h += 2) state.quickHours.add(h);
+          render();
+        });
+      });
+
+      root.querySelectorAll('[data-quick-min]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.quickMinute = Math.max(0, Math.min(59, Number(btn.dataset.quickMin) || 0));
+          render();
+        });
+      });
+
+      document.getElementById('quickAlarmMinute')?.addEventListener('change', (e) => {
+        state.quickMinute = Math.max(0, Math.min(59, Number(e.target.value) || 0));
+      });
+
+      const memoEl = document.getElementById('quickAlarmMemo');
+      memoEl?.addEventListener('input', (e) => {
+        state.quickMemo = e.target.value;
+      });
+      memoEl?.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          document.getElementById('quickAlarmAddBtn')?.click();
+        }
+      });
+
+      document.getElementById('quickAlarmAddBtn')?.addEventListener('click', async () => {
+        if (state.busy) return;
+        const memo = String(document.getElementById('quickAlarmMemo')?.value ?? state.quickMemo ?? '').trim().slice(0, 40);
+        const minute = Math.max(0, Math.min(59, Number(document.getElementById('quickAlarmMinute')?.value ?? state.quickMinute) || 0));
+        state.quickMinute = minute;
+        state.quickMemo = memo;
+        const hours = Array.from(state.quickHours).sort((a, b) => a - b);
+        if (!hours.length) return setStatus('알림 받을 시간(00~23시)을 1개 이상 선택해 주세요.', 'error');
+        if (!memo) return setStatus('본인이 확인할 한줄메모를 입력해 주세요.', 'error');
+
+        const existingKeys = new Set(state.timers.map((t) => `${t.hour}:${t.minute || 0}|${t.boss}|${t.group}`));
+        let added = 0;
+        let skipped = 0;
+        for (const h of hours) {
+          const k = `${h}:${minute}|${memo}|커스텀`;
+          if (existingKeys.has(k)) { skipped++; continue; }
+          if (state.timers.length >= 300) break;
+          existingKeys.add(k);
+          state.timers.push({
+            id: `custom_quick_${Date.now().toString(36)}_${h}_${added}`,
+            boss: memo,
+            group: '커스텀',
+            hour: h,
+            minute,
+            endHour: null,
+            endMinute: null,
+            isRandomWindow: false,
+            leadMin: 0,
+            days: [0, 1, 2, 3, 4, 5, 6],
+            note: '',
+            enabled: true,
+          });
+          added++;
+        }
+        if (!added) {
+          if (state.timers.length >= 300) return setStatus('알람 일정은 최대 300개까지 등록할 수 있습니다.', 'error');
+          return setStatus('선택한 시간과 동일한 한줄메모 알람이 이미 등록되어 있습니다.', 'info');
+        }
+        state.timers.sort((a, b) => a.hour - b.hour || (a.minute || 0) - (b.minute || 0) || a.boss.localeCompare(b.boss, 'ko'));
+        state.quickHours.clear();
+        state.quickMemo = '';
+        await persistTimers(`✅ ${added}개 한줄메모 알람("${memo}")을 저장했습니다.${skipped ? ` (중복 ${skipped}개 제외)` : ''}`);
+      });
+
+      root.querySelectorAll('[data-quick-toggle]').forEach((cb) => {
+        cb.addEventListener('change', async () => {
+          const it = state.timers.find((x) => x.id === cb.dataset.quickToggle);
+          if (!it) return;
+          it.enabled = Boolean(cb.checked);
+          await persistTimers(`✅ "${it.boss}" (${pad2(it.hour)}:${pad2(it.minute || 0)}) 알람을 ${it.enabled ? 'ON' : 'OFF'} 저장했습니다.`);
+        });
+      });
+
+      root.querySelectorAll('[data-quick-del]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const target = state.timers.find((x) => x.id === btn.dataset.quickDel);
+          state.timers = state.timers.filter((x) => x.id !== btn.dataset.quickDel);
+          await persistTimers(target ? `🗑 "${target.boss}" (${pad2(target.hour)}:${pad2(target.minute || 0)}) 알람을 삭제했습니다.` : '선택한 알람을 삭제했습니다.');
+        });
+      });
+    } else if (state.subTab === 'schedule') {
       root.querySelectorAll('[data-boss-hour]').forEach((btn) => {
         btn.addEventListener('click', () => {
           const h = Number(btn.dataset.bossHour);
@@ -1037,13 +1236,20 @@
 
   window.BossTimerUI = {
     async init(subTab) {
-      if (subTab === 'schedule' || subTab === 'settings') state.subTab = subTab;
+      if (subTab === 'quick' || subTab === 'schedule' || subTab === 'settings') {
+        state.subTab = subTab;
+      } else if (state._pendingSubTab) {
+        state.subTab = state._pendingSubTab;
+        state._pendingSubTab = null;
+      } else {
+        state.subTab = 'quick';
+      }
       render();
       await loadData();
     },
     openSettings() {
       if (typeof window.switchView === 'function') {
-        state.subTab = 'settings';
+        state._pendingSubTab = 'settings';
         window.switchView('boss');
       }
     },

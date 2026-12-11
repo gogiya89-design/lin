@@ -46,7 +46,11 @@ const TERMS_OF_SERVICE_TEXT = `[필수] 서비스 이용약관 (주요 사항 �
 제4조 (면책 조항)
 1. 게임 계정 제재 면책: 본 프로그램의 사용으로 인해 원작 게임사의 이용약관 위반, 안티치트(Anti-Cheat) 탐지 등으로 발생하는 게임 계정의 정지, 차단, 데이터 손실 등 일체의 불이익에 대한 책임은 전적으로 이용자 본인에게 있으며, 운영자는 어떠한 법적·금전적 책임도 지지 않습니다.
 2. 무보증 원칙: 본 서비스는 '있는 그대로(AS-IS)' 제공되며, 프로그램 오류, 업데이트 지연, 이용자 PC 환경과의 충돌로 인한 시스템 오류나 데이터 손실에 대해 운영자는 책임을 지지 않습니다.
-3. 서비스 중단: 운영자의 개인 사정이나 원작 게임의 정책·패치 변경으로 인해 서비스의 일부 또는 전부가 사전 예고 없이 변경되거나 영구 중단될 수 있습니다.`;
+3. 서비스 중단: 운영자의 개인 사정이나 원작 게임의 정책·패치 변경으로 인해 서비스의 일부 또는 전부가 사전 예고 없이 변경되거나 영구 중단될 수 있습니다.
+
+제5조 (미연동 계정의 자동 탈퇴)
+1. 회원이 회원가입 후 30일 이내에 프로그램 연동 등을 통해 게임 캐릭터를 1개 이상 연결하지 않고 '연동 대기' 상태로 계정을 방치한 경우, 서비스 운영 및 서버 자원 관리를 위해 가입일로부터 30일 경과 시 별도 통보 없이 자동으로 회원 탈퇴 처리될 수 있습니다.
+2. 자동 탈퇴 처리 시 해당 계정 정보와 작성 게시글·댓글 등 연동되지 않은 이용 기록은 함께 삭제되며, 재이용을 원하는 경우 신규 회원가입을 진행해야 합니다.`;
 
 const PRIVACY_CONSENT_TEXT = `[필수] 개인정보 및 기기·이용 정보 수집 및 이용 동의
 
@@ -68,6 +72,7 @@ const PRIVACY_CONSENT_TEXT = `[필수] 개인정보 및 기기·이용 정보 �
 
 3. 보유 및 이용 기간
 - 원칙: 회원 탈퇴 시까지 보유하며, 탈퇴 시 지체 없이 파기합니다.
+- 미연동 휴면 계정: 가입일로부터 30일 이내에 캐릭터를 1개 이상 연동하지 않고 연동 대기 상태로 방치한 계정은 이용약관에 따라 자동 탈퇴 처리되며, 탈퇴 시 지체 없이 파기합니다.
 - 예외: 크랙·어뷰징 등 부정 이용 방지 및 분쟁 해결을 위해 탈퇴 후 1년간 계정 식별값, 기기 식별값(HWID) 및 접속·실행 로그를 보관할 수 있으며, 관계 법령에 따라 보존이 필요한 경우 해당 기간까지 보관합니다.
 
 4. 동의 거부권 및 불이익
@@ -250,6 +255,7 @@ function getClientIpKey(c) {
 }
 
 const FREE_RETENTION_DAYS = 30;
+const UNLINKED_USER_AUTO_WITHDRAW_DAYS = 30;
 const SESSION_TTL_DAYS = 30;
 const SESSION_COOKIE_NAME = 'circus_session';
 const MAX_LOGIN_FAILURES = 5;
@@ -1435,6 +1441,50 @@ function compareAccountLabels(a, b) {
   return String(a || '').localeCompare(String(b || ''), 'ko');
 }
 
+async function hasUserLinkedCharacter(db, userId) {
+  const uid = Number(userId);
+  if (!Number.isInteger(uid) || uid <= 0) return false;
+  const rec = await db
+    .prepare('SELECT 1 AS ok FROM character_records WHERE user_id = ? LIMIT 1')
+    .bind(uid)
+    .first()
+    .catch(() => null);
+  if (rec) return true;
+  const sub = await db
+    .prepare('SELECT 1 AS ok FROM sub_characters WHERE user_id = ? LIMIT 1')
+    .bind(uid)
+    .first()
+    .catch(() => null);
+  if (sub) return true;
+  const reg = await db
+    .prepare('SELECT 1 AS ok FROM character_identity_registry WHERE user_id = ? LIMIT 1')
+    .bind(uid)
+    .first()
+    .catch(() => null);
+  return Boolean(reg);
+}
+
+async function deleteUserAccountCascade(db, userId) {
+  const uid = Number(userId);
+  if (!Number.isInteger(uid) || uid <= 0) return false;
+  await db.prepare('PRAGMA foreign_keys = ON').run().catch(() => {});
+  await db.prepare('UPDATE item_price_catalog SET updated_by = NULL WHERE updated_by = ?').bind(uid).run().catch(() => {});
+  await db.prepare('UPDATE item_price_history SET changed_by = NULL WHERE changed_by = ?').bind(uid).run().catch(() => {});
+  await db.prepare('UPDATE app_releases SET created_by = NULL WHERE created_by = ?').bind(uid).run().catch(() => {});
+  await db.prepare('UPDATE security_blacklist SET target_user_id = NULL WHERE target_user_id = ?').bind(uid).run().catch(() => {});
+  await db.prepare('UPDATE security_blacklist SET created_by = NULL WHERE created_by = ?').bind(uid).run().catch(() => {});
+  await db.prepare('UPDATE users SET invited_by_user_id = NULL WHERE invited_by_user_id = ?').bind(uid).run().catch(() => {});
+  await db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(uid).run().catch(() => {});
+  await db.prepare('DELETE FROM user_devices WHERE user_id = ?').bind(uid).run().catch(() => {});
+  await db.prepare('DELETE FROM comments WHERE author_id = ?').bind(uid).run().catch(() => {});
+  await db.prepare('DELETE FROM posts WHERE author_id = ?').bind(uid).run().catch(() => {});
+  const res = await db
+    .prepare("DELETE FROM users WHERE id = ? AND role != 'master'")
+    .bind(uid)
+    .run();
+  return Number(res?.meta?.changes ?? res?.changes ?? 0) > 0;
+}
+
 export async function cleanupExpiredData(db, force = false, env = null) {
   await ensureSchemaMigrated(db);
   const now = nowIso();
@@ -1445,7 +1495,15 @@ export async function cleanupExpiredData(db, force = false, env = null) {
     if (lastRow?.value) {
       const elapsedMs = Date.now() - new Date(lastRow.value).getTime();
       if (Number.isFinite(elapsedMs) && elapsedMs < 10 * 60_000) {
-        return { skipped: true, deletedPosts: 0, deletedSessions: 0, deletedDaily: 0, deletedHuntSessions: 0, deletedAdvancedMonitor: 0 };
+        return {
+          skipped: true,
+          deletedPosts: 0,
+          deletedSessions: 0,
+          deletedDaily: 0,
+          deletedHuntSessions: 0,
+          deletedAdvancedMonitor: 0,
+          deletedUnlinkedUsers: 0,
+        };
       }
     }
   }
@@ -1483,6 +1541,28 @@ export async function cleanupExpiredData(db, force = false, env = null) {
     .run()
     .catch(() => ({ meta: { changes: 0 } }));
 
+  const unlinkedCutoffIso = addDaysIso(-UNLINKED_USER_AUTO_WITHDRAW_DAYS);
+  const expiredUnlinkedRes = await db
+    .prepare(
+      `SELECT u.id
+       FROM users u
+       WHERE u.role != 'master'
+         AND u.status IN ('pending', 'active')
+         AND u.created_at <= ?
+         AND NOT EXISTS (SELECT 1 FROM character_records cr WHERE cr.user_id = u.id)
+         AND NOT EXISTS (SELECT 1 FROM sub_characters sc WHERE sc.user_id = u.id)
+         AND NOT EXISTS (SELECT 1 FROM character_identity_registry cir WHERE cir.user_id = u.id)`
+    )
+    .bind(unlinkedCutoffIso)
+    .all()
+    .catch(() => ({ results: [] }));
+  let deletedUnlinkedUsers = 0;
+  for (const row of expiredUnlinkedRes?.results || []) {
+    if (await deleteUserAccountCascade(db, row.id)) {
+      deletedUnlinkedUsers += 1;
+    }
+  }
+
   let supabaseSamplesCleaned = false;
   if (isSupabaseSamplesEnabled(env)) {
     const sbRes = await deleteExpiredSupabaseSamples(env).catch((err) => {
@@ -1504,6 +1584,7 @@ export async function cleanupExpiredData(db, force = false, env = null) {
     deletedDaily: Number(dailyRes?.meta?.changes ?? dailyRes?.changes ?? 0),
     deletedHuntSessions: Number(huntRes?.meta?.changes ?? huntRes?.changes ?? 0),
     deletedAdvancedMonitor: Number(advancedMonitorRes?.meta?.changes ?? advancedMonitorRes?.changes ?? 0),
+    deletedUnlinkedUsers,
     supabaseSamplesCleaned,
   };
 }
@@ -1778,6 +1859,7 @@ export function createApiRouter() {
 
   api.post('/auth/register', async (c) => {
     const db = c.get('db');
+    await cleanupExpiredData(db, false, c.get('env'));
     const clientIp = extractClientIp(c);
     const bl = await checkSecurityBlacklist(db, { ip: clientIp });
     if (bl.blocked) {
@@ -2144,6 +2226,20 @@ export function createApiRouter() {
     }
 
     await db.prepare('DELETE FROM login_attempts WHERE key = ?').bind(attemptKey).run();
+
+    if (
+      user.role !== 'master' &&
+      (user.status === 'pending' || user.status === 'active') &&
+      user.created_at &&
+      user.created_at <= addDaysIso(-UNLINKED_USER_AUTO_WITHDRAW_DAYS) &&
+      !(await hasUserLinkedCharacter(db, user.id))
+    ) {
+      await deleteUserAccountCascade(db, user.id);
+      return c.json(
+        { error: '가입 후 30일간 캐릭터를 연동하지 않아 자동 탈퇴 처리되었습니다. 다시 회원가입해 주세요.' },
+        403
+      );
+    }
 
     if (user.status === 'pending') {
       return c.json({ error: '단장의 승인 후 로그인 가능합니다.' }, 403);
@@ -2695,6 +2791,33 @@ export function createApiRouter() {
 
     const updated = await db.prepare('SELECT * FROM users WHERE id = ?').bind(user.id).first();
     return c.json({ ok: true, user: sanitizeUser(updated) });
+  });
+
+  api.post('/auth/withdraw', requireAuth, async (c) => {
+    const db = c.get('db');
+    const user = c.get('user');
+    if (user.role === 'master') {
+      return c.json({ error: '마스터 계정은 서비스 관리 보호를 위해 스스로 탈퇴할 수 없습니다.' }, 403);
+    }
+
+    const body = await c.req.json().catch(() => ({}));
+    const password = String(body.password ?? body.currentPassword ?? '');
+    if (!password) {
+      return c.json({ error: '본인 확인을 위해 현재 비밀번호를 입력해 주세요.' }, 400);
+    }
+
+    const validPassword = await verifyPassword(password, user.password_hash);
+    if (!validPassword) {
+      return c.json({ error: '현재 비밀번호가 올바르지 않습니다.' }, 401);
+    }
+
+    const deleted = await deleteUserAccountCascade(db, user.id);
+    if (!deleted) {
+      return c.json({ error: '회원 탈퇴 처리에 실패했습니다.' }, 500);
+    }
+
+    setSessionCookie(c, '', 0);
+    return c.json({ ok: true, message: '회원 탈퇴가 완료되었습니다. 이용해 주셔서 감사합니다.' });
   });
 
   // --- Boards ---
@@ -5287,6 +5410,7 @@ export function createApiRouter() {
     const db = c.get('db');
     const user = c.get('user');
     const isMaster = user.role === 'master';
+    await cleanupExpiredData(db, false, c.get('env'));
     const rankingPublic = (await getMetaFlag(db, 'ranking_public', '0')) === '1';
     const sortBy = String(c.req.query('sort') || 'level');
     const isGoldenGoblinSort = sortBy === 'golden_goblin';
@@ -5743,6 +5867,7 @@ export function createApiRouter() {
   // --- Master Admin APIs ---
   api.get('/admin/users', requireAuth, requireMaster, async (c) => {
     const db = c.get('db');
+    await cleanupExpiredData(db, false, c.get('env'));
     const rankingPublic = (await getMetaFlag(db, 'ranking_public', '0')) === '1';
     const syncIntervalMin = await getSyncIntervalMin(db);
     const maxAccountsPerUser = await getMaxAccountsPerUser(db);

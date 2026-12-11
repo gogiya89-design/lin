@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   buildDefaultBossPresets,
   defaultNotificationPrefs,
@@ -10,6 +13,9 @@ import {
   sanitizeBossTimers,
   sanitizeMonitorEvents,
 } from '../src/boss_alarms.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const APP_ROOT = path.resolve(__dirname, '..');
 
 test('고급형 전용 monitor_events는 기본 전부 OFF이며 최소 쿨다운 하한을 강제한다', () => {
   const prefs = defaultNotificationPrefs();
@@ -101,3 +107,24 @@ test('메시지 포맷 옵션과 sanitizeBossTimers가 올바르게 동작한다
   const tooMany = sanitizeBossTimers(Array.from({ length: 305 }, () => ({ boss: 'a', hour: 0 })));
   assert.equal(tooMany.ok, false);
 });
+
+test('알람설정 메뉴 명칭 변경 및 간편 한줄메모 알람 첫 화면 구성을 유지한다', () => {
+  const indexHtml = fs.readFileSync(path.join(APP_ROOT, 'public/index.html'), 'utf8');
+  const bossJs = fs.readFileSync(path.join(APP_ROOT, 'public/boss.js'), 'utf8');
+
+  assert.match(indexHtml, /data-view="boss">⏰ 알람설정<\/button>/);
+  assert.doesNotMatch(indexHtml, /data-view="boss">⏰ 보스타임<\/button>/);
+
+  assert.match(bossJs, /subTab:\s*'quick'/);
+  assert.match(bossJs, /state\.subTab\s*=\s*'quick';/);
+  assert.match(bossJs, /<h2 class="section-title">⏰ 알람설정<\/h2>/);
+  assert.match(bossJs, /data-boss-subtab="quick">⏰ 간편 알람 설정<\/button>/);
+  assert.match(bossJs, /data-boss-subtab="schedule">📋 보스 시간표 · 등록<\/button>/);
+  assert.match(bossJs, /data-boss-subtab="settings">🔔 알림 채널 · 내용 설정<\/button>/);
+  assert.match(bossJs, /data-quick-hour=/);
+  assert.match(bossJs, /id="quickAlarmMinute"/);
+  assert.match(bossJs, /data-quick-min=/);
+  assert.match(bossJs, /id="quickAlarmMemo"/);
+  assert.match(bossJs, /id="quickAlarmAddBtn"/);
+});
+

@@ -1082,7 +1082,7 @@
           <button id="navRankingsBtn" class="nav-link hidden" type="button" data-view="rankings">단원 랭킹</button>
           <button class="nav-link" type="button" data-view="records">핵심 노트</button>
           <button class="nav-link" type="button" data-view="analysis">📊 상세 분석</button>
-          <button class="nav-link" type="button" data-view="boss">⏰ 보스타임</button>
+          <button class="nav-link" type="button" data-view="boss">⏰ 알람설정</button>
           <button class="nav-link" type="button" data-view="down">다운</button>
           <button id="navAdminBtn" class="nav-link hidden" type="button" data-view="admin">마스터 관리</button>
         </nav>
@@ -1831,6 +1831,23 @@
                 <button class="btn btn-secondary btn-sm" type="submit">비밀번호 변경</button>
               </form>
             </div>
+
+            <div class="panel" style="border-color: rgba(239, 68, 68, 0.35);">
+              <h3 style="margin: 0 0 8px; font-size: 16px; color: #f87171;">회원 탈퇴</h3>
+              <div id="mypageMasterWithdrawNote" class="notice-banner info hidden">
+                마스터 계정은 서비스 관리 보호를 위해 스스로 탈퇴할 수 없습니다.
+              </div>
+              <form id="mypageWithdrawForm">
+                <p class="section-sub" style="margin: 0 0 12px;">
+                  탈퇴 시 계정 정보, 연동 캐릭터·기록, 작성한 게시글·댓글 및 연동 토큰이 모두 삭제되며 복구할 수 없습니다.
+                </p>
+                <div class="field">
+                  <label for="mypageWithdrawPw">본인 확인 (현재 비밀번호 입력)</label>
+                  <input id="mypageWithdrawPw" class="input" type="password" autocomplete="current-password" placeholder="현재 비밀번호를 입력하세요" required />
+                </div>
+                <button id="mypageWithdrawBtn" class="btn btn-danger btn-sm" type="submit">회원 탈퇴하기</button>
+              </form>
+            </div>
           </div>
 
           <div style="display: flex; flex-direction: column; gap: 14px; min-width: 0;">
@@ -1865,7 +1882,7 @@
                 <div class="field"><label for="telegramChatIdInput">Telegram Chat ID</label><input id="telegramChatIdInput" class="input" type="text" placeholder="개인 또는 그룹 Chat ID" autocomplete="off" /></div>
                 <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
                   <button id="notificationConfigSave" class="btn btn-primary btn-sm" type="submit">연동 정보 저장</button>
-                  <button id="openBossAlarmSettingsBtn" class="btn btn-secondary btn-sm" type="button">알림 수신·내용·보스타임 설정 →</button>
+                  <button id="openBossAlarmSettingsBtn" class="btn btn-secondary btn-sm" type="button">알림 수신·내용·알람설정 →</button>
                 </div>
               </form>
               <div id="notificationConfigStatus" class="notice-banner info" style="margin-top:10px;">연동 정보 불러오는 중...</div>
@@ -3039,6 +3056,11 @@
       $('#mypagePasswordForm').classList.toggle('hidden', lockMasterPw);
       $('#mypagePasswordForm').reset();
 
+      const isMasterAccount = currentUser.role === 'master';
+      $('#mypageMasterWithdrawNote')?.classList.toggle('hidden', !isMasterAccount);
+      $('#mypageWithdrawForm')?.classList.toggle('hidden', isMasterAccount);
+      $('#mypageWithdrawForm')?.reset();
+
       renderMyPageHelmetAndReferrals(null);
       loadNotificationConfig();
       try {
@@ -3138,6 +3160,41 @@
       } catch (err) {
         showBanner('globalAlert', err.message, 'error');
       }
+    });
+
+    $('#mypageWithdrawForm')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (currentUser?.role === 'master') {
+        showBanner('globalAlert', '마스터 계정은 스스로 탈퇴할 수 없습니다.', 'error');
+        return;
+      }
+      const pw = $('#mypageWithdrawPw').value;
+      if (!pw) {
+        showBanner('globalAlert', '본인 확인을 위해 현재 비밀번호를 입력해 주세요.', 'error');
+        return;
+      }
+      showConfirmModal(
+        '회원 탈퇴 확인',
+        '정말 탈퇴하시겠습니까? 탈퇴 시 연동 캐릭터·기록, 게시글·댓글, 연동 토큰이 즉시 삭제되며 복구할 수 없습니다.',
+        async () => {
+          try {
+            const res = await apiFetch('/api/auth/withdraw', {
+              method: 'POST',
+              body: JSON.stringify({ password: pw }),
+            });
+            authToken = null;
+            window.authToken = null;
+            currentUser = null;
+            tokenRevealed = false;
+            previewAsUser = false;
+            await initApp();
+            showBanner('gateAlert', res.message || '회원 탈퇴가 완료되었습니다.', 'info');
+          } catch (err) {
+            showBanner('globalAlert', err.message, 'error');
+          }
+        },
+        '탈퇴 확정'
+      );
     });
 
     async function loadBoard(type) {
@@ -7932,9 +7989,12 @@
     $('#runCleanupBtn').addEventListener('click', async () => {
       try {
         const res = await apiFetch('/api/admin/cleanup', { method: 'POST' });
+        if ((res.deletedUnlinkedUsers ?? 0) > 0 && typeof loadAdminPanel === 'function') {
+          loadAdminPanel().catch(() => {});
+        }
         showBanner(
           'globalAlert',
-          `정리 완료 · 만료 자유글 ${res.deletedPosts}건 · 일별요약 ${res.deletedDaily ?? 0}건 · 사냥구간 ${res.deletedHuntSessions ?? 0}건 · 만료 세션 ${res.deletedSessions}건 삭제`,
+          `정리 완료 · 만료 자유글 ${res.deletedPosts}건 · 일별요약 ${res.deletedDaily ?? 0}건 · 사냥구간 ${res.deletedHuntSessions ?? 0}건 · 만료 세션 ${res.deletedSessions}건 · 미연동 자동탈퇴 ${res.deletedUnlinkedUsers ?? 0}명 삭제`,
           'success'
         );
       } catch (err) {
