@@ -291,7 +291,11 @@ function isSafeR2ReleaseKey(key, product = '') {
 function isSafeR2DownloadKey(key) {
   const s = String(key || '').trim();
   if (!s || s.startsWith('/') || s.includes('..') || s.includes('\\') || s.length > 220) return false;
-  return /^(?:releases\/(?:standard|advanced)\/)?(?:CircusStandard|LinMonitor)[A-Za-z0-9._/-]*\.(?:exe|zip|apk)$/i.test(s);
+  if (/^releases\/(?:standard|advanced)\/[A-Za-z0-9._/-]+\.(?:exe|zip|apk)$/i.test(s)) {
+    const base = s.split('/').pop() || '';
+    return /(?:CircusStandard|LinMonitor)/i.test(base);
+  }
+  return /^(?:CircusStandard|LinMonitor)[A-Za-z0-9._/-]*\.(?:exe|zip|apk)$/i.test(s);
 }
 
 function releaseContentType(fileName) {

@@ -298,6 +298,37 @@ test('회원 전용 다운 탭 API: R2 Setup.exe 자동 감지, 인증 프록시
   assert.equal(updStillNoZip.status, 200);
   assert.equal(updStillNoZip.data.hasRelease, false);
 
+  // 9) 마스터 릴리즈 직접 업로드 형식(releases/standard/v1.0.0/타임스탬프_파일명.apk)도 /api/downloads에 정상 노출됨
+  const relKeyApk = 'releases/standard/v1.0.0/1765500000000_CircusStandard_Mobile_v1.0.0.apk';
+  store.delete('CircusStandard_Mobile_v1.0.0.apk');
+  store.set(relKeyApk, Buffer.from('PK-RELEASE-APK-PAYLOAD'));
+  const regApk = await reqJson(app, 'POST', '/api/admin/releases', {
+    ip: '198.51.100.10',
+    headers: { Authorization: `Bearer ${masterToken}` },
+    body: {
+      product: 'standard',
+      version: '1.0.0',
+      r2_key: relKeyApk,
+      file_name: 'CircusStandard_Mobile_v1.0.0.apk',
+      changelog: '모바일 보급형 최초 배포',
+    },
+  });
+  assert.equal(regApk.status, 200);
+
+  const downRelApk = await reqJson(app, 'GET', '/api/downloads', {
+    ip: '203.0.113.20',
+    headers: { Authorization: `Bearer ${userToken}` },
+  });
+  assert.equal(downRelApk.status, 200);
+  assert.equal(downRelApk.data.standard.android?.source, 'release');
+  assert.equal(downRelApk.data.standard.android?.file_name, 'CircusStandard_Mobile_v1.0.0.apk');
+
+  const relApkResp = await app.request(downRelApk.data.standard.android.download_url, {
+    headers: { 'cf-connecting-ip': '203.0.113.20', Authorization: `Bearer ${userToken}` },
+  });
+  assert.equal(relApkResp.status, 200);
+  assert.equal(await relApkResp.text(), 'PK-RELEASE-APK-PAYLOAD');
+
   sqlite.close();
 });
 
@@ -315,4 +346,5 @@ test('홈페이지 HTML에 다운 탭, 연동 토큰 패널 및 스킨(제작중
   const downSlice = html.slice(html.indexOf('id="downView"'));
   assert.match(downSlice, /PC 통합 프로그램 연동 토큰 · 전송 규격 설정/);
   assert.match(downSlice, /id="uploadTokenValue"/);
+  assert.match(html, /모바일 보급형 \(Android APK\)/);
 });

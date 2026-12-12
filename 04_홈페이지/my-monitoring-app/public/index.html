@@ -1569,6 +1569,12 @@
           </div>
         </div>
 
+        <div class="seg-bar" id="adminMainTabBar" role="tablist" aria-label="마스터 관리 메뉴" style="margin-bottom: 18px;">
+          <button class="seg-tab active" type="button" data-admin-tab="ops">⚙️ 운영 · 보안 · 배포</button>
+          <button class="seg-tab" type="button" data-admin-tab="members">👥 회원관리</button>
+        </div>
+
+        <div id="adminTabOps">
         <div class="panel" style="margin-bottom: 18px;">
           <div class="section-head" style="margin-bottom: 6px;">
             <div>
@@ -1636,119 +1642,6 @@
             </div>
           </div>
           <p id="adminSignupApprovalHint" class="section-sub" style="margin: 4px 0 0;">현재 승인제 잠금 상태 · 신규 가입 시 단장 승인 후 로그인 가능</p>
-        </div>
-
-        <div class="panel" style="margin-bottom: 18px;">
-          <h3 style="margin: 0 0 4px; font-size: 16px;">회원 승인 · 관리</h3>
-          <p class="section-sub">마스터에게는 회원의 아이디, 닉네임, 포인트(해골투구 +0~+9), 가입/최근 IP 및 접속 기기(HWID 최대 2대)가 표시됩니다.</p>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>닉네임 / 아이디</th>
-                  <th>상태</th>
-                  <th>해골투구 · 포인트</th>
-                  <th>한줄메모 / 추천</th>
-                  <th>가입/최근 IP · 기기(HWID)</th>
-                  <th>단장 메모(사유)</th>
-                  <th class="num-col">글 / 댓글 / 기록</th>
-                  <th>가입일</th>
-                  <th>관리</th>
-                </tr>
-              </thead>
-              <tbody id="adminUsersBody"></tbody>
-            </table>
-          </div>
-        </div>
-
-        <div class="panel">
-          <div class="section-head" style="margin-bottom: 10px;">
-            <div>
-              <h3 style="margin: 0; font-size: 16px;">전체 단원 연동 기록 열람 · 수정</h3>
-              <p class="section-sub">닉네임이나 아이디를 검색하거나 이름을 클릭하면 해당 단원의 전체 연동·기록을 바로 볼 수 있습니다.</p>
-            </div>
-            <div class="inline-actions">
-              <div class="seg-bar" role="tablist">
-                <button class="seg-tab active" type="button" data-admin-rec="chars">캐릭터 현황</button>
-                <button class="seg-tab" type="button" data-admin-rec="daily">일별 요약</button>
-                <button class="seg-tab" type="button" data-admin-rec="sessions">사냥 구간</button>
-              </div>
-              <button id="refreshAllRecordsBtn" class="btn btn-secondary btn-sm" type="button">새로고침</button>
-            </div>
-          </div>
-
-          <div class="inline-actions" style="margin-bottom: 12px;">
-            <input id="adminRecordSearch" class="input" type="search" style="max-width: 340px; min-height: 36px; padding: 7px 11px; font-size: 13px;" placeholder="닉네임, 아이디 또는 캐릭터명 검색..." />
-            <button id="adminRecordClearBtn" class="btn btn-secondary btn-sm" type="button">초기화</button>
-            <span id="adminSearchCount" class="section-sub" style="margin: 0;"></span>
-          </div>
-
-          <div id="adminRecChars">
-            <div class="table-wrap" style="margin-top: 0;">
-              <table>
-                <thead>
-                  <tr>
-                    <th>닉네임 (아이디)</th>
-                    <th>구분</th>
-                    <th>캐릭터 · 서버</th>
-                    <th class="num-col">레벨 (%)</th>
-                    <th class="num-col">인벤 / 창고 / 합산</th>
-                    <th>사냥터 · 시간당</th>
-                    <th>오늘 성장</th>
-                    <th>감시 상태</th>
-                    <th>메모</th>
-                    <th>최근 갱신</th>
-                    <th>관리</th>
-                  </tr>
-                </thead>
-                <tbody id="adminRecordsBody"></tbody>
-              </table>
-            </div>
-          </div>
-
-          <div id="adminRecDaily" class="hidden">
-            <div class="table-wrap" style="margin-top: 0;">
-              <table>
-                <thead>
-                  <tr>
-                    <th>닉네임 (아이디)</th>
-                    <th>날짜</th>
-                    <th>계정 · 캐릭터</th>
-                    <th class="num-col">마감 Lv</th>
-                    <th class="num-col">경험치 증가</th>
-                    <th class="num-col">아데나 순수익</th>
-                    <th class="num-col">사냥 시간</th>
-                    <th class="num-col">경보</th>
-                    <th>득템 · 하이라이트</th>
-                    <th>관리</th>
-                  </tr>
-                </thead>
-                <tbody id="adminDailyBody"></tbody>
-              </table>
-            </div>
-          </div>
-
-          <div id="adminRecSessions" class="hidden">
-            <div class="table-wrap" style="margin-top: 0;">
-              <table>
-                <thead>
-                  <tr>
-                    <th>닉네임 (아이디)</th>
-                    <th>사냥 시간</th>
-                    <th>계정 · 캐릭터</th>
-                    <th>사냥터</th>
-                    <th class="num-col">경험치% (시간당)</th>
-                    <th class="num-col">아데나 수익</th>
-                    <th class="num-col">최저HP / 펫HP</th>
-                    <th>위험도</th>
-                    <th>메모</th>
-                    <th>관리</th>
-                  </tr>
-                </thead>
-                <tbody id="adminSessionsBody"></tbody>
-              </table>
-            </div>
-          </div>
         </div>
 
         <div class="panel" style="margin-top: 16px;">
@@ -1884,6 +1777,122 @@
               <tbody id="adminReleasesBody"></tbody>
             </table>
           </div>
+        </div>
+        </div>
+
+        <div id="adminTabMembers" class="hidden">
+        <div class="panel" style="margin-bottom: 18px;">
+          <h3 style="margin: 0 0 4px; font-size: 16px;">회원 승인 · 관리</h3>
+          <p class="section-sub">마스터에게는 회원의 아이디, 닉네임, 포인트(해골투구 +0~+9), 가입/최근 IP 및 접속 기기(HWID 최대 2대)가 표시됩니다.</p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>닉네임 / 아이디</th>
+                  <th>상태</th>
+                  <th>해골투구 · 포인트</th>
+                  <th>한줄메모 / 추천</th>
+                  <th>가입/최근 IP · 기기(HWID)</th>
+                  <th>단장 메모(사유)</th>
+                  <th class="num-col">글 / 댓글 / 기록</th>
+                  <th>가입일</th>
+                  <th>관리</th>
+                </tr>
+              </thead>
+              <tbody id="adminUsersBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="section-head" style="margin-bottom: 10px;">
+            <div>
+              <h3 style="margin: 0; font-size: 16px;">전체 단원 연동 기록 열람 · 수정</h3>
+              <p class="section-sub">닉네임이나 아이디를 검색하거나 이름을 클릭하면 해당 단원의 전체 연동·기록을 바로 볼 수 있습니다.</p>
+            </div>
+            <div class="inline-actions">
+              <div class="seg-bar" role="tablist">
+                <button class="seg-tab active" type="button" data-admin-rec="chars">캐릭터 현황</button>
+                <button class="seg-tab" type="button" data-admin-rec="daily">일별 요약</button>
+                <button class="seg-tab" type="button" data-admin-rec="sessions">사냥 구간</button>
+              </div>
+              <button id="refreshAllRecordsBtn" class="btn btn-secondary btn-sm" type="button">새로고침</button>
+            </div>
+          </div>
+
+          <div class="inline-actions" style="margin-bottom: 12px;">
+            <input id="adminRecordSearch" class="input" type="search" style="max-width: 340px; min-height: 36px; padding: 7px 11px; font-size: 13px;" placeholder="닉네임, 아이디 또는 캐릭터명 검색..." />
+            <button id="adminRecordClearBtn" class="btn btn-secondary btn-sm" type="button">초기화</button>
+            <span id="adminSearchCount" class="section-sub" style="margin: 0;"></span>
+          </div>
+
+          <div id="adminRecChars">
+            <div class="table-wrap" style="margin-top: 0;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>닉네임 (아이디)</th>
+                    <th>구분</th>
+                    <th>캐릭터 · 서버</th>
+                    <th class="num-col">레벨 (%)</th>
+                    <th class="num-col">인벤 / 창고 / 합산</th>
+                    <th>사냥터 · 시간당</th>
+                    <th>오늘 성장</th>
+                    <th>감시 상태</th>
+                    <th>메모</th>
+                    <th>최근 갱신</th>
+                    <th>관리</th>
+                  </tr>
+                </thead>
+                <tbody id="adminRecordsBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div id="adminRecDaily" class="hidden">
+            <div class="table-wrap" style="margin-top: 0;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>닉네임 (아이디)</th>
+                    <th>날짜</th>
+                    <th>계정 · 캐릭터</th>
+                    <th class="num-col">마감 Lv</th>
+                    <th class="num-col">경험치 증가</th>
+                    <th class="num-col">아데나 순수익</th>
+                    <th class="num-col">사냥 시간</th>
+                    <th class="num-col">경보</th>
+                    <th>득템 · 하이라이트</th>
+                    <th>관리</th>
+                  </tr>
+                </thead>
+                <tbody id="adminDailyBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div id="adminRecSessions" class="hidden">
+            <div class="table-wrap" style="margin-top: 0;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>닉네임 (아이디)</th>
+                    <th>사냥 시간</th>
+                    <th>계정 · 캐릭터</th>
+                    <th>사냥터</th>
+                    <th class="num-col">경험치% (시간당)</th>
+                    <th class="num-col">아데나 수익</th>
+                    <th class="num-col">최저HP / 펫HP</th>
+                    <th>위험도</th>
+                    <th>메모</th>
+                    <th>관리</th>
+                  </tr>
+                </thead>
+                <tbody id="adminSessionsBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
         </div>
       </section>
 
@@ -2131,7 +2140,7 @@
             </div>
           </div>
           <div id="downloadR2Notice" class="notice-banner info hidden" style="margin-bottom:12px;"></div>
-          <div id="downloadAppsGrid" class="split-grid">
+          <div id="downloadAppsGrid" class="split-grid" style="grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));">
             <div class="empty-state" style="padding: 28px 16px;">다운로드 정보를 불러오는 중...</div>
           </div>
           <div class="notice-banner info" style="margin-top:14px;">
@@ -7751,11 +7760,11 @@
           const head = el('div', {}, [
             el('div', { style: 'display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;' }, [
               el('h4', { style: 'margin:0; font-size:16px;', text: title }),
-              itemSet?.installer || itemSet?.archive || itemSet?.android
+              itemSet?.installer || itemSet?.archive
                 ? el('span', {
                     className: 'mono',
                     style: 'font-size:12px; padding:2px 8px; border-radius:999px; border:1px solid var(--line);',
-                    text: `v${(itemSet.installer || itemSet.archive || itemSet.android).version}`,
+                    text: `v${(itemSet.installer || itemSet.archive).version}`,
                   })
                 : el('span', { style: 'font-size:12px; color:var(--muted);', text: '준비중' }),
             ]),
@@ -7806,20 +7815,65 @@
             );
           }
 
-          if (itemSet?.android) {
-            const apk = itemSet.android;
-            const apkSize = fmtSize(apk.file_size);
+          card.appendChild(body);
+          return card;
+        };
+
+        const renderAndroidCard = (apk) => {
+          const card = el('div', {
+            style: 'border:1px solid var(--line); border-radius:12px; padding:16px; background:var(--panel-2, rgba(255,255,255,0.02)); display:flex; flex-direction:column; justify-content:space-between; gap:12px;',
+          });
+          const head = el('div', {}, [
+            el('div', { style: 'display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;' }, [
+              el('h4', { style: 'margin:0; font-size:16px;', text: '모바일 보급형 (Android APK)' }),
+              apk
+                ? el('span', {
+                    className: 'mono',
+                    style: 'font-size:12px; padding:2px 8px; border-radius:999px; border:1px solid var(--line);',
+                    text: `v${apk.version}`,
+                  })
+                : el('span', { style: 'font-size:12px; color:var(--muted);', text: '준비중' }),
+            ]),
+            el('p', {
+              className: 'section-sub',
+              style: 'margin:6px 0 0;',
+              text: '안드로이드 스마트폰용 내장 브라우저 수집기 (.apk · 접근성 권한 없음)',
+            }),
+          ]);
+          card.appendChild(head);
+
+          const body = el('div', { style: 'display:flex; flex-direction:column; gap:8px;' });
+          const fmtSize = (sz) => (Number(sz) > 0 ? `${(Number(sz) / (1024 * 1024)).toFixed(1)} MB` : '');
+          if (apk) {
+            const metaLine = [apk.file_name, fmtSize(apk.file_size)].filter(Boolean).join(' · ');
+            body.appendChild(
+              el('div', { className: 'mono', style: 'font-size:12px; color:var(--muted); word-break:break-all;', text: metaLine })
+            );
+            if (apk.changelog) {
+              body.appendChild(
+                el('div', { style: 'font-size:12px; white-space:pre-line; color:var(--text); opacity:0.9;', text: apk.changelog })
+              );
+            }
             body.appendChild(
               el('a', {
                 href: apk.download_url,
                 download: apk.file_name || 'CircusStandard_Mobile.apk',
-                className: 'btn btn-secondary btn-sm',
+                className: 'btn btn-primary btn-sm',
                 style: 'text-align:center; text-decoration:none;',
-                text: `📲 안드로이드 보급형 APK 받기 (v${apk.version}${apkSize ? ` · ${apkSize}` : ''})`,
+                text: `📲 안드로이드 APK 받기 (v${apk.version})`,
               })
             );
+            body.appendChild(
+              el('div', {
+                style: 'font-size:11.5px; color:var(--muted);',
+                text: "설치 시 '출처를 알 수 없는 앱 허용' 안내가 나올 수 있습니다.",
+              })
+            );
+          } else {
+            body.appendChild(
+              el('div', { className: 'empty-state', style: 'padding:14px 10px; font-size:13px;', text: 'APK 파일 준비중...' })
+            );
           }
-
           card.appendChild(body);
           return card;
         };
@@ -7838,6 +7892,7 @@
             data.advanced
           )
         );
+        grid.appendChild(renderAndroidCard(data.standard?.android || null));
       } catch (err) {
         grid.innerHTML = '';
         grid.appendChild(el('div', { className: 'notice-banner error', text: `다운로드 목록을 불러오지 못했습니다: ${err.message}` }));
@@ -7923,7 +7978,7 @@
         if (mode === 'file') {
           const fileInput = $('#relFileInput');
           const file = fileInput.files && fileInput.files[0];
-          if (!file) throw new Error('업로드할 .zip 또는 .exe 파일을 선택해 주세요.');
+          if (!file) throw new Error('업로드할 .zip, .exe 또는 .apk 파일을 선택해 주세요.');
           const fd = new FormData();
           fd.append('product', product);
           fd.append('version', version);
@@ -7978,6 +8033,11 @@
 
     function renderAdminUsers() {
       const tbody = $('#adminUsersBody');
+      const membersTabBtn = document.querySelector('#adminMainTabBar button[data-admin-tab="members"]');
+      const pendingCount = cachedAdminUsers.filter((u) => u.status === 'pending').length;
+      if (membersTabBtn) {
+        membersTabBtn.textContent = pendingCount > 0 ? `👥 회원관리 (대기 ${pendingCount})` : '👥 회원관리';
+      }
       tbody.innerHTML = '';
       if (!cachedAdminUsers.length) {
         tbody.appendChild(el('tr', {}, el('td', { colspan: '9', className: 'empty-state', text: '회원이 없습니다.' })));
@@ -8203,6 +8263,19 @@
     }
 
     $('#refreshAllRecordsBtn').addEventListener('click', loadAdminPanel);
+
+    function switchAdminMainTab(tab) {
+      const active = tab === 'members' ? 'members' : 'ops';
+      document.querySelectorAll('#adminMainTabBar button[data-admin-tab]').forEach((btn) => {
+        btn.classList.toggle('active', btn.getAttribute('data-admin-tab') === active);
+      });
+      document.getElementById('adminTabOps')?.classList.toggle('hidden', active !== 'ops');
+      document.getElementById('adminTabMembers')?.classList.toggle('hidden', active !== 'members');
+    }
+
+    document.querySelectorAll('#adminMainTabBar button[data-admin-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => switchAdminMainTab(btn.getAttribute('data-admin-tab')));
+    });
 
     let currentSyncIntervalMin = 30;
     let currentSupabaseEnabled = false;
