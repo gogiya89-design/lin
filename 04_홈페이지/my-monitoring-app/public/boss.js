@@ -77,6 +77,9 @@
       .replace(/'/g, '&#39;');
 
   async function api(url, opts = {}) {
+    if (window.__CIRCUS_GUEST_PREVIEW && typeof window.__CIRCUS_PREVIEW_API === 'function') {
+      return window.__CIRCUS_PREVIEW_API(url, opts);
+    }
     const res = await fetch(url, {
       credentials: 'include',
       headers: {
@@ -315,6 +318,9 @@
         state.dirty = false;
         if (successMsg) setStatus(successMsg, 'success');
       } catch (err) {
+        if (window.__CIRCUS_GUEST_PREVIEW) {
+          state.timers = JSON.parse(JSON.stringify(state.savedTimersSnapshot));
+        }
         setStatus(err.message, 'error');
       }
     });
@@ -1255,6 +1261,19 @@
     },
     async preloadSilent() {
       if (!state.loaded) await loadData(true);
+    },
+    reset() {
+      state.loaded = false;
+      state.timers = [];
+      state.savedTimersSnapshot = [];
+      state.dirty = false;
+      state.statusMsg = '';
+      if (state.tickTimer) {
+        clearInterval(state.tickTimer);
+        state.tickTimer = null;
+      }
+      const root = document.getElementById('bossViewRoot');
+      if (root) root.innerHTML = '';
     },
   };
 })();

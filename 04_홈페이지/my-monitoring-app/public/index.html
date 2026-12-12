@@ -1238,6 +1238,11 @@
           </div>
           <button class="btn btn-primary btn-full" type="submit">비밀번호 재설정</button>
         </form>
+
+        <div style="margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); text-align: center;">
+          <p style="margin: 0 0 8px; font-size: 12px; color: var(--muted);">가입 전 실제 대시보드와 기능 구성을 먼저 살펴볼 수 있습니다.</p>
+          <button id="enterGuestPreviewBtn" class="btn btn-secondary btn-full" type="button">가입전에 예시 미리보기</button>
+        </div>
       </div>
     </div>
   </section>
@@ -2242,6 +2247,8 @@
     let envMasterManaged = false;
     let signupApprovalRequired = true;
     let previewAsUser = false;
+    let guestPreviewMode = false;
+    window.__CIRCUS_GUEST_PREVIEW = false;
     let todayKstDate = '';
     let rankSort = 'level';
     let adminRecTab = 'chars';
@@ -2616,7 +2623,979 @@
 
     const _inFlightMutations = new Map();
 
+    let _guestPreviewStore = null;
+    function getGuestPreviewStore() {
+      if (_guestPreviewStore) return _guestPreviewStore;
+      const nowMs = Date.now();
+      const isoAgo = (minAgo) => new Date(nowMs - minAgo * 60_000).toISOString();
+      const kstDay = (offsetDays = 0) => {
+        const d = new Date(nowMs + 9 * 3600_000 + offsetDays * 86400_000);
+        return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+      };
+      const todayKey = kstDay(0);
+
+      const posts = [
+        {
+          id: 901,
+          board_type: 'notice',
+          title: '[안내] 서커스단 다계정 연동 · 상세 분석 · 보스 알람 이용 가이드',
+          content: '서커스단 통합 대시보드 예시 화면입니다.\n\n1. PC 통합 프로그램 또는 모바일 보급형 APK로 PlayNC 계정1~6의 레벨·경험치·아데나·장비·인벤토리를 자동 수집합니다.\n2. 핵심 노트에서 다계정 요약과 레벨업 예상 일정을, 상세 분석에서 캔들 차트·24시간 활동·전투 비교를 확인할 수 있습니다.\n3. 회원가입 및 단장 승인 후 [다운] 메뉴에서 설치 파일과 개인 연동 토큰을 발급받으실 수 있습니다.',
+          pinned: 1,
+          author_id: 1,
+          author_nickname: '서커스단장',
+          author_role: 'master',
+          author_fun_level: 9,
+          author_points: 1850,
+          created_at: isoAgo(1800),
+          comment_count: 1,
+          attachment: null,
+        },
+        {
+          id: 902,
+          board_type: 'notice',
+          title: '[공지] 해골투구 등급 & 자동 출석 포인트 안내',
+          content: '연동 프로그램 실행 시 하루 1회 자동 출석(+1P), 일일 사냥 목표 달성 시 추가 포인트가 적립되어 +0 ~ +9 해골투구 등급이 올라갑니다.',
+          pinned: 0,
+          author_id: 1,
+          author_nickname: '서커스단장',
+          author_role: 'master',
+          author_fun_level: 9,
+          author_points: 1850,
+          created_at: isoAgo(4200),
+          comment_count: 0,
+          attachment: null,
+        },
+        {
+          id: 903,
+          board_type: 'free',
+          title: '용의 계곡 3시간 사냥 아데나 정산 공유합니다 (예시 글)',
+          content: '아침 타임 용의 계곡 동쪽 기준 시간당 경험치 0.68%, 아데나 순수익 32만 정도 나오네요. 물약 세팅 조금 바꾸니 안정적입니다.',
+          pinned: 0,
+          author_id: 9002,
+          author_nickname: '달빛궁수',
+          author_role: 'user',
+          author_fun_level: 4,
+          author_points: 460,
+          created_at: isoAgo(95),
+          days_left: 29,
+          comment_count: 2,
+          attachment: null,
+        },
+        {
+          id: 904,
+          board_type: 'free',
+          title: '모바일 보급형 APK 쓰시는 분들 배터리 설정 후기',
+          content: '배터리 최적화 제외 켜두니까 백그라운드에서도 20분마다 잘 올라옵니다!',
+          pinned: 0,
+          author_id: 9003,
+          author_nickname: '은빛기사',
+          author_role: 'user',
+          author_fun_level: 3,
+          author_points: 290,
+          created_at: isoAgo(320),
+          days_left: 28,
+          comment_count: 1,
+          attachment: null,
+        },
+      ];
+
+      const commentsByPost = {
+        901: [
+          {
+            id: 9101,
+            post_id: 901,
+            author_id: 9002,
+            author_nickname: '달빛궁수',
+            author_role: 'user',
+            author_fun_level: 4,
+            author_points: 460,
+            content: '예시 미리보기 공지 확인했습니다! 가입 승인되면 바로 연동해 보겠습니다.',
+            created_at: isoAgo(1200),
+          },
+        ],
+        903: [
+          {
+            id: 9102,
+            post_id: 903,
+            author_id: 9003,
+            author_nickname: '은빛기사',
+            author_role: 'user',
+            author_fun_level: 3,
+            author_points: 290,
+            content: '저도 오늘 저녁 타임에 용계 한 번 돌려봐야겠네요.',
+            created_at: isoAgo(65),
+          },
+          {
+            id: 9103,
+            post_id: 903,
+            author_id: 9004,
+            author_nickname: '바람요정',
+            author_role: 'user',
+            author_fun_level: 2,
+            author_points: 180,
+            content: '축데이 득템 축하드립니다!',
+            created_at: isoAgo(40),
+          },
+        ],
+        904: [
+          {
+            id: 9104,
+            post_id: 904,
+            author_id: 1,
+            author_nickname: '서커스단장',
+            author_role: 'master',
+            author_fun_level: 9,
+            author_points: 1850,
+            content: '백그라운드 수집 로그도 같이 확인할 수 있게 계속 개선 중입니다.',
+            created_at: isoAgo(210),
+          },
+        ],
+      };
+
+      const equip1 = [
+        { slot: '무기', name: '+9 사이하의 활', enhance: 9, item_key: 'weapon:사이하의 활:+9' },
+        { slot: '투구', name: '+7 엘름의 축복', enhance: 7, item_key: 'armor:엘름의 축복:+7' },
+        { slot: '티셔츠', name: '+7 요정족 티셔츠', enhance: 7, item_key: 'armor:요정족 티셔츠:+7' },
+        { slot: '갑옷', name: '+7 신관의 로브', enhance: 7, item_key: 'armor:신관의 로브:+7' },
+        { slot: '망토', name: '+6 보호망토', enhance: 6, item_key: 'armor:보호망토:+6' },
+        { slot: '장갑', name: '+6 활 골무', enhance: 6, item_key: 'armor:활 골무:+6' },
+        { slot: '부츠', name: '+6 강철 부츠', enhance: 6, item_key: 'armor:강철 부츠:+6' },
+      ];
+      const equip2 = [
+        { slot: '무기', name: '+8 일본도', enhance: 8, item_key: 'weapon:일본도:+8' },
+        { slot: '투구', name: '+6 강철 면갑', enhance: 6, item_key: 'armor:강철 면갑:+6' },
+        { slot: '갑옷', name: '+6 강철 판금 갑옷', enhance: 6, item_key: 'armor:강철 판금 갑옷:+6' },
+        { slot: '방패', name: '+6 요정족 방패', enhance: 6, item_key: 'armor:요정족 방패:+6' },
+        { slot: '망토', name: '+5 마법 망토', enhance: 5, item_key: 'armor:마법 망토:+5' },
+        { slot: '부츠', name: '+5 강철 부츠', enhance: 5, item_key: 'armor:강철 부츠:+5' },
+      ];
+      const inv1 = [
+        { name: '축복받은 무기 마법 주문서', quantity: 2, category: '주문서·재료', item_key: 'scroll:축복받은 무기 마법 주문서' },
+        { name: '갑옷 마법 주문서', quantity: 14, category: '주문서·재료', item_key: 'scroll:갑옷 마법 주문서' },
+        { name: '농축 체력 회복제', quantity: 240, category: '소모품', item_key: 'consumable:농축 체력 회복제' },
+        { name: '엘븐 와퍼', quantity: 45, category: '소모품', item_key: 'consumable:엘븐 와퍼' },
+        { name: '은 화살', quantity: 4500, category: '소모품', item_key: 'consumable:은 화살' },
+      ];
+      const wh1 = [
+        { name: '무기 마법 주문서', quantity: 9, category: '주문서·재료', item_key: 'scroll:무기 마법 주문서' },
+        { name: '+7 강철 부츠', quantity: 1, category: '장비', item_key: 'armor:강철 부츠:+7' },
+        { name: '최고급 다이아몬드', quantity: 6, category: '주문서·재료', item_key: 'material:최고급 다이아몬드' },
+      ];
+      const inv2 = [
+        { name: '용기의 물약', quantity: 60, category: '소모품', item_key: 'consumable:용기의 물약' },
+        { name: '농축 체력 회복제', quantity: 310, category: '소모품', item_key: 'consumable:농축 체력 회복제' },
+        { name: '갑옷 마법 주문서', quantity: 5, category: '주문서·재료', item_key: 'scroll:갑옷 마법 주문서' },
+      ];
+
+      const records = [
+        {
+          id: 501,
+          user_id: 999001,
+          nickname: '서커스체험단원',
+          account_label: '계정1',
+          is_main: 1,
+          character_id: 'preview-char-1',
+          character_name: '서커스궁수',
+          server_name: '데포로쥬',
+          guild_name: '서커스단',
+          character_class: '요정',
+          level: 53,
+          exp_total: 512840000,
+          exp_percent: 42.6814,
+          inven_adena: 4850000,
+          warehouse_adena: 28400000,
+          total_adena: 33250000,
+          hunt_location: '용의 계곡',
+          current_location: '용의 계곡',
+          exp_per_hour: 642000,
+          percent_per_hour: 0.642,
+          today_exp_percent: 4.185,
+          today_exp_gain: 4185000,
+          today_adena_gain: 1120000,
+          monitor_state: 'normal',
+          is_online: 1,
+          now_hp: 510,
+          max_hp: 510,
+          now_mp: 245,
+          max_mp: 280,
+          ac: -78,
+          mr: 96,
+          align: 'LAWFUL',
+          align_point: 32767,
+          stat_str: 11,
+          stat_dex: 20,
+          stat_int: 12,
+          stat_con: 13,
+          stat_wis: 13,
+          stat_cha: 9,
+          equip_enhance_sum: 48,
+          equip_snapshot: JSON.stringify(equip1),
+          inventory_snapshot: JSON.stringify(inv1),
+          warehouse_snapshot: JSON.stringify(wh1),
+          highlight_items: '축복받은 무기 마법 주문서',
+          summary_memo: '용계 자동 사냥 정상 (예시)',
+          character_created_at: kstDay(-145),
+          updated_at: isoAgo(4),
+          is_hidden: 0,
+        },
+        {
+          id: 502,
+          user_id: 999001,
+          nickname: '서커스체험단원',
+          account_label: '계정2',
+          is_main: 1,
+          character_id: 'preview-char-2',
+          character_name: '서커스기사',
+          server_name: '데포로쥬',
+          guild_name: '서커스단',
+          character_class: '기사',
+          level: 51,
+          exp_total: 398120000,
+          exp_percent: 76.342,
+          inven_adena: 2150000,
+          warehouse_adena: 11200000,
+          total_adena: 13350000,
+          hunt_location: '기란 감옥 2층',
+          current_location: '기란 감옥 2층',
+          exp_per_hour: 495000,
+          percent_per_hour: 0.495,
+          today_exp_percent: 2.84,
+          today_exp_gain: 2840000,
+          today_adena_gain: 740000,
+          monitor_state: 'normal',
+          is_online: 1,
+          now_hp: 740,
+          max_hp: 780,
+          now_mp: 92,
+          max_mp: 110,
+          ac: -84,
+          mr: 88,
+          align: 'LAWFUL',
+          align_point: 29400,
+          stat_str: 20,
+          stat_dex: 13,
+          stat_int: 8,
+          stat_con: 18,
+          stat_wis: 10,
+          stat_cha: 10,
+          equip_enhance_sum: 36,
+          equip_snapshot: JSON.stringify(equip2),
+          inventory_snapshot: JSON.stringify(inv2),
+          warehouse_snapshot: JSON.stringify([]),
+          highlight_items: '갑옷 마법 주문서 2장',
+          summary_memo: '기감 2층 안정 사냥 (예시)',
+          character_created_at: kstDay(-110),
+          updated_at: isoAgo(7),
+          is_hidden: 0,
+        },
+      ];
+
+      const subCharacters = [
+        {
+          id: 601,
+          user_id: 999001,
+          account_label: '계정1',
+          character_name: '서커스창고',
+          server_name: '데포로쥬',
+          character_class: '군주',
+          level: 32,
+          adena: 6400000,
+          location: '기란 마을',
+          is_online: 0,
+          is_active: 0,
+          updated_at: isoAgo(30),
+        },
+        {
+          id: 602,
+          user_id: 999001,
+          account_label: '계정2',
+          character_name: '서커스요정부캐',
+          server_name: '데포로쥬',
+          character_class: '요정',
+          level: 44,
+          adena: 1850000,
+          location: '말하는 섬',
+          is_online: 0,
+          is_active: 0,
+          updated_at: isoAgo(50),
+        },
+      ];
+
+      const prices = [
+        { item_key: 'weapon:사이하의 활:+9', item_name: '+9 사이하의 활', price_status: 'priced', currency: 'KRW', price_amount: 420000 },
+        { item_key: 'armor:엘름의 축복:+7', item_name: '+7 엘름의 축복', price_status: 'priced', currency: 'KRW', price_amount: 85000 },
+        { item_key: 'armor:요정족 티셔츠:+7', item_name: '+7 요정족 티셔츠', price_status: 'priced', currency: 'KRW', price_amount: 65000 },
+        { item_key: 'scroll:축복받은 무기 마법 주문서', item_name: '축복받은 무기 마법 주문서', price_status: 'priced', currency: 'KRW', price_amount: 38000 },
+        { item_key: 'scroll:무기 마법 주문서', item_name: '무기 마법 주문서', price_status: 'priced', currency: 'KRW', price_amount: 4200 },
+        { item_key: 'scroll:갑옷 마법 주문서', item_name: '갑옷 마법 주문서', price_status: 'priced', currency: 'KRW', price_amount: 1900 },
+        { item_key: 'weapon:일본도:+8', item_name: '+8 일본도', price_status: 'priced', currency: 'KRW', price_amount: 145000 },
+      ];
+
+      const dailySummaries = [];
+      for (let d = 13; d >= 0; d--) {
+        const dt = kstDay(-d);
+        dailySummaries.push({
+          id: 7000 + d * 2,
+          user_id: 999001,
+          account_label: '계정1',
+          server_name: '데포로쥬',
+          character_name: '서커스궁수',
+          summary_date: dt,
+          end_level: 53,
+          exp_gain_percent: Number((3.4 + ((14 - d) % 4) * 0.45).toFixed(4)),
+          adena_gain: 780000 + ((14 - d) % 5) * 110000,
+          inven_adena: 4200000 + (14 - d) * 45000,
+          warehouse_adena: 25000000 + (14 - d) * 240000,
+          hunt_minutes: 320 + ((14 - d) % 4) * 45,
+          alarm_count: d % 4 === 0 ? 1 : 0,
+          disconnect_count: 0,
+          highlights: d === 0 ? '축데이 1장' : d === 3 ? '갑옷 마법 주문서 3장' : '-',
+          updated_at: isoAgo(d * 1440 + 15),
+        });
+        dailySummaries.push({
+          id: 7001 + d * 2,
+          user_id: 999001,
+          account_label: '계정2',
+          server_name: '데포로쥬',
+          character_name: '서커스기사',
+          summary_date: dt,
+          end_level: 51,
+          exp_gain_percent: Number((2.5 + ((14 - d) % 3) * 0.35).toFixed(4)),
+          adena_gain: 540000 + ((14 - d) % 4) * 85000,
+          inven_adena: 1900000 + (14 - d) * 25000,
+          warehouse_adena: 9800000 + (14 - d) * 110000,
+          hunt_minutes: 280 + ((14 - d) % 3) * 40,
+          alarm_count: 0,
+          disconnect_count: 0,
+          highlights: d === 1 ? '갑옷 마법 주문서 2장' : '-',
+          updated_at: isoAgo(d * 1440 + 25),
+        });
+      }
+
+      const huntSessions = [
+        {
+          id: 8001,
+          user_id: 999001,
+          account_label: '계정1',
+          server_name: '데포로쥬',
+          character_name: '서커스궁수',
+          hunt_location: '용의 계곡',
+          started_at: isoAgo(240),
+          ended_at: isoAgo(25),
+          duration_minutes: 215,
+          exp_gain_percent: 2.31,
+          exp_per_hour: 644651,
+          percent_per_hour: 0.6447,
+          adena_gain: 685000,
+          min_hp_pct: 61.5,
+          pet_min_hp_pct: 78.0,
+          alarm_count: 0,
+          had_disconnect: 0,
+          note: '용계 동쪽 안정 사냥',
+          created_at: isoAgo(25),
+        },
+        {
+          id: 8002,
+          user_id: 999001,
+          account_label: '계정1',
+          server_name: '데포로쥬',
+          character_name: '서커스궁수',
+          hunt_location: '풍룡의 둥지',
+          started_at: isoAgo(580),
+          ended_at: isoAgo(340),
+          duration_minutes: 240,
+          exp_gain_percent: 2.15,
+          exp_per_hour: 537500,
+          percent_per_hour: 0.5375,
+          adena_gain: 510000,
+          min_hp_pct: 52.0,
+          pet_min_hp_pct: 72.4,
+          alarm_count: 1,
+          had_disconnect: 0,
+          note: '오전 타임 자동 사냥',
+          created_at: isoAgo(340),
+        },
+        {
+          id: 8003,
+          user_id: 999001,
+          account_label: '계정2',
+          server_name: '데포로쥬',
+          character_name: '서커스기사',
+          hunt_location: '기란 감옥 2층',
+          started_at: isoAgo(300),
+          ended_at: isoAgo(30),
+          duration_minutes: 270,
+          exp_gain_percent: 2.22,
+          exp_per_hour: 493333,
+          percent_per_hour: 0.4933,
+          adena_gain: 620000,
+          min_hp_pct: 58.2,
+          pet_min_hp_pct: null,
+          alarm_count: 0,
+          had_disconnect: 0,
+          note: '기감 2층 턴 사냥',
+          created_at: isoAgo(30),
+        },
+      ];
+
+      const buildSamplesFor = (charRec) => {
+        const list = [];
+        const baseExp = Number(charRec.exp_total || 400000000) - 24 * 600000;
+        const basePct = Math.max(1, Number(charRec.exp_percent || 40) - 6.0);
+        const baseAdena = Math.max(1000000, Number(charRec.total_adena || 10000000) - 1800000);
+        for (let i = 0; i < 48; i++) {
+          const minAgo = (47 - i) * 30;
+          const isRest = i >= 14 && i <= 17;
+          list.push({
+            captured_at: isoAgo(minAgo),
+            level: charRec.level,
+            exp_total: Math.round(baseExp + i * 500000),
+            exp_percent: Number((basePct + i * 0.125).toFixed(4)),
+            total_adena: Math.round(baseAdena + i * 38000),
+            inven_adena: Math.round((charRec.inven_adena || 2000000) * 0.85 + i * 12000),
+            warehouse_adena: charRec.warehouse_adena,
+            hunt_location: isRest ? '기란 마을' : charRec.hunt_location,
+            current_location: isRest ? '기란 마을' : charRec.hunt_location,
+            is_online: 1,
+            now_hp: charRec.now_hp,
+            max_hp: charRec.max_hp,
+          });
+        }
+        return list;
+      };
+
+      const heatmapCells = [];
+      for (let d = 0; d < 7; d++) {
+        for (let h = 0; h < 24; h++) {
+          const active = (h >= 8 && h <= 23) || h <= 2;
+          heatmapCells.push({
+            weekday: d,
+            hour: h,
+            exp: active ? Number((0.18 + ((d + h) % 6) * 0.09).toFixed(4)) : 0.03,
+            adena: active ? 45000 + ((d * 3 + h) % 7) * 18000 : 8000,
+          });
+        }
+      }
+
+      const rankingEntries = [
+        {
+          user_id: 1,
+          nickname: '서커스단장',
+          role: 'master',
+          points: 1850,
+          account_label: '계정1',
+          character_name: '서커스단장 계정1',
+          character_name_masked: true,
+          character_class: '기사',
+          server_name: '데포로쥬',
+          guild_name: '서커스단',
+          level: 55,
+          exp_percent: 61.42,
+          today_exp_percent: 5.12,
+          today_adena_gain: 1840000,
+          total_adena: 92400000,
+          equip_enhance_sum: 56,
+          ac: -92,
+          mr: 108,
+          max_hp: 940,
+          now_hp: 940,
+          max_mp: 140,
+          now_mp: 140,
+          stat_str: 22,
+          stat_dex: 14,
+          stat_int: 8,
+          stat_con: 18,
+          stat_wis: 11,
+          stat_cha: 10,
+          today_surge_score: 94.5,
+          wallet_score: 884000,
+          golden_goblin_score: 760000,
+          completed_invites: 4,
+          invite_points: 400,
+          updated_at: isoAgo(5),
+        },
+        {
+          user_id: 9002,
+          nickname: '달빛궁수',
+          role: 'user',
+          points: 460,
+          account_label: '계정1',
+          character_name: '달빛궁수 계정1',
+          character_name_masked: true,
+          character_class: '요정',
+          server_name: '데포로쥬',
+          guild_name: '서커스단',
+          level: 54,
+          exp_percent: 18.75,
+          today_exp_percent: 4.45,
+          today_adena_gain: 1320000,
+          total_adena: 48600000,
+          equip_enhance_sum: 51,
+          ac: -80,
+          mr: 102,
+          max_hp: 540,
+          now_hp: 540,
+          max_mp: 310,
+          now_mp: 295,
+          stat_str: 11,
+          stat_dex: 22,
+          stat_int: 12,
+          stat_con: 13,
+          stat_wis: 14,
+          stat_cha: 9,
+          today_surge_score: 82.1,
+          wallet_score: 640000,
+          golden_goblin_score: 580000,
+          completed_invites: 2,
+          invite_points: 200,
+          updated_at: isoAgo(9),
+        },
+        {
+          user_id: 999001,
+          nickname: '서커스체험단원',
+          role: 'user',
+          points: 320,
+          account_label: '계정1',
+          character_name: '서커스궁수',
+          character_name_masked: false,
+          character_class: '요정',
+          server_name: '데포로쥬',
+          guild_name: '서커스단',
+          level: 53,
+          exp_percent: 42.6814,
+          today_exp_percent: 4.185,
+          today_adena_gain: 1120000,
+          total_adena: 33250000,
+          equip_enhance_sum: 48,
+          ac: -78,
+          mr: 96,
+          max_hp: 510,
+          now_hp: 510,
+          max_mp: 280,
+          now_mp: 245,
+          stat_str: 11,
+          stat_dex: 20,
+          stat_int: 12,
+          stat_con: 13,
+          stat_wis: 13,
+          stat_cha: 9,
+          today_surge_score: 76.8,
+          wallet_score: 570000,
+          golden_goblin_score: 520000,
+          completed_invites: 1,
+          invite_points: 100,
+          updated_at: isoAgo(4),
+        },
+        {
+          user_id: 9003,
+          nickname: '은빛기사',
+          role: 'user',
+          points: 290,
+          account_label: '계정1',
+          character_name: '은빛기사 계정1',
+          character_name_masked: true,
+          character_class: '기사',
+          server_name: '아툰',
+          guild_name: '서커스단',
+          level: 52,
+          exp_percent: 64.1,
+          today_exp_percent: 3.12,
+          today_adena_gain: 890000,
+          total_adena: 24500000,
+          equip_enhance_sum: 42,
+          ac: -83,
+          mr: 89,
+          max_hp: 820,
+          now_hp: 790,
+          max_mp: 115,
+          now_mp: 100,
+          stat_str: 20,
+          stat_dex: 13,
+          stat_int: 8,
+          stat_con: 18,
+          stat_wis: 10,
+          stat_cha: 9,
+          today_surge_score: 64.2,
+          wallet_score: 390000,
+          golden_goblin_score: 360000,
+          completed_invites: 1,
+          invite_points: 100,
+          updated_at: isoAgo(14),
+        },
+        {
+          user_id: 9004,
+          nickname: '바람요정',
+          role: 'user',
+          points: 180,
+          account_label: '계정1',
+          character_name: '바람요정 계정1',
+          character_name_masked: true,
+          character_class: '마법사',
+          server_name: '데포로쥬',
+          guild_name: '서커스단',
+          level: 50,
+          exp_percent: 88.24,
+          today_exp_percent: 3.65,
+          today_adena_gain: 710000,
+          total_adena: 19400000,
+          equip_enhance_sum: 38,
+          ac: -68,
+          mr: 114,
+          max_hp: 410,
+          now_hp: 410,
+          max_mp: 580,
+          now_mp: 520,
+          stat_str: 8,
+          stat_dex: 11,
+          stat_int: 21,
+          stat_con: 12,
+          stat_wis: 18,
+          stat_cha: 8,
+          today_surge_score: 68.0,
+          wallet_score: 310000,
+          golden_goblin_score: 295000,
+          completed_invites: 0,
+          invite_points: 0,
+          updated_at: isoAgo(21),
+        },
+      ];
+
+      const classAverages = [
+        { character_class: '기사', count: 2, avg_level: 53.5, avg_ac: -87.5, avg_mr: 98.5, avg_enhance: 49.0 },
+        { character_class: '요정', count: 2, avg_level: 53.5, avg_ac: -79.0, avg_mr: 99.0, avg_enhance: 49.5 },
+        { character_class: '마법사', count: 1, avg_level: 50.0, avg_ac: -68.0, avg_mr: 114.0, avg_enhance: 38.0 },
+      ];
+
+      const bossTimers = [
+        { id: 1, boss: '카파탐 보스', group: '카파탐', hour: 18, minute: 0, endHour: null, endMinute: null, isRandomWindow: false, days: [0, 1, 2, 3, 4, 5, 6], leadMin: 5, enabled: true, note: '예시 알람' },
+        { id: 2, boss: '드레이크 · 이프', group: '드레·이프탐', hour: 20, minute: 30, endHour: null, endMinute: null, isRandomWindow: false, days: [0, 1, 2, 3, 4, 5, 6], leadMin: 5, enabled: true, note: '용계 체크' },
+        { id: 3, boss: '오만 보스', group: '오만 보스', hour: 22, minute: 0, endHour: null, endMinute: null, isRandomWindow: false, days: [1, 3, 5, 6], leadMin: 10, enabled: true, note: '혈맹 집결' },
+      ];
+
+      const assetSnapshotsFor = (charName, acct) => {
+        const isFirst = acct === '계정1';
+        const valEnd = isFirst ? 684600 : 154500;
+        const valStart = isFirst ? 602000 : 145000;
+        const adenaEnd = isFirst ? 33250000 : 13350000;
+        const adenaStart = isFirst ? 28600000 : 11400000;
+        const trend = [];
+        for (let i = 13; i >= 0; i--) {
+          const ratio = (13 - i) / 13;
+          trend.push({
+            date: kstDay(-i),
+            asset_value_krw: Math.round(valStart + (valEnd - valStart) * ratio),
+            adena_total: Math.round(adenaStart + (adenaEnd - adenaStart) * ratio),
+            observed: i % 2 === 0 || i === 0,
+          });
+        }
+        return {
+          snapshots: [
+            {
+              captured_at: isoAgo(13 * 1440),
+              valuation: { asset_value_krw: valStart, priced_quantity: 12, unpriced_quantity: 2 },
+              snapshot: { adena: { total: adenaStart } },
+              changes: [],
+              value_analysis: { quantity_effect_krw: 0, price_effect_krw: 0, item_effects: [] },
+            },
+            {
+              captured_at: isoAgo(20),
+              valuation: { asset_value_krw: valEnd, priced_quantity: 14, unpriced_quantity: 1 },
+              snapshot: { adena: { total: adenaEnd } },
+              changes: [
+                { type: 'acquired', name: '축복받은 무기 마법 주문서', delta: 1, category: 'inventory' },
+                { type: 'adena_changed', name: '아데나', delta: adenaEnd - adenaStart },
+              ],
+              value_analysis: {
+                quantity_effect_krw: valEnd - valStart,
+                price_effect_krw: 0,
+                newly_priced_quantity: 1,
+                newly_unpriced_quantity: 0,
+                item_effects: [
+                  { item_key: 'scroll:축복받은 무기 마법 주문서', name: '축복받은 무기 마법 주문서', quantity_effect_krw: 38000, price_effect_krw: 0, quantity_before: 1, quantity_after: 2 },
+                ],
+              },
+            },
+          ],
+          trend,
+          trend_summary: {
+            observed_days: 8,
+            asset_value_delta_krw: valEnd - valStart,
+            adena_delta: adenaEnd - adenaStart,
+          },
+        };
+      };
+
+      _guestPreviewStore = {
+        todayKey,
+        isoAgo,
+        posts,
+        commentsByPost,
+        records,
+        subCharacters,
+        prices,
+        dailySummaries,
+        huntSessions,
+        buildSamplesFor,
+        heatmapCells,
+        rankingEntries,
+        classAverages,
+        bossTimers,
+        assetSnapshotsFor,
+      };
+      return _guestPreviewStore;
+    }
+
+    async function handleGuestPreviewApi(rawPath, options = {}) {
+      const method = String(options.method || 'GET').toUpperCase();
+      if (method !== 'GET' && method !== 'HEAD') {
+        const err = new Error('미리보기 화면입니다. 가입 및 로그인 후 이용할 수 있습니다.');
+        err.status = 403;
+        throw err;
+      }
+
+      const store = getGuestPreviewStore();
+      const parsed = new URL(rawPath, window.location.origin);
+      const pathname = parsed.pathname;
+      const q = parsed.searchParams;
+
+      if (pathname === '/api/posts') {
+        const type = q.get('type') || 'notice';
+        return { posts: store.posts.filter((p) => p.board_type === type) };
+      }
+      const postMatch = pathname.match(/^\/api\/posts\/(\d+)$/);
+      if (postMatch) {
+        const pid = Number(postMatch[1]);
+        const post = store.posts.find((p) => p.id === pid) || store.posts[0];
+        return { post, comments: store.commentsByPost[post.id] || [] };
+      }
+      if (pathname === '/api/subtitle') {
+        return { subtitle: '가입 전 예시 미리보기 모드 · 샘플 캐릭터 데이터가 표시됩니다.' };
+      }
+      if (pathname === '/api/goals') {
+        return {
+          daily: { label: '일일 사냥 3시간', current_minutes: 215, target_minutes: 180, points: 1, achieved_at: store.isoAgo(25) },
+          weekly: { label: '주간 사냥 20시간', current_minutes: 960, target_minutes: 1200, points: 5, achieved_at: null },
+        };
+      }
+      if (pathname === '/api/badges') {
+        return {
+          catalog: [
+            { code: 'first_sync', icon: '⚡', name: '첫 연동', desc: '첫 수집 데이터 전송' },
+            { code: 'streak_7', icon: '🔥', name: '7일 연속', desc: '7일 연속 사냥 기록' },
+            { code: 'adena_10m', icon: '💰', name: '천만 아데나', desc: '보유 아데나 1,000만 달성' },
+            { code: 'lv50', icon: '👑', name: 'Lv.50 달성', desc: '레벨 50 이상 달성' },
+          ],
+          awarded: [{ code: 'first_sync' }, { code: 'adena_10m' }, { code: 'lv50' }],
+        };
+      }
+      if (pathname === '/api/auth/referrals') {
+        return {
+          points: 320,
+          helmet_level: 4,
+          active_days_count: 14,
+          last_checkin_date: store.todayKey,
+          referral_code: '미리보기',
+          referrals: [
+            { nickname: '달빛궁수', status: 'active', active_days_count: 30, rewarded_at: store.isoAgo(7200) },
+          ],
+          helmet_thresholds: [0, 30, 80, 160, 280, 440, 650, 920, 1260, 1700],
+        };
+      }
+      if (pathname === '/api/notifications/config') {
+        return {
+          hasDiscord: false,
+          hasTelegram: false,
+          changedAt: null,
+          nextChangeAt: null,
+          masked: { discordWebhook: '', telegramBotToken: '' },
+          config: { telegramChatId: '' },
+        };
+      }
+      if (pathname === '/api/boss-timers') {
+        return {
+          timers: store.bossTimers,
+          prefs: {
+            channels: { discord: false, telegram: false, pc: true, web: false },
+            events: { boss_alarm: true, level_up: true, equip_change: true, wallet_surge: false, sync_stale: true },
+            format: { prefix: '[서커스단]', include_group: true, include_location: true, include_remaining: true, include_time: true, sound: 'chime' },
+          },
+          catalog: [
+            { name: '카스파', group: '카파탐' },
+            { name: '네크로맨서', group: '카파탐' },
+            { name: '데스나이트', group: '메인탐' },
+            { name: '드레이크', group: '드레·이프탐' },
+            { name: '에이션트 자이언트', group: '오만 보스' },
+          ],
+        };
+      }
+      if (pathname === '/api/downloads') {
+        return {
+          r2Bound: true,
+          previewMode: true,
+          standard: {
+            installer: { version: '1.0.0', file_name: 'CircusStandard_Setup_v1.0.0.exe', file_size: 18 * 1024 * 1024, changelog: '- PlayNC 내장 로그인 수집\n- 다계정 요약 자동 전송', download_url: '#' },
+            archive: null,
+            android: {
+              version: '1.0.0',
+              file_name: 'CircusStandard_Mobile_v1.0.0.apk',
+              file_size: 6.9 * 1024 * 1024,
+              changelog: '- 안드로이드 내장 브라우저 수집\n- 계정1~6 세션 분리',
+              download_url: '#',
+            },
+          },
+          advanced: {
+            installer: { version: '1.2.0', file_name: 'LinMonitor_Setup_v1.2.0.exe', file_size: 42 * 1024 * 1024, changelog: '- 실시간 HP/MP/적혈 감시\n- 캔들·사냥터 자동 집계', download_url: '#' },
+            archive: null,
+          },
+        };
+      }
+      if (pathname === '/api/item-prices') {
+        return { prices: store.prices };
+      }
+      if (pathname === '/api/records') {
+        return { records: store.records };
+      }
+      if (pathname === '/api/sub-characters') {
+        return { sub_characters: store.subCharacters };
+      }
+      if (pathname === '/api/daily') {
+        return { summaries: store.dailySummaries };
+      }
+      if (pathname === '/api/sessions') {
+        return { sessions: store.huntSessions };
+      }
+      if (pathname === '/api/rankings') {
+        const sort = q.get('sort') || 'level';
+        const sorted = store.rankingEntries.slice().sort((a, b) => {
+          if (sort === 'points') return b.points - a.points;
+          if (sort === 'today_surge') return b.today_surge_score - a.today_surge_score;
+          if (sort === 'wallet') return b.wallet_score - a.wallet_score;
+          if (sort === 'golden_goblin') return b.golden_goblin_score - a.golden_goblin_score;
+          if (sort === 'invites') return b.completed_invites - a.completed_invites;
+          return (b.level + b.exp_percent / 100) - (a.level + a.exp_percent / 100);
+        });
+        return { rankingPublic: true, rankingMembersOnly: false, entries: sorted, class_averages: store.classAverages };
+      }
+      if (pathname === '/api/golden-goblin') {
+        const entries = store.rankingEntries.map((e) => ({ ...e, score: e.golden_goblin_score })).sort((a, b) => b.score - a.score);
+        return { entries };
+      }
+      if (pathname === '/api/character-analytics') {
+        const ch = q.get('character') || '';
+        const acct = q.get('account_label') || '';
+        const rec = store.records.find((r) => (!ch || r.character_name === ch) && (!acct || r.account_label === acct)) || store.records[0];
+        const monitorRows = store.dailySummaries
+          .filter((d) => d.character_name === rec.character_name)
+          .slice()
+          .reverse()
+          .map((d, idx) => ({
+            summary_date: d.summary_date,
+            min_hp_pct: 54 + (idx % 12),
+            min_mp_pct: 42 + (idx % 15),
+            pet_min_hp_pct: rec.account_label === '계정1' ? 74 + (idx % 8) : null,
+            alarm_count: d.alarm_count,
+            max_monster_count: 4 + (idx % 3),
+            max_redblood_count: idx % 5 === 0 ? 1 : 0,
+            hp_sample_count: 180,
+            mp_sample_count: 180,
+            pet_sample_count: rec.account_label === '계정1' ? 180 : 0,
+            monitor_state: 'normal',
+          }));
+        return {
+          record: rec,
+          samples: store.buildSamplesFor(rec),
+          sessions: store.huntSessions.filter((s) => s.character_name === rec.character_name),
+          advanced_monitor: monitorRows,
+        };
+      }
+      if (pathname === '/api/heatmap') {
+        return { days: Number(q.get('days') || 30), cells: store.heatmapCells };
+      }
+      if (pathname === '/api/prediction') {
+        const ch = q.get('character') || '';
+        const acct = q.get('account_label') || '';
+        const rec = store.records.find((r) => (!ch || r.character_name === ch) && (!acct || r.account_label === acct)) || store.records[0];
+        const remain = Math.max(0.01, 100 - Number(rec.exp_percent || 0));
+        const rate = rec.account_label === '계정1' ? 4.2 : 2.9;
+        const toEta = (avg) => {
+          const h = (remain / avg) * 24;
+          return { days: Math.floor(h / 24), hours: Math.round(h % 24) };
+        };
+        return {
+          account_label: rec.account_label,
+          server_name: rec.server_name,
+          current: { level: rec.level, exp_percent: rec.exp_percent, remain_percent: remain },
+          today_exp_percent: rec.today_exp_percent,
+          latest_percent_per_hour: rec.percent_per_hour,
+          avg_3d: rate,
+          avg_7d: rate - 0.25,
+          avg_30d: rate - 0.4,
+          eta_3d: toEta(rate),
+          eta_7d: toEta(rate - 0.25),
+          eta_30d: toEta(rate - 0.4),
+          samples_used: 14,
+          used_today_fallback: false,
+        };
+      }
+      if (pathname === '/api/hunt-compare') {
+        return {
+          locations: [
+            { location: '용의 계곡', sessions: 12, total_hours: 42.5, avg_percent_per_hour: 0.642, avg_exp_per_hour: 642000, avg_adena_per_hour: 192000, total_adena: 8160000, worst_min_hp_pct: 54.0, total_alarms: 1, edited_sessions: 0 },
+            { location: '기란 감옥 2층', sessions: 9, total_hours: 34.0, avg_percent_per_hour: 0.495, avg_exp_per_hour: 495000, avg_adena_per_hour: 148000, total_adena: 5032000, worst_min_hp_pct: 58.2, total_alarms: 0, edited_sessions: 0 },
+            { location: '풍룡의 둥지', sessions: 6, total_hours: 21.0, avg_percent_per_hour: 0.538, avg_exp_per_hour: 538000, avg_adena_per_hour: 128000, total_adena: 2688000, worst_min_hp_pct: 46.5, total_alarms: 2, edited_sessions: 0 },
+          ],
+        };
+      }
+      if (pathname === '/api/equip-timeline') {
+        return {
+          total_snapshots: 2,
+          timeline: [
+            { captured_at: store.isoAgo(2880), enhance_sum: 46, items: ['+8 사이하의 활', '+7 엘름의 축복', '+7 요정족 티셔츠', '+6 보호망토'], added: [], removed: [] },
+            { captured_at: store.isoAgo(180), enhance_sum: 48, items: ['+9 사이하의 활', '+7 엘름의 축복', '+7 요정족 티셔츠', '+6 보호망토'], added: ['+9 사이하의 활'], removed: ['+8 사이하의 활'] },
+          ],
+          enchant_events: [
+            { item_name: '사이하의 활', scroll_name: '축복받은 무기 마법 주문서', before_level: 8, after_level: 9, result: 'success', detected_at: store.isoAgo(185) },
+          ],
+          equipment_events: [
+            { event_type: 'enchant_changed', item_name: '사이하의 활', previous_enchant: 8, current_enchant: 9, detail: '무기 강화 +8 → +9 반영', captured_at: store.isoAgo(180) },
+          ],
+        };
+      }
+      if (pathname === '/api/character-asset-overview') {
+        const acctFilter = q.get('account_label') || '';
+        const allChars = [
+          { account_label: '계정1', character_name: '서커스궁수', server_name: '데포로쥬', asset_value_krw: 684600, asset_value_delta_krw: 82600, adena_total: 33250000, adena_delta: 4650000, unpriced_quantity: 1, captured_at: store.isoAgo(4) },
+          { account_label: '계정2', character_name: '서커스기사', server_name: '데포로쥬', asset_value_krw: 154500, asset_value_delta_krw: 9500, adena_total: 13350000, adena_delta: 1950000, unpriced_quantity: 2, captured_at: store.isoAgo(7) },
+        ].filter((c) => !acctFilter || c.account_label === acctFilter);
+        const accounts = [];
+        for (const lbl of ['계정1', '계정2']) {
+          if (acctFilter && acctFilter !== lbl) continue;
+          const rows = allChars.filter((c) => c.account_label === lbl);
+          accounts.push({
+            account_label: lbl,
+            character_count: rows.length,
+            priced_character_count: rows.length,
+            adena_character_count: rows.length,
+            asset_value_complete: true,
+            asset_value_krw: rows.reduce((s, r) => s + r.asset_value_krw, 0),
+            asset_value_delta_krw: rows.reduce((s, r) => s + r.asset_value_delta_krw, 0),
+            adena_total: rows.reduce((s, r) => s + r.adena_total, 0),
+            adena_delta: rows.reduce((s, r) => s + r.adena_delta, 0),
+          });
+        }
+        return { accounts, characters: allChars };
+      }
+      if (pathname === '/api/character-asset-history') {
+        return store.assetSnapshotsFor(q.get('character') || '서커스궁수', q.get('account_label') || '계정1');
+      }
+      return {};
+    }
+    window.__CIRCUS_PREVIEW_API = handleGuestPreviewApi;
+
     async function apiFetch(path, options = {}) {
+      if (guestPreviewMode) {
+        return handleGuestPreviewApi(path, options);
+      }
       const method = String(options.method || 'GET').toUpperCase();
       const isMutation = method !== 'GET' && method !== 'HEAD';
       const dedupeKey = isMutation ? `${method} ${path}` : '';
@@ -2687,7 +3666,11 @@
             text: confirmLabel,
             onClick: async () => {
               closeModal();
-              await onConfirm();
+              try {
+                await onConfirm();
+              } catch (err) {
+                showBanner('globalAlert', err?.message || '요청을 처리하지 못했습니다.', 'error');
+              }
             },
           }),
         ]),
@@ -2935,7 +3918,61 @@
       }
     });
 
+    async function enterGuestPreview() {
+      guestPreviewMode = true;
+      window.__CIRCUS_GUEST_PREVIEW = true;
+      authToken = null;
+      window.authToken = null;
+      tokenRevealed = false;
+      previewAsUser = false;
+      rankingPublic = true;
+      rankingMembersOnly = false;
+      canViewRankings = true;
+      envMasterManaged = false;
+      const d = new Date(Date.now() + 9 * 3600_000);
+      todayKstDate = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+      currentUser = {
+        id: 999001,
+        username: 'preview_guest',
+        nickname: '서커스체험단원',
+        role: 'user',
+        fun_level: 1,
+        points: 320,
+        helmet_level: 4,
+        active_days_count: 14,
+        last_checkin_date: todayKstDate,
+        referral_code: '미리보기',
+        email: '',
+        email_marketing_agreed: false,
+        upload_token: '',
+        created_at: new Date(Date.now() - 14 * 86400_000).toISOString(),
+      };
+      window.Phase2?.reset?.();
+      window.BossTimerUI?.reset?.();
+      enterApp();
+    }
+
+    async function exitGuestPreview() {
+      guestPreviewMode = false;
+      window.__CIRCUS_GUEST_PREVIEW = false;
+      authToken = null;
+      window.authToken = null;
+      currentUser = null;
+      tokenRevealed = false;
+      previewAsUser = false;
+      window.Phase2?.reset?.();
+      window.BossTimerUI?.reset?.();
+      showBanner('gateAlert', '');
+      await initApp();
+    }
+
+    $('#enterGuestPreviewBtn')?.addEventListener('click', enterGuestPreview);
+
     $('#logoutBtn').addEventListener('click', async () => {
+      if (guestPreviewMode) {
+        await exitGuestPreview();
+        return;
+      }
       try {
         await apiFetch('/api/auth/logout', { method: 'POST' });
       } catch {}
@@ -2944,6 +3981,8 @@
       currentUser = null;
       tokenRevealed = false;
       previewAsUser = false;
+      window.Phase2?.reset?.();
+      window.BossTimerUI?.reset?.();
       showBanner('gateAlert', '로그아웃되었습니다.', 'info');
       await initApp();
     });
@@ -2951,6 +3990,37 @@
     function refreshTopUser() {
       const topUserBtn = $('#topUserBtn');
       topUserBtn.innerHTML = '';
+      if (guestPreviewMode) {
+        topUserBtn.appendChild(
+          renderAuthorInline('예시 미리보기', 'user', 1, null, 320)
+        );
+        $('#togglePreviewBtn').classList.add('hidden');
+        $('#previewModeBanner').classList.remove('hidden');
+        const bannerText = $('#previewModeBanner span');
+        if (bannerText) {
+          bannerText.textContent = '가입 전 예시 미리보기 화면입니다. (샘플 데이터 표시 중 · 다운로드/토큰/저장 기능 비활성화)';
+        }
+        const bannerBtn = $('#exitPreviewBannerBtn');
+        if (bannerBtn) bannerBtn.textContent = '로그인 · 가입하기';
+        const logoutBtn = $('#logoutBtn');
+        if (logoutBtn) logoutBtn.textContent = '로그인 / 가입';
+        $('#navAdminBtn').classList.add('hidden');
+        $('#mobileSheetAdminBtn')?.classList.add('hidden');
+        $('#rankingFormulaLegend')?.classList.add('hidden');
+        $('#navRankingsBtn').classList.remove('hidden');
+        $('#mobileNavRankingsBtn')?.classList.remove('hidden');
+        return;
+      }
+
+      const logoutBtn = $('#logoutBtn');
+      if (logoutBtn) logoutBtn.textContent = '로그아웃';
+      const bannerText = $('#previewModeBanner span');
+      if (bannerText) {
+        bannerText.textContent = '일반 단원 시점으로 미리보기 중입니다. (타인 아이디 숨김 · 공지 작성/마스터 관리 숨김)';
+      }
+      const bannerBtn = $('#exitPreviewBannerBtn');
+      if (bannerBtn) bannerBtn.textContent = '마스터 모드로 복귀';
+
       topUserBtn.appendChild(
         renderAuthorInline(
           currentUser.nickname,
@@ -3000,6 +4070,10 @@
     }
 
     function toggleMasterPreview() {
+      if (guestPreviewMode) {
+        exitGuestPreview();
+        return;
+      }
       if (currentUser?.role !== 'master') return;
       previewAsUser = !previewAsUser;
       refreshTopUser();
@@ -3040,7 +4114,7 @@
 
     function switchView(view) {
       if (view === 'skin') view = 'down';
-      if (view === 'admin' && !isMasterEffective()) {
+      if (view === 'admin' && (guestPreviewMode || !isMasterEffective())) {
         view = 'notice';
       }
       currentView = view;
@@ -3172,11 +4246,17 @@
     }
     async function setTheme(theme) {
       applyTheme(theme);
+      if (guestPreviewMode) {
+        const labels = { dark: '다크 모드', light: '라이트 모드', system: '시스템 자동' };
+        const st = document.getElementById('themeStatus');
+        if (st) st.textContent = `${labels[activeTheme] || activeTheme} 미리보기가 적용되었습니다. (미리보기 화면에서는 계정에 저장되지 않습니다.)`;
+        return;
+      }
       if(currentUser) try { await apiFetch('/api/preferences/theme',{method:'PUT',body:JSON.stringify({theme})}); } catch(err) { const st=document.getElementById('themeStatus');if(st)st.textContent='테마 적용은 되었지만 계정 저장에 실패했습니다: '+err.message; }
     }
     async function loadThemePreference() {
       applyTheme('dark');
-      if(!currentUser) return;
+      if(!currentUser || guestPreviewMode) return;
       try { const d=await apiFetch('/api/preferences/theme'); applyTheme(d.theme||'dark'); } catch {}
     }
     document.getElementById('themeDark')?.addEventListener('click',()=>setTheme('dark'));
@@ -3206,12 +4286,16 @@
         document.getElementById('discordWebhookInput').value=data.config.discordWebhook||'';
         document.getElementById('telegramBotTokenInput').value=data.config.telegramBotToken||'';
         document.getElementById('telegramChatIdInput').value=data.config.telegramChatId||'';
-        statusEl.textContent=data.changedAt ? `마지막 변경: ${fmtDate(data.changedAt)} · 다음 변경 가능: ${fmtDate(data.nextChangeAt)}` : '아직 연동 정보를 등록하지 않았습니다. 최초 등록은 언제든 가능합니다.';
+        statusEl.textContent=guestPreviewMode
+          ? '미리보기 화면입니다. 로그인 후 Discord · Telegram 알림 연동을 설정할 수 있습니다.'
+          : (data.changedAt ? `마지막 변경: ${fmtDate(data.changedAt)} · 다음 변경 가능: ${fmtDate(data.nextChangeAt)}` : '아직 연동 정보를 등록하지 않았습니다. 최초 등록은 언제든 가능합니다.');
         if(data.changedAt && Date.now()<new Date(data.nextChangeAt).getTime()) { document.getElementById('notificationConfigSave').disabled=true; ['discordWebhookInput','telegramBotTokenInput','telegramChatIdInput'].forEach(id=>document.getElementById(id).disabled=true); }
       } catch(err) { statusEl.textContent=err.message; }
     }
     document.getElementById('notificationConfigForm')?.addEventListener('submit',async(e)=>{
-      e.preventDefault(); const statusEl=document.getElementById('notificationConfigStatus'); const btn=document.getElementById('notificationConfigSave'); btn.disabled=true;
+      e.preventDefault(); const statusEl=document.getElementById('notificationConfigStatus'); const btn=document.getElementById('notificationConfigSave');
+      if (guestPreviewMode) { statusEl.textContent='미리보기 화면입니다. 가입 및 로그인 후 저장할 수 있습니다.'; return; }
+      btn.disabled=true;
       try { const data=await apiFetch('/api/notifications/config',{method:'PUT',body:JSON.stringify({discordWebhook:document.getElementById('discordWebhookInput').value,telegramBotToken:document.getElementById('telegramBotTokenInput').value,telegramChatId:document.getElementById('telegramChatIdInput').value})});
         statusEl.textContent=`저장 완료 · 다음 변경 가능: ${fmtDate(data.nextChangeAt)}`;
       } catch(err) { statusEl.textContent=err.message; btn.disabled=false; }
@@ -3372,6 +4456,10 @@
     }
 
     $('#copyReferralCodeBtn').addEventListener('click', async () => {
+      if (guestPreviewMode) {
+        showBanner('globalAlert', '미리보기 화면입니다. 로그인 후 추천코드를 복사할 수 있습니다.', 'info');
+        return;
+      }
       const code = $('#mypageReferralCode').textContent.trim();
       if (!code || code === '-') return;
       try {
@@ -3386,6 +4474,10 @@
 
     $('#mypageNicknameForm').addEventListener('submit', async (e) => {
       e.preventDefault();
+      if (guestPreviewMode) {
+        showBanner('globalAlert', '미리보기 화면입니다. 가입 및 로그인 후 이용할 수 있습니다.', 'info');
+        return;
+      }
       try {
         const res = await apiFetch('/api/auth/profile', {
           method: 'PATCH',
@@ -3401,6 +4493,10 @@
     });
 
     async function saveMyPageEmail(emailValue, marketingValue) {
+      if (guestPreviewMode) {
+        showBanner('globalAlert', '미리보기 화면입니다. 가입 및 로그인 후 이용할 수 있습니다.', 'info');
+        return;
+      }
       try {
         const res = await apiFetch('/api/auth/profile', {
           method: 'PATCH',
@@ -3436,6 +4532,10 @@
 
     $('#mypagePasswordForm').addEventListener('submit', async (e) => {
       e.preventDefault();
+      if (guestPreviewMode) {
+        showBanner('globalAlert', '미리보기 화면입니다. 가입 및 로그인 후 이용할 수 있습니다.', 'info');
+        return;
+      }
       try {
         await apiFetch('/api/auth/profile', {
           method: 'PATCH',
@@ -3455,6 +4555,10 @@
 
     $('#mypageWithdrawForm')?.addEventListener('submit', (e) => {
       e.preventDefault();
+      if (guestPreviewMode) {
+        showBanner('globalAlert', '미리보기 화면입니다. 가입 및 로그인 후 이용할 수 있습니다.', 'info');
+        return;
+      }
       if (currentUser?.role === 'master') {
         showBanner('globalAlert', '마스터 계정은 스스로 탈퇴할 수 없습니다.', 'error');
         return;
@@ -3498,7 +4602,7 @@
         ? '서커스단장의 주요 안내 사항입니다. 공지는 자동 삭제되지 않습니다.'
         : '자유롭게 소통하는 공간입니다.';
       $('#boardRetentionNotice').classList.toggle('hidden', isNotice);
-      $('#newPostBtn').classList.toggle('hidden', isNotice && !isMasterEffective());
+      $('#newPostBtn').classList.toggle('hidden', guestPreviewMode || (isNotice && !isMasterEffective()));
 
       const listEl = $('#postList');
       listEl.innerHTML = '';
@@ -3650,7 +4754,7 @@
 
         const actionsEl = $('#detailActions');
         actionsEl.innerHTML = '';
-        const canManage = isMasterEffective() || p.author_id === currentUser.id;
+        const canManage = !guestPreviewMode && (isMasterEffective() || p.author_id === currentUser.id);
         if (canManage && (p.board_type === 'free' || isMasterEffective())) {
           actionsEl.appendChild(
             el('button', {
@@ -3675,7 +4779,7 @@
         }
 
         const commentsSec = $('#commentsSection');
-        if (p.board_type === 'notice' && !isMasterEffective()) {
+        if (guestPreviewMode || (p.board_type === 'notice' && !isMasterEffective())) {
           $('#commentForm').classList.add('hidden');
         } else {
           $('#commentForm').classList.remove('hidden');
@@ -3688,7 +4792,7 @@
           cList.appendChild(el('div', { className: 'empty-state', style: 'padding: 16px 0;', text: '댓글이 없습니다.' }));
         } else {
           for (const cm of comments) {
-            const canDel = isMasterEffective() || cm.author_id === currentUser.id;
+            const canDel = !guestPreviewMode && (isMasterEffective() || cm.author_id === currentUser.id);
             const leftMeta = el('div', { className: 'inline-actions' }, [
               renderAuthorInline(cm.author_nickname, cm.author_role, cm.author_fun_level, cm.author_username, cm.author_points),
               el('span', { text: `· ${fmtDate(cm.created_at)}` }),
@@ -5420,8 +6524,18 @@
     function renderTokenUI() {
       const valEl = $('#uploadTokenValue');
       const toggleEl = $('#toggleTokenBtn');
+      const copyEl = $('#copyTokenBtn');
+      const aiEl = $('#copyAiPromptBtn');
+      const rotateEl = $('#rotateTokenBtn');
       const exEl = $('#ingestExample');
       if (!valEl || !toggleEl || !exEl) return;
+      if (guestPreviewMode) {
+        [toggleEl, copyEl, aiEl, rotateEl].forEach((b) => b?.classList.add('hidden'));
+        valEl.textContent = '미리보기 화면입니다. (로그인 및 승인 완료 후 개인 연동 토큰이 발급됩니다.)';
+        exEl.textContent = '// 미리보기 화면입니다. 로그인 후 실제 연동 규격과 개인 토큰을 확인할 수 있습니다.';
+        return;
+      }
+      [toggleEl, copyEl, aiEl, rotateEl].forEach((b) => b?.classList.remove('hidden'));
       const tok = currentUser?.upload_token || '';
       valEl.textContent = tokenRevealed
         ? tok
@@ -5721,7 +6835,7 @@
           el('td', {}, huntNode),
           el('td', { className: 'num-col', text: todayParts.join(' / ') || '-' }),
           el('td', { style: 'font-size:11px;color:var(--muted);', text: hpParts.join(' · ') || '-' }),
-          el('td', {}, (() => { const input=el('input',{type:'text',className:'records-memo-input',maxlength:'300',placeholder:'한 줄 메모'}); input.value=memoText; input.addEventListener('change',async()=>{try{await apiFetch(`/api/records/${r.id}`,{method:'PATCH',body:JSON.stringify({summary_memo:input.value})});r.summary_memo=input.value;}catch(err){showBanner('globalAlert',err.message,'error');}}); return input; })()),
+          el('td', {}, (() => { const input=el('input',{type:'text',className:'records-memo-input',maxlength:'300',placeholder:'한 줄 메모'}); input.value=memoText; if(guestPreviewMode){input.readOnly=true;input.title='미리보기 화면입니다. 로그인 후 메모를 저장할 수 있습니다.';} input.addEventListener('change',async()=>{if(guestPreviewMode){input.value=memoText;showBanner('globalAlert','미리보기 화면입니다. 로그인 후 메모를 저장할 수 있습니다.','info');return;}try{await apiFetch(`/api/records/${r.id}`,{method:'PATCH',body:JSON.stringify({summary_memo:input.value})});r.summary_memo=input.value;}catch(err){showBanner('globalAlert',err.message,'error');}}); return input; })()),
           el('td', { text: fmtDate(r.updated_at) }),
           el('td', {}, el('div', { className: 'inline-actions' }, actionBtns))
         );
@@ -7747,9 +8861,14 @@
       }
       try {
         const data = await apiFetch('/api/downloads');
-        if (notice && !data.r2Bound) {
-          notice.className = 'notice-banner info';
-          notice.textContent = '로컬 미리보기 환경입니다. 실제 Cloudflare 배포 환경에서는 R2 버킷(pier-rot)에서 바로 다운로드됩니다.';
+        if (notice) {
+          if (guestPreviewMode) {
+            notice.className = 'notice-banner info';
+            notice.textContent = '미리보기 화면입니다. 실제 프로그램 다운로드 및 연동 토큰 발급은 로그인 후 이용할 수 있습니다.';
+          } else if (!data.r2Bound) {
+            notice.className = 'notice-banner info';
+            notice.textContent = '로컬 미리보기 환경입니다. 실제 Cloudflare 배포 환경에서는 R2 버킷(pier-rot)에서 바로 다운로드됩니다.';
+          }
         }
         grid.innerHTML = '';
 
@@ -7774,6 +8893,25 @@
 
           const body = el('div', { style: 'display:flex; flex-direction:column; gap:8px;' });
           const fmtSize = (sz) => (Number(sz) > 0 ? `${(Number(sz) / (1024 * 1024)).toFixed(1)} MB` : '');
+
+          if (guestPreviewMode) {
+            if (itemSet?.installer?.changelog) {
+              body.appendChild(
+                el('div', { style: 'font-size:12px; white-space:pre-line; color:var(--text); opacity:0.9;', text: itemSet.installer.changelog })
+              );
+            }
+            body.appendChild(
+              el('button', {
+                type: 'button',
+                className: 'btn btn-secondary btn-sm',
+                disabled: 'true',
+                style: 'opacity:0.85; cursor:not-allowed;',
+                text: '미리보기 화면입니다.',
+              })
+            );
+            card.appendChild(body);
+            return card;
+          }
 
           if (itemSet?.installer) {
             const inst = itemSet.installer;
@@ -7844,6 +8982,24 @@
 
           const body = el('div', { style: 'display:flex; flex-direction:column; gap:8px;' });
           const fmtSize = (sz) => (Number(sz) > 0 ? `${(Number(sz) / (1024 * 1024)).toFixed(1)} MB` : '');
+          if (guestPreviewMode) {
+            if (apk?.changelog) {
+              body.appendChild(
+                el('div', { style: 'font-size:12px; white-space:pre-line; color:var(--text); opacity:0.9;', text: apk.changelog })
+              );
+            }
+            body.appendChild(
+              el('button', {
+                type: 'button',
+                className: 'btn btn-secondary btn-sm',
+                disabled: 'true',
+                style: 'opacity:0.85; cursor:not-allowed;',
+                text: '미리보기 화면입니다.',
+              })
+            );
+            card.appendChild(body);
+            return card;
+          }
           if (apk) {
             const metaLine = [apk.file_name, fmtSize(apk.file_size)].filter(Boolean).join(' · ');
             body.appendChild(

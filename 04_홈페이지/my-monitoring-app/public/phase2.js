@@ -22,6 +22,9 @@
   const isTownLocation = (loc) => /마을|아지트|여관|광장/i.test(String(loc || ''));
 
   async function requestJson(url, options = {}) {
+    if (window.__CIRCUS_GUEST_PREVIEW && typeof window.__CIRCUS_PREVIEW_API === 'function') {
+      return window.__CIRCUS_PREVIEW_API(url, options);
+    }
     const headers = { ...(options.headers || {}) };
     if (window.authToken) headers['Authorization'] = `Bearer ${window.authToken}`;
     const r = await fetch(url, { credentials: 'include', ...options, headers });
@@ -2245,5 +2248,22 @@
       renderTab('battle');
     },
     restoreAssetsPanel: restoreHostedPanels,
+    reset: function() {
+      this._inited = false;
+      _rootReady = false;
+      _activeTab = 'candles';
+      _selectedChar = '';
+      _selectedAccount = '';
+      _selectedServer = '';
+      _selectedIdentity = '';
+      _myChars = [];
+      _selectedDay = '';
+      _highlightedSessionId = null;
+      _battleMyKey = '';
+      _battleOppKey = '';
+      _battlePinnedOpp = null;
+      const root = document.getElementById('phase2');
+      if (root) root.innerHTML = '';
+    },
   };
 })();
