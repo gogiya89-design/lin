@@ -196,6 +196,9 @@ worker.all('*', async (c) => {
       'Referrer-Policy': 'strict-origin-when-cross-origin',
       'X-Frame-Options': 'SAMEORIGIN',
     };
+    if (url.pathname === '/sw.js' || url.pathname === '/manifest.webmanifest') {
+      securityHeaders['Cache-Control'] = 'no-cache';
+    }
     if (contentType.includes('text/html')) {
       securityHeaders['X-Robots-Tag'] = 'index, follow, noai, noimageai';
       securityHeaders['TDM-Reservation'] = '1';

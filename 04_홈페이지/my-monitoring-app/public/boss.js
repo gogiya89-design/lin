@@ -361,12 +361,12 @@
   function renderQuickTab() {
     const hourButtons = Array.from({ length: 24 }, (_, h) => {
       const sel = state.quickHours.has(h);
-      return `<button type="button" class="btn btn-sm ${sel ? 'btn-primary' : 'btn-secondary'}" data-quick-hour="${h}" style="min-width:46px;padding:5px 7px;font-size:12px;">${pad2(h)}시</button>`;
+      return `<button type="button" class="btn btn-sm ${sel ? 'btn-primary' : 'btn-secondary'}" data-quick-hour="${h}" style="min-width:46px;min-height:36px;padding:6px 7px;font-size:12px;">${pad2(h)}시</button>`;
     }).join('');
 
     const minPresetButtons = [0, 10, 20, 30, 40, 50].map((m) => {
       const sel = Number(state.quickMinute) === m;
-      return `<button type="button" class="btn btn-sm ${sel ? 'btn-primary' : 'btn-secondary'}" data-quick-min="${m}" style="padding:4px 8px;font-size:12px;">${pad2(m)}분</button>`;
+      return `<button type="button" class="btn btn-sm ${sel ? 'btn-primary' : 'btn-secondary'}" data-quick-min="${m}" style="min-height:36px;padding:6px 9px;font-size:12px;">${pad2(m)}분</button>`;
     }).join('');
 
     const customTimers = state.timers
@@ -376,7 +376,7 @@
     const activeCustomCount = customTimers.filter((t) => t.enabled).length;
 
     const listHtml = customTimers.length
-      ? `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:8px;">
+      ? `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,250px),1fr));gap:8px;">
           ${customTimers.map((it) => `
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 12px;border-radius:8px;border:1px solid ${it.enabled ? 'var(--border)' : 'transparent'};background:${it.enabled ? 'var(--bg)' : 'var(--surface-alt)'};opacity:${it.enabled ? '1' : '0.58'};">
               <label style="display:flex;align-items:center;gap:9px;cursor:pointer;flex:1;min-width:0;">
@@ -424,8 +424,8 @@
         <div style="margin-bottom:4px;">
           <label for="quickAlarmMemo" style="display:block;font-size:12px;font-weight:700;margin-bottom:6px;">2) 한줄메모</label>
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-            <input id="quickAlarmMemo" class="input" type="text" maxlength="40" value="${esc(state.quickMemo)}" placeholder="예: 물약 보충, 아덴 정산, 카파탐 준비, 혈맹 레이드 (최대 40자)" style="flex:1;min-width:220px;" />
-            <button id="quickAlarmAddBtn" type="button" class="btn btn-primary" ${state.busy ? 'disabled' : ''}>${state.busy ? '저장 중...' : '알람 등록 및 저장'}</button>
+            <input id="quickAlarmMemo" class="input" type="text" maxlength="40" value="${esc(state.quickMemo)}" placeholder="예: 물약 보충, 아덴 정산, 카파탐 준비, 혈맹 레이드 (최대 40자)" style="flex:1 1 220px;min-width:0;" />
+            <button id="quickAlarmAddBtn" type="button" class="btn btn-primary" style="flex:0 0 auto;" ${state.busy ? 'disabled' : ''}>${state.busy ? '저장 중...' : '알람 등록 및 저장'}</button>
           </div>
         </div>
       </div>
@@ -480,7 +480,7 @@
                 ${bucket.isRandom ? '<span style="font-size:11px;padding:1px 6px;border-radius:4px;border:1px solid var(--accent-text);color:var(--accent-text);">랜덤 구간 · 시작 시각 기준</span>' : ''}
               </div>
             </div>
-            <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:8px;">
+            <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr));gap:8px;">
               ${bucket.items.map((it) => `
                 <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border-radius:8px;border:1px solid ${it.enabled ? 'var(--border)' : 'transparent'};background:${it.enabled ? 'var(--surface)' : 'var(--surface-alt)'};opacity:${it.enabled ? '1' : '0.58'};">
                   <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;flex:1;min-width:0;">

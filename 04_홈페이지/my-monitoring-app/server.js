@@ -133,6 +133,36 @@ app.get('/charcard.js', (c) => {
   return c.body(ccJs);
 });
 
+app.get('/sw.js', (c) => {
+  const swJs = fs.readFileSync(path.join(__dirname, 'public', 'sw.js'), 'utf8');
+  c.header('Content-Type', 'application/javascript; charset=utf-8');
+  c.header('Cache-Control', 'no-cache');
+  return c.body(swJs);
+});
+
+app.get('/manifest.webmanifest', (c) => {
+  const raw = fs.readFileSync(path.join(__dirname, 'public', 'manifest.webmanifest'), 'utf8');
+  c.header('Content-Type', 'application/manifest+json; charset=utf-8');
+  c.header('Cache-Control', 'no-cache');
+  return c.body(raw);
+});
+
+app.get('/icon.svg', (c) => {
+  const raw = fs.readFileSync(path.join(__dirname, 'public', 'icon.svg'), 'utf8');
+  c.header('Content-Type', 'image/svg+xml; charset=utf-8');
+  c.header('Cache-Control', 'public, max-age=86400');
+  return c.body(raw);
+});
+
+for (const pngName of ['pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png', 'apple-touch-icon.png']) {
+  app.get(`/${pngName}`, (c) => {
+    const raw = fs.readFileSync(path.join(__dirname, 'public', pngName));
+    c.header('Content-Type', 'image/png');
+    c.header('Cache-Control', 'public, max-age=86400');
+    return c.body(raw);
+  });
+}
+
 // Any path serves the private login gate SPA
 app.get('*', (c) => {
   c.header('X-Robots-Tag', 'noindex, nofollow');

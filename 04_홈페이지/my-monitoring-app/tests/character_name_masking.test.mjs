@@ -308,6 +308,80 @@ test('일반 유저에게는 타인 캐릭터명을 단원명+계정 표기로 �
   assert.equal(gobMapM.get(masterId), '단장본캐');
   assert.equal(gobMapM.get(userBId), '홍길동');
 
+  // 5) 마스터 관리에서 '단원명만 공개(나머지 비공개)' 토글 시 일반 유저에게는 단원명 외 전부 비공개, 마스터는 정상 조회
+  const deniedToggle = await reqJson(app, 'POST', '/api/admin/settings', {
+    headers: { Authorization: `Bearer ${tokenA}` },
+    body: { rankingMembersOnly: true },
+  });
+  assert.equal(deniedToggle.status, 403);
+
+  const onPrivate = await reqJson(app, 'POST', '/api/admin/settings', {
+    headers: { Authorization: `Bearer ${masterToken}` },
+    body: { rankingMembersOnly: true },
+  });
+  assert.equal(onPrivate.status, 200);
+  assert.equal(onPrivate.data.rankingMembersOnly, true);
+
+  const privRankA = await reqJson(app, 'GET', '/api/rankings?sort=level', {
+    headers: { Authorization: `Bearer ${tokenA}` },
+  });
+  assert.equal(privRankA.status, 200);
+  assert.equal(privRankA.data.rankingMembersOnly, true);
+  assert.equal(privRankA.data.detailsPrivate, true);
+  assert.equal(privRankA.data.entries.length, 3);
+  assert.deepEqual(
+    privRankA.data.entries.map((e) => e.nickname),
+    ['서커스단장', '유저비', '유저에이']
+  );
+  for (const row of privRankA.data.entries) {
+    assert.equal(row.details_private, true);
+    assert.equal(row.character_name, null);
+    assert.equal(row.level, null);
+    assert.equal(row.points, null);
+    assert.equal(row.helmet_level, null);
+    assert.equal(row.server_name, null);
+    assert.equal(row.updated_at, null);
+    assert.equal(row.equip_snapshot, '');
+  }
+
+  // 마스터에게는 비공개 모드 중에도 전체 랭킹과 캐릭터명이 정상 노출
+  const privRankM = await reqJson(app, 'GET', '/api/rankings?sort=level', {
+    headers: { Authorization: `Bearer ${masterToken}` },
+  });
+  assert.equal(privRankM.status, 200);
+  assert.equal(privRankM.data.rankingMembersOnly, true);
+  assert.equal(privRankM.data.detailsPrivate, false);
+  assert.ok(privRankM.data.entries.some((x) => x.character_name === '홍길동' && x.level === 52));
+
+  // 비공개 모드 중 /api/compare 타인 제외 & /api/golden-goblin 단원명 외 비공개
+  const privCmpA = await reqJson(app, 'GET', `/api/compare?ids=${idM},${idA},${idB}`, {
+    headers: { Authorization: `Bearer ${tokenA}` },
+  });
+  assert.equal(privCmpA.status, 200);
+  assert.deepEqual(privCmpA.data.characters.map((c) => c.id), [idA]);
+
+  const privGobA = await reqJson(app, 'GET', '/api/golden-goblin', {
+    headers: { Authorization: `Bearer ${tokenA}` },
+  });
+  assert.equal(privGobA.status, 200);
+  assert.equal(privGobA.data.detailsPrivate, true);
+  assert.ok(privGobA.data.entries.every((e) => e.details_private === true && e.score === null && e.character_name === ''));
+
+  // 다시 정상 공개 전환
+  const offPrivate = await reqJson(app, 'POST', '/api/admin/settings', {
+    headers: { Authorization: `Bearer ${masterToken}` },
+    body: { rankingMembersOnly: false, rankingPublic: true },
+  });
+  assert.equal(offPrivate.status, 200);
+  assert.equal(offPrivate.data.rankingMembersOnly, false);
+
+  const restoredA = await reqJson(app, 'GET', '/api/rankings?sort=level', {
+    headers: { Authorization: `Bearer ${tokenA}` },
+  });
+  assert.equal(restoredA.status, 200);
+  assert.equal(restoredA.data.detailsPrivate, false);
+  assert.ok(restoredA.data.entries.some((x) => x.character_name === '유저비 계정1'));
+
   sqlite.close();
 });
 
@@ -324,9 +398,14 @@ test('프론트엔드 단원랭킹·상세프로필·나 vs 전투 UI는 위치�
   assert.match(html, /function formatMemberAccountCharLabel\(/);
   assert.match(html, /function stripCrafterNamePrefix\(/);
   assert.match(html, /hidePrivateIdentity \? stripCrafterNamePrefix\(it\.name, r\) : it\.name/);
+  assert.match(html, /id="adminRankingPrivacyBar"/);
+  assert.match(html, /data-ranking-members-only="true"/);
+  assert.match(html, /const detailsPrivateForViewer =/);
+  assert.match(html, /🔒 비공개/);
 
   assert.match(phase2, /function formatMemberAccountCharLabelP2\(/);
   assert.match(phase2, /function stripCrafterNamePrefixP2\(/);
   assert.match(phase2, /isMaskedBattleChar\(c, isMasterEff, curUid, isMe\)/);
   assert.match(phase2, /stripCrafterNamePrefixP2\(it\.name, c\)/);
+  assert.match(phase2, /e\.details_private/);
 });

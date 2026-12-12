@@ -1,0 +1,33 @@
+{
+  "id": "/",
+  "name": "서커스단 - 캐릭터 기록",
+  "short_name": "서커스단",
+  "description": "리니지 클래식 서커스단 전용 모니터링 대시보드. 캐릭터 성장·장비·단원 랭킹과 간편 알람을 모바일에서도 빠르게 확인하세요.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0b111a",
+  "theme_color": "#0b111a",
+  "lang": "ko",
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

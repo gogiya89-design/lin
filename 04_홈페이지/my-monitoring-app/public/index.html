@@ -2,7 +2,15 @@
 <html lang="ko" data-theme="dark">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b111a" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="서커스단" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <meta name="robots" content="index, follow, noai, noimageai" />
   <meta name="googlebot" content="index, follow" />
   <meta name="tdm-reservation" content="1" />
@@ -672,7 +680,7 @@
       align-items: center;
       justify-content: center;
       padding: 16px;
-      z-index: 100;
+      z-index: 120;
     }
     .modal-box {
       width: 100%;
@@ -681,34 +689,193 @@
       border: 1px solid var(--border-strong);
       border-radius: 12px;
       padding: 22px;
-      max-height: 90vh;
+      max-height: 90dvh;
       overflow-y: auto;
     }
     .modal-title { margin: 0 0 14px; font-size: 17px; font-weight: 700; }
-    .modal-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+    .modal-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
+    .table-wrap { -webkit-overflow-scrolling: touch; }
 
-    body.force-mobile .topbar-inner { padding: 12px 16px; gap: 14px; flex-wrap: wrap; }
-    body.force-mobile .nav-links { order: 3; width: 100%; gap: 16px; border-top: 1px solid var(--border); padding-top: 10px; }
-    body.force-mobile .container { padding: 20px 16px 48px; }
+    /* Offline connectivity strip */
+    .offline-banner {
+      position: sticky;
+      top: 0;
+      z-index: 140;
+      background: rgba(185, 28, 28, 0.94);
+      color: #fff;
+      text-align: center;
+      font-size: 12px;
+      font-weight: 600;
+      padding: calc(6px + env(safe-area-inset-top)) 12px 6px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.18);
+    }
+
+    /* Mobile bottom thumb navigation & full menu sheet */
+    .mobile-bottom-nav {
+      display: none;
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      z-index: 90;
+      background: color-mix(in srgb, var(--surface) 94%, transparent);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border-top: 1px solid var(--border-strong);
+      padding: 4px 6px calc(4px + env(safe-area-inset-bottom));
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 2px;
+    }
+    .mobile-nav-btn {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      min-height: 46px;
+      border: 0;
+      border-radius: 10px;
+      background: transparent;
+      color: var(--muted);
+      padding: 4px 2px;
+      font-size: 10px;
+      font-weight: 700;
+      line-height: 1.15;
+      letter-spacing: -0.02em;
+      transition: color 0.15s ease, background 0.15s ease;
+    }
+    .mobile-nav-btn .m-ico { font-size: 16px; line-height: 1; }
+    .mobile-nav-btn.active {
+      color: var(--accent-text);
+      background: rgba(217, 119, 6, 0.12);
+    }
+    .mobile-more-sheet {
+      position: fixed;
+      inset: 0;
+      z-index: 95;
+      background: rgba(5, 8, 13, 0.56);
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      padding: 12px 12px calc(70px + env(safe-area-inset-bottom));
+    }
+    .mobile-more-card {
+      width: 100%;
+      max-width: 480px;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 16px;
+      padding: 14px;
+      box-shadow: 0 18px 42px rgba(0, 0, 0, 0.45);
+    }
+    .mobile-more-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 10px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--border);
+      font-size: 14px;
+      font-weight: 700;
+    }
+    .mobile-more-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .mobile-sheet-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-height: 44px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 600;
+      text-align: left;
+    }
+    .mobile-sheet-item.active {
+      border-color: var(--accent-text);
+      color: var(--accent-text);
+      background: rgba(217, 119, 6, 0.1);
+    }
+
+    /* MyPage PWA panel */
+    .pwa-steps-list {
+      margin: 8px 0 0;
+      padding-left: 18px;
+      font-size: 12.5px;
+      line-height: 1.65;
+      color: var(--text);
+    }
+    .pwa-guide-box {
+      margin-top: 10px;
+      padding: 11px 13px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 12.5px;
+      line-height: 1.6;
+    }
+
+    body.force-mobile .topbar-inner { padding: 10px 14px; gap: 10px; flex-wrap: nowrap; }
+    body.force-mobile .nav-links { display: none; }
+    body.force-mobile .top-actions { gap: 8px; min-width: 0; }
+    body.force-mobile .top-user-btn { max-width: 145px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    body.force-mobile .container { padding: 18px 14px calc(86px + env(safe-area-inset-bottom)); }
+    body.force-mobile .panel { padding: 14px; }
+    body.force-mobile .section-head { gap: 10px; margin-bottom: 14px; }
+    body.force-mobile .section-title { font-size: 18px; }
     body.force-mobile .split-grid, body.force-mobile .kpi-strip { grid-template-columns: 1fr; }
     body.force-mobile .kpi-cell { border-right: 0; }
     body.force-mobile .gate-card { padding: 22px 18px; }
-    body.force-pc .topbar-inner { flex-wrap: nowrap; }
-    body.force-pc .nav-links { order: initial; width: auto; border-top: 0; padding-top: 0; }
+    body.force-mobile .mobile-bottom-nav { display: grid; }
+    body.force-mobile .seg-bar { max-width: 100%; overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; }
+    body.force-mobile .seg-bar::-webkit-scrollbar { display: none; }
+    body.force-mobile .modal-backdrop { padding: 10px; }
+    body.force-mobile .modal-box { padding: 16px; max-height: 88dvh; border-radius: 14px; }
+    body.force-mobile .paperdoll-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    body.force-mobile .records-top-split { grid-template-columns: 1fr; }
+    body.force-mobile .records-identity-row { flex-wrap: wrap; white-space: normal; }
+    body.force-mobile .records-profile-meta { white-space: normal; }
+    body.force-mobile .records-blocks-4 { grid-template-columns: 1fr; }
+    body.force-mobile .records-summary { grid-template-columns: 1fr; }
+
+    body.force-pc .topbar-inner { padding: 14px 24px; gap: 20px; flex-wrap: nowrap; }
+    body.force-pc .nav-links { display: flex; order: initial; width: auto; border-top: 0; padding-top: 0; }
     body.force-pc .container { padding: 28px 24px 60px; }
     body.force-pc .split-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     body.force-pc .kpi-strip { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    body.force-pc .mobile-bottom-nav { display: none !important; }
+    body.force-pc .mobile-more-sheet { display: none !important; }
+
     @media (max-width: 900px) {
       .kpi-strip { grid-template-columns: 1fr 1fr; }
       .kpi-cell { border-bottom: 1px solid var(--border); }
     }
     @media (max-width: 780px) {
-      .topbar-inner { padding: 12px 16px; gap: 14px; flex-wrap: wrap; }
-      .nav-links { order: 3; width: 100%; gap: 16px; border-top: 1px solid var(--border); padding-top: 10px; }
-      .container { padding: 20px 16px 48px; }
-      .split-grid, .kpi-strip { grid-template-columns: 1fr; }
-      .kpi-cell { border-right: 0; }
-      .gate-card { padding: 22px 18px; }
+      body:not(.force-pc) .topbar-inner { padding: 10px 14px; gap: 10px; flex-wrap: nowrap; }
+      body:not(.force-pc) .nav-links { display: none; }
+      body:not(.force-pc) .top-actions { gap: 8px; min-width: 0; }
+      body:not(.force-pc) .top-user-btn { max-width: 136px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      body:not(.force-pc) .container { padding: 18px 14px calc(86px + env(safe-area-inset-bottom)); }
+      body:not(.force-pc) .panel { padding: 14px; }
+      body:not(.force-pc) .section-head { gap: 10px; margin-bottom: 14px; }
+      body:not(.force-pc) .section-title { font-size: 18px; }
+      body:not(.force-pc) .split-grid, body:not(.force-pc) .kpi-strip { grid-template-columns: 1fr; }
+      body:not(.force-pc) .kpi-cell { border-right: 0; }
+      body:not(.force-pc) .gate-card { padding: 22px 18px; }
+      body:not(.force-pc) .mobile-bottom-nav { display: grid; }
+      body:not(.force-pc) .seg-bar { max-width: 100%; overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; }
+      body:not(.force-pc) .seg-bar::-webkit-scrollbar { display: none; }
+      body:not(.force-pc) .modal-backdrop { padding: 10px; }
+      body:not(.force-pc) .modal-box { padding: 16px; max-height: 88dvh; border-radius: 14px; }
+      body:not(.force-pc) .input,
+      body:not(.force-pc) .textarea,
+      body:not(.force-pc) .select { font-size: 16px; }
     }
 
     /* Stage 3 Visualizations */
@@ -900,11 +1067,14 @@
     .records-memo-input{width:150px;min-height:32px;background:var(--bg);border:1px solid var(--border-strong);border-radius:6px;padding:5px 8px;font-size:12px;color:var(--text)}
     @media(max-width:1240px){.records-blocks-4{grid-template-columns:repeat(2,minmax(0,1fr))}.records-summary{grid-template-columns:repeat(2,minmax(0,1fr))}}
     @media(max-width:1100px){.records-hour-labels{font-size:7px;letter-spacing:-0.06em}}
-    @media(max-width:820px){.records-top-split{grid-template-columns:1fr}.records-identity-row{flex-wrap:wrap;white-space:normal}.records-profile-meta{white-space:normal}.records-blocks-4{grid-template-columns:1fr}.records-summary{grid-template-columns:1fr}}
+    @media(max-width:820px){body:not(.force-pc) .records-top-split{grid-template-columns:1fr}body:not(.force-pc) .records-identity-row{flex-wrap:wrap;white-space:normal}body:not(.force-pc) .records-profile-meta{white-space:normal}body:not(.force-pc) .records-blocks-4{grid-template-columns:1fr}body:not(.force-pc) .records-summary{grid-template-columns:1fr}}
 
   </style>
 </head>
 <body>
+  <div id="offlineStatusBanner" class="offline-banner hidden" role="status" aria-live="polite">
+    현재 오프라인 상태입니다. 네트워크 연결을 확인하면 최신 기록이 자동으로 불러와집니다.
+  </div>
   <section id="gateView" class="gate-wrap hidden">
     <div class="gate-card">
       <div class="gate-brand">서커스단</div>
@@ -1439,6 +1609,22 @@
         <div class="panel" style="margin-bottom: 18px;">
           <div class="section-head" style="margin-bottom: 6px;">
             <div>
+              <h3 style="margin: 0 0 4px; font-size: 16px;">서커스단원 현황 · 랭킹 공개 범위</h3>
+              <p class="section-sub" style="margin: 0;">일반 유저에게 보이는 [서커스단원 현황 · 랭킹]에서 단원명만 보이고 나머지 정보(캐릭터·스펙·레벨·점수 등)는 비공개로 전환합니다. 마스터에게는 항상 정상 표시됩니다.</p>
+            </div>
+            <div class="inline-actions">
+              <div id="adminRankingPrivacyBar" class="seg-bar" role="group" aria-label="서커스단원 현황 랭킹 공개 범위">
+                <button class="seg-tab active" type="button" data-ranking-members-only="false">🌐 정상 공개 (전체 현황)</button>
+                <button class="seg-tab" type="button" data-ranking-members-only="true">🔒 단원명만 공개 (나머지 비공개)</button>
+              </div>
+            </div>
+          </div>
+          <p id="adminRankingPrivacyHint" class="section-sub" style="margin: 4px 0 0;">🌐 현재 정상 공개 상태 · 일반 유저에게도 단원 현황 및 랭킹이 표시됩니다.</p>
+        </div>
+
+        <div class="panel" style="margin-bottom: 18px;">
+          <div class="section-head" style="margin-bottom: 6px;">
+            <div>
               <h3 style="margin: 0 0 4px; font-size: 16px;">회원가입 승인제 잠금 / 해제</h3>
               <p class="section-sub" style="margin: 0;">필요할 때만 잠깐 승인제를 풀어 즉시 자동 승인(바로 로그인 가능)으로 전환하고, 끝나면 다시 잠글 수 있습니다.</p>
             </div>
@@ -1862,6 +2048,37 @@
               <div id="viewModeStatus" class="notice-banner info" style="margin-top:10px;">자동 모드</div>
             </div>
 
+            <div id="mypagePwaPanel" class="panel">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+                <h3 style="margin: 0; font-size: 16px;">📲 모바일 앱 설치 (PWA)</h3>
+                <span id="pwaStatusBadge" class="status-text-pending" style="font-size:12px;">설치 가능</span>
+              </div>
+              <p class="section-sub" style="margin: 0 0 10px;">
+                스마트폰 홈 화면에 추가하면 별도 앱스토어 설치 없이 전체화면 앱처럼 바로 열리고, 홈페이지가 업데이트되면 자동으로 최신 버전이 반영됩니다.
+              </p>
+              <div id="pwaInstallStatusText" class="notice-banner info" style="margin-bottom: 10px;">
+                브라우저 환경 확인 중...
+              </div>
+              <div class="inline-actions" style="flex-wrap:wrap;">
+                <button id="pwaInstallBtn" class="btn btn-primary btn-sm" type="button">📲 홈 화면에 앱 설치하기</button>
+              </div>
+              <div id="pwaIosGuideBox" class="pwa-guide-box hidden">
+                <strong>아이폰(iOS Safari) 홈 화면 추가 방법</strong>
+                <ol class="pwa-steps-list">
+                  <li>하단 또는 우측 상단의 <strong>공유 버튼(□↑)</strong>을 누릅니다.</li>
+                  <li>메뉴를 내려 <strong>[홈 화면에 추가]</strong>를 선택합니다.</li>
+                  <li>오른쪽 위 <strong>[추가]</strong>를 누르면 홈 화면에 <strong>서커스단</strong> 아이콘이 생성됩니다.</li>
+                </ol>
+              </div>
+              <div id="pwaGenericGuideBox" class="pwa-guide-box hidden">
+                <strong>수동 설치 안내 (Chrome · Edge · 삼성 인터넷)</strong>
+                <p style="margin:6px 0 0;">브라우저 메뉴(<strong>⋮</strong> 또는 <strong>≡</strong>)에서 <strong>[앱 설치]</strong> 또는 <strong>[홈 화면에 추가]</strong>를 누르면 바로 설치됩니다.</p>
+              </div>
+              <p class="section-sub" style="margin: 10px 0 0; font-size: 11.5px;">
+                ※ 모바일 앱에서는 랭킹·공지·핵심노트·상세분석·알람설정을 편리하게 확인할 수 있으며, 게임 자동 수집 연동은 PC 프로그램에서 동작합니다.
+              </p>
+            </div>
+
             <div class="panel">
               <h3 style="margin: 0 0 8px; font-size: 16px;">화면 테마 설정</h3>
               <p class="section-sub">기본값은 다크 모드입니다. 계정에 저장되어 다른 기기에서도 적용됩니다.</p>
@@ -1954,6 +2171,46 @@
         </div>
       </section>
     </main>
+
+    <div id="mobileMoreSheet" class="mobile-more-sheet hidden" role="dialog" aria-modal="true" aria-label="전체 메뉴">
+      <div class="mobile-more-card">
+        <div class="mobile-more-head">
+          <span>전체 메뉴</span>
+          <button id="mobileMoreCloseBtn" class="btn btn-secondary btn-sm" type="button" style="min-height:32px;padding:4px 10px;">닫기</button>
+        </div>
+        <div class="mobile-more-grid">
+          <button class="mobile-sheet-item" type="button" data-mobile-view="free"><span>💬</span><span>자유게시판</span></button>
+          <button class="mobile-sheet-item" type="button" data-mobile-view="analysis"><span>📊</span><span>상세 분석</span></button>
+          <button class="mobile-sheet-item" type="button" data-mobile-view="down"><span>⬇️</span><span>프로그램 다운</span></button>
+          <button class="mobile-sheet-item" type="button" data-mobile-view="mypage"><span>👤</span><span>마이페이지</span></button>
+          <button id="mobileSheetAdminBtn" class="mobile-sheet-item hidden" type="button" data-mobile-view="admin"><span>👑</span><span>마스터 관리</span></button>
+          <button id="mobileSheetPwaBtn" class="mobile-sheet-item" type="button"><span>📲</span><span>모바일 앱 설치</span></button>
+        </div>
+      </div>
+    </div>
+
+    <nav id="mobileBottomNav" class="mobile-bottom-nav" aria-label="모바일 하단 메뉴">
+      <button class="mobile-nav-btn active" type="button" data-mobile-view="notice">
+        <span class="m-ico">📢</span>
+        <span>공지</span>
+      </button>
+      <button id="mobileNavRankingsBtn" class="mobile-nav-btn hidden" type="button" data-mobile-view="rankings">
+        <span class="m-ico">🏆</span>
+        <span>랭킹</span>
+      </button>
+      <button class="mobile-nav-btn" type="button" data-mobile-view="records">
+        <span class="m-ico">📒</span>
+        <span>핵심노트</span>
+      </button>
+      <button class="mobile-nav-btn" type="button" data-mobile-view="boss">
+        <span class="m-ico">⏰</span>
+        <span>알람설정</span>
+      </button>
+      <button id="mobileMoreBtn" class="mobile-nav-btn" type="button" aria-expanded="false">
+        <span class="m-ico">☰</span>
+        <span>메뉴</span>
+      </button>
+    </nav>
   </div>
 
   <div id="modalBackdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
@@ -1971,6 +2228,7 @@
     let currentPostId = null;
     let tokenRevealed = false;
     let rankingPublic = false;
+    let rankingMembersOnly = false;
     let canViewRankings = false;
     let envMasterManaged = false;
     let signupApprovalRequired = true;
@@ -2487,6 +2745,7 @@
         }
 
         rankingPublic = Boolean(status.rankingPublic);
+        rankingMembersOnly = Boolean(status.rankingMembersOnly);
         const initSyncMin = [10, 20, 30, 60].includes(Number(status.syncIntervalMin)) ? Number(status.syncIntervalMin) : 30;
         window.__CIRCUS_SYNC_INTERVAL_MIN = initSyncMin;
         canViewRankings = Boolean(status.canViewRankings);
@@ -2574,6 +2833,7 @@
         currentUser = res.user;
         envMasterManaged = Boolean(res.envMasterManaged);
         rankingPublic = Boolean(res.rankingPublic);
+        rankingMembersOnly = Boolean(res.rankingMembersOnly);
         canViewRankings = Boolean(res.canViewRankings);
         todayKstDate = res.todayKstDate || todayKstDate;
         previewAsUser = false;
@@ -2701,12 +2961,14 @@
       }
       $('#previewModeBanner').classList.toggle('hidden', !(isActualMaster && previewAsUser));
       $('#navAdminBtn').classList.toggle('hidden', !isMasterEffective());
+      $('#mobileSheetAdminBtn')?.classList.toggle('hidden', !isMasterEffective());
       $('#rankingFormulaLegend')?.classList.toggle('hidden', !isMasterEffective());
       $('#navRankingsBtn').classList.remove('hidden');
+      $('#mobileNavRankingsBtn')?.classList.remove('hidden');
     }
 
     function getInitialViewFromLocation() {
-      const validViews = new Set(['notice', 'free', 'rankings', 'records', 'analysis', 'admin', 'mypage']);
+      const validViews = new Set(['notice', 'free', 'rankings', 'records', 'analysis', 'boss', 'down', 'admin', 'mypage']);
       try {
         const params = new URLSearchParams(window.location.search);
         const qView = (params.get('view') || '').trim();
@@ -2749,6 +3011,24 @@
       });
     });
 
+    function closeMobileMoreSheet() {
+      const sheet = $('#mobileMoreSheet');
+      const moreBtn = $('#mobileMoreBtn');
+      if (sheet) sheet.classList.add('hidden');
+      if (moreBtn) moreBtn.setAttribute('aria-expanded', 'false');
+    }
+
+    function syncMobileNavActive(view) {
+      const primaryViews = new Set(['notice', 'rankings', 'records', 'boss']);
+      document.querySelectorAll('[data-mobile-view]').forEach((b) => {
+        b.classList.toggle('active', b.getAttribute('data-mobile-view') === view);
+      });
+      const moreBtn = $('#mobileMoreBtn');
+      if (moreBtn) {
+        moreBtn.classList.toggle('active', !primaryViews.has(view));
+      }
+    }
+
     function switchView(view) {
       if (view === 'skin') view = 'down';
       if (view === 'admin' && !isMasterEffective()) {
@@ -2756,11 +3036,13 @@
       }
       currentView = view;
       currentPostId = null;
+      closeMobileMoreSheet();
       showBanner('globalAlert', '');
 
       document.querySelectorAll('.nav-link').forEach((b) => {
         b.classList.toggle('active', b.dataset.view === view);
       });
+      syncMobileNavActive(view);
 
       $('#boardView').classList.add('hidden');
       $('#rankingsView').classList.add('hidden');
@@ -4765,6 +5047,7 @@
       try {
         const data = await apiFetch(`/api/rankings?sort=${rankSort}`);
         rankingPublic = Boolean(data.rankingPublic);
+        rankingMembersOnly = Boolean(data.rankingMembersOnly);
         cachedRankings = data.entries || [];
         cachedClassAverages = data.class_averages || [];
 
@@ -4774,14 +5057,20 @@
         if (isMasterEffective()) {
           banner.classList.remove('hidden');
           banner.className = 'notice-banner info';
-          banner.textContent = rankingPublic
-            ? '마스터 시점: 내 캐릭터 옆의 🌐 공개 / 🔒 비공개 버튼으로 단원 랭킹·전투 비교에서 본인 캐릭터를 숨기거나 공개할 수 있습니다.'
-            : '현재 [단원 모집중 안내 모드]입니다. 일반 단원에게는 모집중 안내만 표시되며 마스터님께만 순위가 보입니다.';
+          banner.textContent = rankingMembersOnly
+            ? '🔒 현재 [단원명만 공개 · 나머지 비공개] 모드입니다. 일반 단원에게는 단원명만 보이며 마스터님께만 전체 현황과 랭킹이 표시됩니다.'
+            : rankingPublic
+              ? '마스터 시점: 내 캐릭터 옆의 🌐 공개 / 🔒 비공개 버튼으로 단원 랭킹·전투 비교에서 본인 캐릭터를 숨기거나 공개할 수 있습니다.'
+              : '현재 [단원 모집중 안내 모드]입니다. 일반 단원에게는 모집중 안내만 표시되며 마스터님께만 순위가 보입니다.';
+        } else if (rankingMembersOnly || Boolean(data.detailsPrivate)) {
+          banner.classList.remove('hidden');
+          banner.className = 'notice-banner info';
+          banner.textContent = '🔒 현재 서커스단원 현황 · 랭킹은 단원명을 제외한 모든 정보가 비공개 상태입니다.';
         } else {
           banner.classList.add('hidden');
         }
 
-        renderRankings(Boolean(data.maskedRecruiting));
+        renderRankings(Boolean(data.maskedRecruiting), Boolean(data.detailsPrivate));
       } catch (err) {
         tbody.innerHTML = '';
         showBanner('globalAlert', err.message, 'error');
@@ -4828,15 +5117,16 @@
       }
     }
 
-    function renderRankings(maskedFromServer = false) {
+    function renderRankings(maskedFromServer = false, detailsPrivateFromServer = false) {
       renderRankingsHeader();
       const tbody = $('#rankingsBody');
       tbody.innerHTML = '';
       const displayList = previewAsUser
         ? (cachedRankings || []).filter((e) => !e.is_hidden)
         : (cachedRankings || []);
-      const hideEntriesForViewer = !isMasterEffective() && (!rankingPublic || maskedFromServer);
-      renderClassAverageStrip(cachedClassAverages, hideEntriesForViewer);
+      const detailsPrivateForViewer = !isMasterEffective() && (rankingMembersOnly || detailsPrivateFromServer);
+      const hideEntriesForViewer = !isMasterEffective() && !detailsPrivateForViewer && (!rankingPublic || maskedFromServer);
+      renderClassAverageStrip(cachedClassAverages, hideEntriesForViewer || detailsPrivateForViewer);
       if (hideEntriesForViewer) {
         tbody.appendChild(
           el(
@@ -4849,6 +5139,57 @@
             })
           )
         );
+        return;
+      }
+      if (detailsPrivateForViewer) {
+        const uniqueMap = new Map();
+        for (const row of displayList) {
+          const uid = row?.user_id != null ? String(row.user_id) : String(row?.nickname || '');
+          if (!uniqueMap.has(uid)) {
+            uniqueMap.set(uid, { user_id: row.user_id, nickname: row.nickname, details_private: true });
+          }
+        }
+        const privateList = [...uniqueMap.values()].sort((a, b) =>
+          String(a.nickname || '').localeCompare(String(b.nickname || ''), 'ko')
+        );
+        if (!privateList.length) {
+          tbody.appendChild(
+            el('tr', {}, el('td', { colspan: '7', className: 'empty-state', text: '등록된 활성 단원이 없습니다.' }))
+          );
+          return;
+        }
+        const privateCell = () =>
+          el('td', { style: 'color:var(--muted);font-size:12px;', text: '🔒 비공개' });
+        const privateNumCell = () =>
+          el('td', { className: 'num-col', style: 'color:var(--muted);font-size:12px;', text: '🔒 비공개' });
+        privateList.forEach((e) => {
+          const nameCell = el('td', {}, el('span', { style: 'font-weight:700;', text: e.nickname || '-' }));
+          if (rankSort === 'invites') {
+            tbody.appendChild(
+              el('tr', {}, [
+                privateNumCell(),
+                nameCell,
+                privateNumCell(),
+                privateNumCell(),
+                privateNumCell(),
+                privateCell(),
+                privateCell(),
+              ])
+            );
+            return;
+          }
+          tbody.appendChild(
+            el('tr', {}, [
+              privateNumCell(),
+              nameCell,
+              privateCell(),
+              privateCell(),
+              privateNumCell(),
+              privateNumCell(),
+              privateCell(),
+            ])
+          );
+        });
         return;
       }
       if (!displayList.length) {
@@ -6535,6 +6876,9 @@
       `;
 
       const rankForCurrentUser = (entries, perChar = false) => {
+        if (!isMasterEffective() && (rankingMembersOnly || (entries || []).some((entry) => entry.details_private))) {
+          return null;
+        }
         const visible = (entries || []).filter((entry) => !entry.is_hidden);
         if (perChar && main) {
           const targetAcct = main.account_label || '계정1';
@@ -7003,7 +7347,9 @@
           apiFetch('/api/sessions?scope=all'),
         ]);
         rankingPublic = Boolean(usersData.rankingPublic);
+        rankingMembersOnly = Boolean(usersData.rankingMembersOnly);
         updateAdminRankingBtn();
+        renderAdminRankingPrivacy(rankingMembersOnly);
         renderAdminSyncInterval(Number(usersData.syncIntervalMin) || 30, Boolean(usersData.supabaseEnabled));
         renderAdminMaxAccounts(Number(usersData.maxAccountsPerUser) || 6);
         renderAdminSignupApproval(usersData.signupApprovalRequired !== false);
@@ -7931,6 +8277,61 @@
       });
     }
 
+    let currentRankingMembersOnly = false;
+
+    function renderAdminRankingPrivacy(membersOnly) {
+      currentRankingMembersOnly = Boolean(membersOnly);
+      rankingMembersOnly = currentRankingMembersOnly;
+      const bar = $('#adminRankingPrivacyBar');
+      if (bar) {
+        bar.querySelectorAll('button[data-ranking-members-only]').forEach((btn) => {
+          const val = btn.getAttribute('data-ranking-members-only') === 'true';
+          btn.classList.toggle('active', val === currentRankingMembersOnly);
+        });
+      }
+      const hint = $('#adminRankingPrivacyHint');
+      if (hint) {
+        hint.textContent = currentRankingMembersOnly
+          ? '🔒 현재 단원명만 공개 상태 · 일반 유저에게는 [서커스단원 현황 · 랭킹]에서 단원명만 보이며 나머지 정보는 비공개로 표시됩니다. (마스터는 정상 열람)'
+          : '🌐 현재 정상 공개 상태 · 일반 유저에게도 단원 현황 및 랭킹이 표시됩니다.';
+      }
+    }
+
+    const adminRankingPrivacyBar = $('#adminRankingPrivacyBar');
+    if (adminRankingPrivacyBar) {
+      adminRankingPrivacyBar.addEventListener('click', async (e) => {
+        const btn = e.target.closest('button[data-ranking-members-only]');
+        if (!btn) return;
+        const nextMembersOnly = btn.getAttribute('data-ranking-members-only') === 'true';
+        if (nextMembersOnly === currentRankingMembersOnly) return;
+        const buttons = adminRankingPrivacyBar.querySelectorAll('button[data-ranking-members-only]');
+        buttons.forEach((b) => { b.disabled = true; });
+        try {
+          const payload = nextMembersOnly
+            ? { rankingMembersOnly: true }
+            : { rankingMembersOnly: false, rankingPublic: true };
+          const res = await apiFetch('/api/admin/settings', {
+            method: 'POST',
+            body: JSON.stringify(payload),
+          });
+          rankingPublic = Boolean(res.rankingPublic);
+          const actual = Boolean(res.rankingMembersOnly);
+          renderAdminRankingPrivacy(actual);
+          showBanner(
+            'globalAlert',
+            actual
+              ? '🔒 서커스단원 현황 · 랭킹을 [단원명만 공개 · 나머지 비공개] 상태로 전환했습니다. (마스터에게는 계속 정상 표시됩니다)'
+              : '🌐 서커스단원 현황 · 랭킹을 정상 공개 상태로 전환했습니다.',
+            'success'
+          );
+        } catch (err) {
+          showBanner('globalAlert', err.message, 'error');
+        } finally {
+          buttons.forEach((b) => { b.disabled = false; });
+        }
+      });
+    }
+
     let currentSignupApprovalRequired = true;
 
     function renderAdminSignupApproval(required) {
@@ -8005,6 +8406,177 @@
     window.switchView = switchView;
     window.renderAssetOverview = renderAssetOverview;
     window.renderAssetMonthlyReport = renderAssetMonthlyReport;
+
+    // ──────── Mobile bottom nav & sheet wiring ────────
+    document.querySelectorAll('[data-mobile-view]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const targetView = btn.getAttribute('data-mobile-view');
+        if (targetView) {
+          switchView(targetView);
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+      });
+    });
+
+    $('#mobileMoreBtn')?.addEventListener('click', () => {
+      const sheet = $('#mobileMoreSheet');
+      if (!sheet) return;
+      const open = sheet.classList.contains('hidden');
+      sheet.classList.toggle('hidden', !open);
+      $('#mobileMoreBtn')?.setAttribute('aria-expanded', open ? 'true' : 'false');
+    });
+    $('#mobileMoreCloseBtn')?.addEventListener('click', closeMobileMoreSheet);
+    $('#mobileMoreSheet')?.addEventListener('click', (e) => {
+      if (e.target === e.currentTarget) closeMobileMoreSheet();
+    });
+
+    // ──────── Offline status & PWA install lifecycle ────────
+    function updateOfflineBanner() {
+      const banner = $('#offlineStatusBanner');
+      if (!banner) return;
+      const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+      banner.classList.toggle('hidden', !offline);
+    }
+    window.addEventListener('online', updateOfflineBanner);
+    window.addEventListener('offline', updateOfflineBanner);
+    updateOfflineBanner();
+
+    let deferredInstallPrompt = null;
+
+    function isStandaloneMode() {
+      try {
+        return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+      } catch {
+        return false;
+      }
+    }
+
+    function isIosDevice() {
+      try {
+        const ua = navigator.userAgent || '';
+        return /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+      } catch {
+        return false;
+      }
+    }
+
+    function updatePwaInstallUi() {
+      const badge = $('#pwaStatusBadge');
+      const statusText = $('#pwaInstallStatusText');
+      const installBtn = $('#pwaInstallBtn');
+      const iosBox = $('#pwaIosGuideBox');
+      const genericBox = $('#pwaGenericGuideBox');
+      const sheetPwaBtn = $('#mobileSheetPwaBtn');
+      if (!statusText || !installBtn) return;
+
+      if (isStandaloneMode()) {
+        if (badge) {
+          badge.textContent = '설치 완료';
+          badge.className = 'status-text-active';
+        }
+        statusText.className = 'notice-banner success';
+        statusText.textContent = '✅ 현재 모바일 앱(홈 화면 실행) 모드로 사용 중입니다.';
+        installBtn.classList.add('hidden');
+        iosBox?.classList.add('hidden');
+        genericBox?.classList.add('hidden');
+        sheetPwaBtn?.classList.add('hidden');
+        return;
+      }
+
+      sheetPwaBtn?.classList.remove('hidden');
+      installBtn.classList.remove('hidden');
+
+      if (deferredInstallPrompt) {
+        if (badge) {
+          badge.textContent = '원클릭 설치 가능';
+          badge.className = 'status-text-active';
+        }
+        statusText.className = 'notice-banner success';
+        statusText.textContent = '지금 아래 버튼을 누르면 바로 홈 화면에 앱으로 설치할 수 있습니다.';
+        installBtn.textContent = '📲 홈 화면에 앱 설치하기';
+        iosBox?.classList.add('hidden');
+        genericBox?.classList.add('hidden');
+      } else if (isIosDevice()) {
+        if (badge) {
+          badge.textContent = 'Safari 안내';
+          badge.className = 'status-text-pending';
+        }
+        statusText.className = 'notice-banner info';
+        statusText.textContent = '아이폰·아이패드 Safari는 아래 3단계 안내대로 홈 화면에 추가할 수 있습니다.';
+        installBtn.textContent = '🍎 아이폰 홈 화면 추가 안내';
+        iosBox?.classList.remove('hidden');
+        genericBox?.classList.add('hidden');
+      } else {
+        if (badge) {
+          badge.textContent = '브라우저 설치 지원';
+          badge.className = 'status-text-pending';
+        }
+        statusText.className = 'notice-banner info';
+        statusText.textContent = '안드로이드 Chrome·삼성 인터넷·PC Chrome에서 [앱 설치] 또는 [홈 화면에 추가]로 설치할 수 있습니다.';
+        installBtn.textContent = '📲 앱 설치 방법 보기';
+        iosBox?.classList.add('hidden');
+      }
+    }
+
+    async function triggerPwaInstall() {
+      if (isStandaloneMode()) {
+        updatePwaInstallUi();
+        return;
+      }
+      if (deferredInstallPrompt) {
+        try {
+          deferredInstallPrompt.prompt();
+          const choice = await deferredInstallPrompt.userChoice;
+          deferredInstallPrompt = null;
+          if (choice && choice.outcome === 'accepted') {
+            showBanner('globalAlert', '📲 홈 화면에 서커스단 앱 설치를 시작했습니다.', 'success');
+          }
+        } catch {}
+        updatePwaInstallUi();
+        return;
+      }
+      if (isIosDevice()) {
+        $('#pwaIosGuideBox')?.classList.remove('hidden');
+        $('#pwaIosGuideBox')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      } else {
+        $('#pwaGenericGuideBox')?.classList.toggle('hidden');
+      }
+    }
+
+    $('#pwaInstallBtn')?.addEventListener('click', triggerPwaInstall);
+    $('#mobileSheetPwaBtn')?.addEventListener('click', () => {
+      closeMobileMoreSheet();
+      if (deferredInstallPrompt) {
+        triggerPwaInstall();
+        return;
+      }
+      switchView('mypage');
+      setTimeout(() => {
+        const panel = $('#mypagePwaPanel');
+        if (panel) panel.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        updatePwaInstallUi();
+      }, 120);
+    });
+
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+      updatePwaInstallUi();
+    });
+    window.addEventListener('appinstalled', () => {
+      deferredInstallPrompt = null;
+      updatePwaInstallUi();
+      showBanner('globalAlert', '✅ 서커스단 앱이 홈 화면에 설치되었습니다.', 'success');
+    });
+    updatePwaInstallUi();
+
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('/sw.js').then((reg) => {
+          reg.update?.().catch(() => {});
+        }).catch(() => {});
+      });
+    }
 
     initApp();
   </script>

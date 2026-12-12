@@ -1423,6 +1423,15 @@ async function getSignupApprovalRequired(db) {
   }
 }
 
+async function getRankingMembersOnly(db) {
+  try {
+    const raw = await getMetaFlag(db, 'ranking_members_only', '0');
+    return raw === '1';
+  } catch {
+    return false;
+  }
+}
+
 function isAccountLabelAllowed(label, maxAccounts) {
   const raw = String(label || '').trim();
   if (!raw || raw === '공용') return true;
@@ -1763,6 +1772,7 @@ export function createApiRouter() {
     const hasMaster = Boolean(masterRow);
     const authInfo = await getSessionUser(c);
     const rankingPublic = (await getMetaFlag(db, 'ranking_public', '0')) === '1';
+    const rankingMembersOnly = await getRankingMembersOnly(db);
     const syncIntervalMin = await getSyncIntervalMin(db);
     const signupApprovalRequired = await getSignupApprovalRequired(db);
 
@@ -1773,6 +1783,7 @@ export function createApiRouter() {
       authenticated: Boolean(authInfo),
       user: authInfo ? sanitizeUser(authInfo.user) : null,
       rankingPublic,
+      rankingMembersOnly,
       syncIntervalMin,
       signupApprovalRequired,
       canViewRankings: Boolean(authInfo),
@@ -2263,6 +2274,7 @@ export function createApiRouter() {
     await recordUserAccessIp(db, user, clientIp, { updateLoginAt: true });
 
     const rankingPublic = (await getMetaFlag(db, 'ranking_public', '0')) === '1';
+    const rankingMembersOnly = await getRankingMembersOnly(db);
     setSessionCookie(c, rawToken, SESSION_TTL_DAYS * 86400);
 
     return c.json({
@@ -2271,6 +2283,7 @@ export function createApiRouter() {
       user: sanitizeUser({ ...user, last_login_at: now }),
       envMasterManaged: Boolean(String(env?.MASTER_PASSWORD || '').trim()),
       rankingPublic,
+      rankingMembersOnly,
       canViewRankings: true,
       todayKstDate: kstDateStr(0),
     });
@@ -5412,13 +5425,16 @@ export function createApiRouter() {
     const isMaster = user.role === 'master';
     await cleanupExpiredData(db, false, c.get('env'));
     const rankingPublic = (await getMetaFlag(db, 'ranking_public', '0')) === '1';
+    const rankingMembersOnly = await getRankingMembersOnly(db);
     const sortBy = String(c.req.query('sort') || 'level');
     const isGoldenGoblinSort = sortBy === 'golden_goblin';
 
-    if (!isMaster && !rankingPublic) {
+    if (!isMaster && !rankingPublic && !rankingMembersOnly) {
       return c.json({
         rankingPublic: false,
+        rankingMembersOnly: false,
         maskedRecruiting: true,
+        detailsPrivate: false,
         sortBy,
         isMaster: false,
         entries: [],
@@ -5434,6 +5450,96 @@ export function createApiRouter() {
          ORDER BY u.points DESC, u.id ASC`
       )
       .all();
+
+    if (!isMaster && rankingMembersOnly) {
+      const privateEntries = (userRows || [])
+        .map((u) => ({
+          id: null,
+          user_id: u.id,
+          nickname: u.nickname,
+          username: null,
+          role: null,
+          fun_level: null,
+          points: null,
+          helmet_level: null,
+          active_days_count: null,
+          completed_invites: null,
+          invite_points: null,
+          character_count: null,
+          character_id: '',
+          character_name: null,
+          character_name_masked: false,
+          account_label: null,
+          server_name: null,
+          guild_name: '',
+          party_name: '',
+          gender_name: '',
+          level: null,
+          exp_total: null,
+          exp_percent: null,
+          inven_adena: null,
+          warehouse_adena: null,
+          total_adena: null,
+          adena_distribution: null,
+          equip_enhance_sum: null,
+          equip_snapshot: '',
+          item_breakdown: [],
+          equip_item_count: null,
+          wallet_score: null,
+          wallet_event_count: null,
+          wallet_surge_adena: null,
+          golden_goblin_score: null,
+          today_exp_gain: null,
+          today_surge_exp_score: null,
+          today_surge_adena_score: null,
+          today_surge_score: null,
+          character_class: '',
+          character_created_at: '',
+          is_online: null,
+          login_time: '',
+          logout_time: '',
+          now_hp: null,
+          max_hp: null,
+          now_mp: null,
+          max_mp: null,
+          ac: null,
+          mr: null,
+          pk_count: null,
+          lawful: null,
+          align: '',
+          align_point: null,
+          weight: null,
+          stat_str: null,
+          stat_dex: null,
+          stat_int: null,
+          stat_con: null,
+          stat_wis: null,
+          stat_cha: null,
+          hunt_location: null,
+          current_location: '',
+          exp_per_hour: null,
+          today_exp_percent: null,
+          today_adena_gain: null,
+          monitor_state: null,
+          highlight_items: null,
+          is_hidden: 0,
+          updated_at: null,
+          details_private: true,
+        }))
+        .sort((a, b) => String(a.nickname || '').localeCompare(String(b.nickname || ''), 'ko'));
+
+      return c.json({
+        rankingPublic,
+        rankingMembersOnly: true,
+        maskedRecruiting: false,
+        detailsPrivate: true,
+        sortBy,
+        isMaster: false,
+        maxRankingEntriesPerUser: RANKING_MAX_ENTRIES_PER_USER,
+        entries: privateEntries,
+        class_averages: [],
+      });
+    }
 
     const hiddenUserIds = new Set();
     if (!isMaster) {
@@ -5855,7 +5961,9 @@ export function createApiRouter() {
 
     return c.json({
       rankingPublic,
+      rankingMembersOnly,
       maskedRecruiting: false,
+      detailsPrivate: false,
       sortBy,
       isMaster,
       maxRankingEntriesPerUser: RANKING_MAX_ENTRIES_PER_USER,
@@ -5869,6 +5977,7 @@ export function createApiRouter() {
     const db = c.get('db');
     await cleanupExpiredData(db, false, c.get('env'));
     const rankingPublic = (await getMetaFlag(db, 'ranking_public', '0')) === '1';
+    const rankingMembersOnly = await getRankingMembersOnly(db);
     const syncIntervalMin = await getSyncIntervalMin(db);
     const maxAccountsPerUser = await getMaxAccountsPerUser(db);
     const signupApprovalRequired = await getSignupApprovalRequired(db);
@@ -5934,7 +6043,7 @@ export function createApiRouter() {
       };
     });
 
-    return c.json({ rankingPublic, syncIntervalMin, maxAccountsPerUser, signupApprovalRequired, supabaseEnabled, users });
+    return c.json({ rankingPublic, rankingMembersOnly, syncIntervalMin, maxAccountsPerUser, signupApprovalRequired, supabaseEnabled, users });
   });
 
   api.post('/admin/settings', requireAuth, requireMaster, async (c) => {
@@ -5945,6 +6054,14 @@ export function createApiRouter() {
       const flag = body.rankingPublic ? '1' : '0';
       await db
         .prepare("INSERT INTO meta(key, value) VALUES('ranking_public', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+        .bind(flag)
+        .run();
+    }
+
+    if (typeof body.rankingMembersOnly === 'boolean') {
+      const flag = body.rankingMembersOnly ? '1' : '0';
+      await db
+        .prepare("INSERT INTO meta(key, value) VALUES('ranking_members_only', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
         .bind(flag)
         .run();
     }
@@ -5980,10 +6097,11 @@ export function createApiRouter() {
     }
 
     const rankingPublic = (await getMetaFlag(db, 'ranking_public', '0')) === '1';
+    const rankingMembersOnly = await getRankingMembersOnly(db);
     const syncIntervalMin = await getSyncIntervalMin(db);
     const maxAccountsPerUser = await getMaxAccountsPerUser(db);
     const signupApprovalRequired = await getSignupApprovalRequired(db);
-    return c.json({ ok: true, rankingPublic, syncIntervalMin, maxAccountsPerUser, signupApprovalRequired });
+    return c.json({ ok: true, rankingPublic, rankingMembersOnly, syncIntervalMin, maxAccountsPerUser, signupApprovalRequired });
   });
 
   api.post('/admin/users/:id/decision', requireAuth, requireMaster, async (c) => {
@@ -7481,6 +7599,7 @@ export function createApiRouter() {
     const user = c.get('user');
     const isMaster = user.role === 'master';
     const rankingPublic = (await getMetaFlag(db, 'ranking_public', '0')) === '1';
+    const rankingMembersOnly = await getRankingMembersOnly(db);
 
     const idsRaw = String(c.req.query('ids') || '').trim();
     const ids = idsRaw
@@ -7514,6 +7633,7 @@ export function createApiRouter() {
     const filteredRows = (results || []).filter((r) => {
       if (isMaster) return true;
       if (r.user_id === user.id) return true;
+      if (rankingMembersOnly) return false;
       return rankingPublic && !r.is_hidden;
     });
     const allCompareGuildChars = new Set();
@@ -7665,13 +7785,50 @@ export function createApiRouter() {
     const user = c.get('user');
     const isMaster = user.role === 'master';
     const rankingPublic = (await getMetaFlag(db, 'ranking_public', '0')) === '1';
+    const rankingMembersOnly = await getRankingMembersOnly(db);
 
-    if (!isMaster && !rankingPublic) {
+    if (!isMaster && !rankingPublic && !rankingMembersOnly) {
       return c.json({
         rankingPublic: false,
+        rankingMembersOnly: false,
         maskedRecruiting: true,
+        detailsPrivate: false,
         entries: [],
         note: '랭킹이 비공개 상태입니다.',
+      });
+    }
+
+    if (!isMaster && rankingMembersOnly) {
+      const { results: activeUsers } = await db
+        .prepare("SELECT id AS user_id, nickname FROM users WHERE status = 'active' ORDER BY id ASC")
+        .all();
+      const privateEntries = (activeUsers || [])
+        .map((r) => ({
+          user_id: r.user_id,
+          nickname: r.nickname,
+          username: null,
+          role: null,
+          fun_level: null,
+          points: null,
+          character_name: '',
+          character_name_masked: false,
+          account_label: '',
+          server_name: '',
+          level: null,
+          equip_enhance_sum: null,
+          score: null,
+          details: null,
+          updated_at: null,
+          details_private: true,
+        }))
+        .sort((a, b) => String(a.nickname || '').localeCompare(String(b.nickname || ''), 'ko'));
+      return c.json({
+        rankingPublic,
+        rankingMembersOnly: true,
+        maskedRecruiting: false,
+        detailsPrivate: true,
+        entries: privateEntries.slice(0, 100),
+        note: '단원명 외 모든 정보가 비공개 상태입니다.',
       });
     }
 
@@ -7720,7 +7877,9 @@ export function createApiRouter() {
 
     return c.json({
       rankingPublic,
+      rankingMembersOnly,
       maskedRecruiting: false,
+      detailsPrivate: false,
       entries: entries.slice(0, 100),
       note: '스왑 장비(+4 이상 인벤 보유)를 제외한 착용 장비 강화합 × 2 기준 황금고블린 랭킹입니다.',
     });

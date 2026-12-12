@@ -1154,7 +1154,7 @@
             <div style="font-size:11px;color:var(--muted)">일별 요약에서 날짜를 클릭하면 아래 1시간 캔들·변동 기록·타임라인·사냥 구간이 함께 연동됩니다.</div>
           </div>
           ${renderDailySummaryStrip(charDaily, _dailySpan, _selectedDay)}
-          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px">
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:12px">
             ${xpCardHtml}
             ${adenaCardHtml}
           </div>
@@ -1174,7 +1174,7 @@
       });
 
       html += `
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px">
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:12px">
           <div style="background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:12px">
             <div style="font-size:13px;font-weight:700;margin-bottom:8px">🎒 최근 사냥 아이템 증감 (득템 vs 소모)</div>
             ${changes.length ? `
@@ -1705,6 +1705,11 @@
         .p2-vs-badge-col { padding:2px 0; }
         .p2-vs-badge { width:40px; height:40px; font-size:13px; }
       }
+      @media (max-width: 520px) {
+        .p2-vs-stats6 { grid-template-columns:repeat(3,minmax(0,1fr)); }
+        .p2-vs-equip-list { grid-template-columns:repeat(2,minmax(0,1fr)); }
+        .p2-vs-card { padding:12px; }
+      }
     `;
     document.head.appendChild(st);
   }
@@ -1921,7 +1926,7 @@
       const curUid = authH.currentUserId?.();
       const myList = (myRes.records || []).filter((r) => r && r.character_name);
       const rankEntries = (rankRes.entries || []).filter((e) => {
-        if (!e || !e.character_name) return false;
+        if (!e || !e.character_name || e.details_private) return false;
         if ((!isMasterEff || isPreview) && Number(e.is_hidden) === 1) return false;
         return true;
       });
