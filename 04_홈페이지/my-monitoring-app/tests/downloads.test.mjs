@@ -274,6 +274,30 @@ test('회원 전용 다운 탭 API: R2 Setup.exe 자동 감지, 인증 프록시
   assert.equal(downAfterBump.data.standard.installer.version, '1.0.1');
   assert.equal(downAfterBump.data.standard.installer.file_name, 'CircusStandard_Setup_v1.0.1.exe');
 
+  // 8) 안드로이드 보급형 APK(CircusStandard_Mobile_v1.0.0.apk)도 회원 전용 다운로드로 노출되며 .zip 자동 업데이트에는 섞이지 않음
+  store.set('CircusStandard_Mobile_v1.0.0.apk', Buffer.from('PK-ANDROID-APK-PAYLOAD'));
+  const downWithApk = await reqJson(app, 'GET', '/api/downloads', {
+    ip: '203.0.113.20',
+    headers: { Authorization: `Bearer ${userToken}` },
+  });
+  assert.equal(downWithApk.status, 200);
+  assert.equal(downWithApk.data.standard.android.file_name, 'CircusStandard_Mobile_v1.0.0.apk');
+  assert.equal(downWithApk.data.standard.android.version, '1.0.0');
+
+  const apkResp = await app.request(downWithApk.data.standard.android.download_url, {
+    headers: { 'cf-connecting-ip': '203.0.113.20', Authorization: `Bearer ${userToken}` },
+  });
+  assert.equal(apkResp.status, 200);
+  assert.equal(apkResp.headers.get('content-type'), 'application/vnd.android.package-archive');
+  assert.equal(await apkResp.text(), 'PK-ANDROID-APK-PAYLOAD');
+
+  const updStillNoZip = await reqJson(app, 'GET', '/api/updates/latest?product=standard', {
+    ip: '203.0.113.20',
+    headers: { Authorization: `Bearer ${userToken}` },
+  });
+  assert.equal(updStillNoZip.status, 200);
+  assert.equal(updStillNoZip.data.hasRelease, false);
+
   sqlite.close();
 });
 

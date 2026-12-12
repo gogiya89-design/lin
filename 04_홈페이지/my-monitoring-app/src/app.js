@@ -273,7 +273,7 @@ function normalizeReleaseVersion(raw) {
 function sanitizeReleaseFileName(raw, product, version) {
   const base = String(raw || '').split(/[\\/]/).pop() || '';
   const cleaned = base.replace(/[^A-Za-z0-9._-]/g, '_').replace(/^\.+/, '');
-  if (cleaned && /\.(zip|exe)$/i.test(cleaned)) return cleaned.slice(0, 120);
+  if (cleaned && /\.(zip|exe|apk)$/i.test(cleaned)) return cleaned.slice(0, 120);
   const label = product === 'advanced' ? 'LinMonitor_v9' : 'CircusStandard';
   return `${label}_v${version}.zip`;
 }
@@ -281,9 +281,9 @@ function sanitizeReleaseFileName(raw, product, version) {
 function isSafeR2ReleaseKey(key, product = '') {
   const s = String(key || '').trim();
   if (!s || s.startsWith('/') || s.includes('..') || s.includes('\\') || s.length > 220) return false;
-  if (!/^[A-Za-z0-9._/-]+\.(zip|exe)$/i.test(s)) return false;
+  if (!/^[A-Za-z0-9._/-]+\.(zip|exe|apk)$/i.test(s)) return false;
   if (s.startsWith('releases/')) {
-    return product ? new RegExp(`^releases/${product}/[A-Za-z0-9._/-]+\\.(zip|exe)$`, 'i').test(s) : true;
+    return product ? new RegExp(`^releases/${product}/[A-Za-z0-9._/-]+\\.(zip|exe|apk)$`, 'i').test(s) : true;
   }
   return /^(CircusStandard|LinMonitor)/i.test(s);
 }
@@ -291,7 +291,14 @@ function isSafeR2ReleaseKey(key, product = '') {
 function isSafeR2DownloadKey(key) {
   const s = String(key || '').trim();
   if (!s || s.startsWith('/') || s.includes('..') || s.includes('\\') || s.length > 220) return false;
-  return /^(?:releases\/(?:standard|advanced)\/)?(?:CircusStandard|LinMonitor)[A-Za-z0-9._/-]*\.(?:exe|zip)$/i.test(s);
+  return /^(?:releases\/(?:standard|advanced)\/)?(?:CircusStandard|LinMonitor)[A-Za-z0-9._/-]*\.(?:exe|zip|apk)$/i.test(s);
+}
+
+function releaseContentType(fileName) {
+  const low = String(fileName || '').toLowerCase();
+  if (low.endsWith('.apk')) return 'application/vnd.android.package-archive';
+  if (low.endsWith('.exe')) return 'application/octet-stream';
+  return 'application/zip';
 }
 
 async function sha256HexBuffer(arrayBuffer) {
@@ -6651,6 +6658,7 @@ export function createApiRouter() {
       standard: {
         installer: pickLatest(pickDbItem('standard', '.exe'), findR2Best(/^CircusStandard_Setup/i, '.exe')),
         archive: pickLatest(pickDbItem('standard', '.zip'), findR2Best(/^CircusStandard(?!_Setup)/i, '.zip')),
+        android: pickLatest(pickDbItem('standard', '.apk'), findR2Best(/^CircusStandard_Mobile/i, '.apk')),
       },
       advanced: {
         installer: pickLatest(pickDbItem('advanced', '.exe'), findR2Best(/^LinMonitor.*Setup/i, '.exe')),
@@ -6677,9 +6685,7 @@ export function createApiRouter() {
     }
     const baseName = String(key).split('/').pop() || 'download.exe';
     const safeName = baseName.replace(/[^A-Za-z0-9._-]/g, '_');
-    const contentType = safeName.toLowerCase().endsWith('.exe')
-      ? 'application/octet-stream'
-      : 'application/zip';
+    const contentType = releaseContentType(safeName);
     const headers = new Headers();
     headers.set('Content-Type', contentType);
     headers.set('Content-Disposition', `attachment; filename="${safeName}"`);
@@ -6726,9 +6732,7 @@ export function createApiRouter() {
       return c.json({ error: 'R2 저장소에서 배포 파일을 찾을 수 없습니다.' }, 404);
     }
     const safeName = sanitizeReleaseFileName(row.file_name, row.product, row.version);
-    const contentType = safeName.toLowerCase().endsWith('.exe')
-      ? 'application/octet-stream'
-      : 'application/zip';
+    const contentType = releaseContentType(safeName);
     const headers = new Headers();
     headers.set('Content-Type', contentType);
     headers.set('Content-Disposition', `attachment; filename="${safeName}"`);
@@ -6763,7 +6767,7 @@ export function createApiRouter() {
     }
     const listed = await bucket.list({ limit: 100 });
     const objects = (listed?.objects || [])
-      .filter((o) => /\.(exe|zip)$/i.test(String(o.key || '')))
+      .filter((o) => /\.(exe|zip|apk)$/i.test(String(o.key || '')))
       .map((o) => ({
         key: o.key,
         size: Number(o.size || 0),
@@ -6807,7 +6811,7 @@ export function createApiRouter() {
 
       const file = form.get('file');
       if (!file || typeof file.arrayBuffer !== 'function') {
-        return c.json({ error: '배포 파일(.zip 또는 .exe)을 선택해 주세요.' }, 400);
+        return c.json({ error: '배포 파일(.zip, .exe 또는 .apk)을 선택해 주세요.' }, 400);
       }
       if (!VALID_RELEASE_PRODUCTS.has(product)) {
         return c.json({ error: '제품은 standard(보급형) 또는 advanced(고급형)만 가능합니다.' }, 400);
@@ -6828,7 +6832,7 @@ export function createApiRouter() {
       r2Key = `releases/${product}/v${version}/${Date.now()}_${fileName}`;
       await bucket.put(r2Key, buf, {
         httpMetadata: {
-          contentType: fileName.toLowerCase().endsWith('.exe') ? 'application/octet-stream' : 'application/zip',
+          contentType: releaseContentType(fileName),
         },
         customMetadata: { product, version, sha256 },
       });
@@ -6851,7 +6855,7 @@ export function createApiRouter() {
         return c.json({ error: '버전은 1.0.0 형식으로 입력해 주세요.' }, 400);
       }
       if (!isSafeR2ReleaseKey(r2Key, product)) {
-        return c.json({ error: 'R2 키는 CircusStandard_..., LinMonitor_... 또는 releases/product/...(.zip/.exe) 형식이어야 합니다.' }, 400);
+        return c.json({ error: 'R2 키는 CircusStandard_..., LinMonitor_... 또는 releases/product/...(.zip/.exe/.apk) 형식이어야 합니다.' }, 400);
       }
       const isZipUpdate = r2Key.toLowerCase().endsWith('.zip');
       if (isZipUpdate && !/^[a-f0-9]{64}$/.test(sha256)) {

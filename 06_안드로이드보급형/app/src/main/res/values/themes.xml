@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.CircusStandardMobile" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">@color/circus_accent</item>
+        <item name="colorOnPrimary">@color/circus_bg</item>
+        <item name="android:windowBackground">@color/circus_bg</item>
+        <item name="android:statusBarColor">@color/circus_bg</item>
+        <item name="android:navigationBarColor">@color/circus_bg</item>
+    </style>
+</resources>

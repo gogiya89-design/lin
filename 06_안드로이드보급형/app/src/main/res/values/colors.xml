@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="circus_bg">#0B111A</color>
+    <color name="circus_surface">#121B27</color>
+    <color name="circus_surface_alt">#182334</color>
+    <color name="circus_border">#2B3A4E</color>
+    <color name="circus_text">#F1F5F9</color>
+    <color name="circus_muted">#94A3B8</color>
+    <color name="circus_accent">#D97706</color>
+    <color name="circus_accent_light">#FBBF24</color>
+    <color name="circus_green">#4ADE80</color>
+    <color name="circus_red">#F87171</color>
+</resources>

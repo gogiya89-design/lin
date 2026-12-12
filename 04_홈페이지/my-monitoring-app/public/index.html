@@ -1841,8 +1841,8 @@
               </div>
             </div>
             <div id="relFileModeWrap" class="field">
-              <label for="relFileInput">업데이트/설치 파일 (.zip 또는 .exe)</label>
-              <input id="relFileInput" class="input" type="file" accept=".zip,.exe" />
+              <label for="relFileInput">업데이트/설치 파일 (.zip, .exe 또는 .apk)</label>
+              <input id="relFileInput" class="input" type="file" accept=".zip,.exe,.apk" />
             </div>
             <div id="relR2KeyModeWrap" class="hidden">
               <div class="split-grid">
@@ -7751,11 +7751,11 @@
           const head = el('div', {}, [
             el('div', { style: 'display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;' }, [
               el('h4', { style: 'margin:0; font-size:16px;', text: title }),
-              itemSet?.installer || itemSet?.archive
+              itemSet?.installer || itemSet?.archive || itemSet?.android
                 ? el('span', {
                     className: 'mono',
                     style: 'font-size:12px; padding:2px 8px; border-radius:999px; border:1px solid var(--line);',
-                    text: `v${(itemSet.installer || itemSet.archive).version}`,
+                    text: `v${(itemSet.installer || itemSet.archive || itemSet.android).version}`,
                   })
                 : el('span', { style: 'font-size:12px; color:var(--muted);', text: '준비중' }),
             ]),
@@ -7802,6 +7802,20 @@
                 className: 'btn btn-secondary btn-sm',
                 style: 'text-align:center; text-decoration:none;',
                 text: `수동/무설치 ZIP 받기 (v${arc.version}${arcSize ? ` · ${arcSize}` : ''})`,
+              })
+            );
+          }
+
+          if (itemSet?.android) {
+            const apk = itemSet.android;
+            const apkSize = fmtSize(apk.file_size);
+            body.appendChild(
+              el('a', {
+                href: apk.download_url,
+                download: apk.file_name || 'CircusStandard_Mobile.apk',
+                className: 'btn btn-secondary btn-sm',
+                style: 'text-align:center; text-decoration:none;',
+                text: `📲 안드로이드 보급형 APK 받기 (v${apk.version}${apkSize ? ` · ${apkSize}` : ''})`,
               })
             );
           }
