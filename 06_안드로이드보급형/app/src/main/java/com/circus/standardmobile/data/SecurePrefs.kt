@@ -120,6 +120,13 @@ class SecurePrefs(context: Context) {
         prefs.edit().putString(KEY_LAST_RUN_MSG, msg).apply()
     }
 
+    fun getLastLog(index: Int = activeAccountIndex): String =
+        prefs.getString("acc_log_${index.coerceIn(1, MAX_ACCOUNTS)}", "") ?: ""
+
+    fun setLastLog(index: Int, log: String) {
+        prefs.edit().putString("acc_log_${index.coerceIn(1, MAX_ACCOUNTS)}", log).apply()
+    }
+
     companion object {
         const val DEFAULT_SERVER_URL = "https://lin.pierrot.workers.dev"
         const val MAX_ACCOUNTS = 6

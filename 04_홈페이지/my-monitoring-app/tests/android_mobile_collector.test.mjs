@@ -78,4 +78,24 @@ test('PlayNcWebCollector, PlayNcParser, HomepageIngestClient 보안·수집 규�
   assert.match(ingest, /startsWith\("https:\/\/"\)/);
   assert.match(ingest, /Authorization", "Bearer \$token"/);
   assert.match(ingest, /X-Device-Hwid/);
+
+  const securePrefs = fs.readFileSync(
+    path.join(ANDROID_ROOT, 'app', 'src', 'main', 'java', 'com', 'circus', 'standardmobile', 'data', 'SecurePrefs.kt'),
+    'utf8'
+  );
+  const autoService = fs.readFileSync(
+    path.join(ANDROID_ROOT, 'app', 'src', 'main', 'java', 'com', 'circus', 'standardmobile', 'service', 'AutoCollectService.kt'),
+    'utf8'
+  );
+  const mainActivity = fs.readFileSync(
+    path.join(ANDROID_ROOT, 'app', 'src', 'main', 'java', 'com', 'circus', 'standardmobile', 'ui', 'MainActivity.kt'),
+    'utf8'
+  );
+
+  assert.match(securePrefs, /fun getLastLog\(/);
+  assert.match(securePrefs, /fun setLastLog\(/);
+  assert.match(autoService, /prefs\.setLastLog\(/);
+  assert.match(autoService, /자동 전송 완료/);
+  assert.match(mainActivity, /prefs\.getLastLog\(/);
+  assert.match(mainActivity, /prefs\.setLastLog\(/);
 });

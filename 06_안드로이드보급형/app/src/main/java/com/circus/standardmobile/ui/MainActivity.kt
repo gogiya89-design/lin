@@ -226,6 +226,7 @@ class MainActivity : AppCompatActivity() {
                 AccountCookieStore.clearAccountSession(prefs, idx)
                 prefs.setLastStatus(idx, "로그아웃됨 (PlayNC 로그인 필요)")
                 prefs.setLastCharacterName(idx, "")
+                prefs.setLastLog(idx, "")
                 ensureCollectorForAccount(idx)
                 renderUiState()
                 Toast.makeText(this@MainActivity, "${prefs.accountLabel(idx)} 세션이 초기화되었습니다.", Toast.LENGTH_SHORT).show()
@@ -381,28 +382,36 @@ class MainActivity : AppCompatActivity() {
                             val adenaText = res.totalAdena?.let {
                                 NumberFormat.getNumberInstance(Locale.KOREA).format(it) + " 아데나"
                             } ?: "-"
+                            val logMsg = "✅ [$label] 전송 완료 ($stamp)\n" +
+                                "• 캐릭터: ${res.characterName} (${res.serverName} · Lv.${res.level ?: "-"})\n" +
+                                "• 아데나: $adenaText · 장비 ${res.equipCount} / 인벤 ${res.invCount} / 창고 ${res.whCount} / 부캐 ${res.subCount}"
                             prefs.setLastCharacterName(idx, res.characterName)
                             prefs.setLastSyncTime(idx, stamp)
                             prefs.setLastStatus(idx, "수집 정상 · ${res.characterName} (Lv.${res.level ?: "-"}) · $stamp")
-                            binding.tvRunLog.text = "✅ [$label] 전송 완료 ($stamp)\n" +
-                                "• 캐릭터: ${res.characterName} (${res.serverName} · Lv.${res.level ?: "-"})\n" +
-                                "• 아데나: $adenaText · 장비 ${res.equipCount} / 인벤 ${res.invCount} / 창고 ${res.whCount} / 부캐 ${res.subCount}"
+                            prefs.setLastLog(idx, logMsg)
+                            binding.tvRunLog.text = logMsg
                             if (ingest.syncIntervalMin != null) {
                                 buildIntervalButtons()
                             }
                         } else {
+                            val errMsg = "❌ [$label] 전송 실패: ${ingest.message}"
                             prefs.setLastStatus(idx, "전송 오류: ${ingest.message}")
-                            binding.tvRunLog.text = "❌ 전송 실패: ${ingest.message}"
+                            prefs.setLastLog(idx, errMsg)
+                            binding.tvRunLog.text = errMsg
                         }
                     }
                     is CollectResult.LoginRequired -> {
+                        val warnMsg = "⚠️ [$label] ${res.reason}"
                         prefs.setLastStatus(idx, "PlayNC 로그인 필요")
-                        binding.tvRunLog.text = "⚠️ ${res.reason}"
+                        prefs.setLastLog(idx, warnMsg)
+                        binding.tvRunLog.text = warnMsg
                         openPlayNcLoginForActiveAccount()
                     }
                     is CollectResult.Error -> {
+                        val errMsg = "❌ [$label] 수집 오류: ${res.message}"
                         prefs.setLastStatus(idx, "수집 오류: ${res.message}")
-                        binding.tvRunLog.text = "❌ 수집 오류: ${res.message}"
+                        prefs.setLastLog(idx, errMsg)
+                        binding.tvRunLog.text = errMsg
                     }
                 }
             } finally {
@@ -444,9 +453,14 @@ class MainActivity : AppCompatActivity() {
         if (lastRun.isNotBlank() && !collecting) {
             binding.tvHeaderSub.text = lastRun
         }
+        if (!collecting) {
+            val savedLog = prefs.getLastLog(idx)
+            binding.tvRunLog.text = if (savedLog.isNotBlank()) savedLog else DEFAULT_RUN_LOG
+        }
     }
 
     companion object {
         const val EXTRA_OPEN_LOGIN = "extra_open_login"
+        private const val DEFAULT_RUN_LOG = "PlayNC 로그인 후 [지금 수집 · 전송]을 누르면 즉시 1회 수집되어 홈페이지에 반영됩니다."
     }
 }

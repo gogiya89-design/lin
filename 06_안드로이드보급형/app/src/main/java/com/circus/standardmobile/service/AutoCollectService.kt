@@ -21,8 +21,10 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.text.NumberFormat
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 class AutoCollectService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -76,6 +78,7 @@ class AutoCollectService : Service() {
         }
         if (linkedIndices.isEmpty()) {
             prefs.setLastRunMessage("저장된 PlayNC 로그인이 없어 자동 수집을 건너뛰었습니다.")
+            sendBroadcast(Intent(ACTION_STATUS_UPDATED).setPackage(packageName))
             return
         }
 
@@ -90,27 +93,44 @@ class AutoCollectService : Service() {
                 when (val res = c.collectAccountData(idx) {}) {
                     is CollectResult.Success -> {
                         val ingest = HomepageIngestClient.sendIngest(prefs, res.payload)
-                        val stamp = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"))
+                        val nowTime = LocalTime.now()
+                        val stamp = nowTime.format(DateTimeFormatter.ofPattern("HH:mm"))
+                        val stampSec = nowTime.format(DateTimeFormatter.ofPattern("HH:mm:ss"))
                         if (ingest.ok) {
                             syncedCount++
+                            val adenaText = res.totalAdena?.let {
+                                NumberFormat.getNumberInstance(Locale.KOREA).format(it) + " 아데나"
+                            } ?: "-"
                             prefs.setLastCharacterName(idx, res.characterName)
                             prefs.setLastSyncTime(idx, stamp)
                             prefs.setLastStatus(idx, "수집 정상 · ${res.characterName} Lv.${res.level ?: "-"} ($stamp)")
+                            prefs.setLastLog(
+                                idx,
+                                "✅ [$label] 자동 전송 완료 ($stampSec)\n" +
+                                    "• 캐릭터: ${res.characterName} (${res.serverName} · Lv.${res.level ?: "-"})\n" +
+                                    "• 아데나: $adenaText · 장비 ${res.equipCount} / 인벤 ${res.invCount} / 창고 ${res.whCount} / 부캐 ${res.subCount}"
+                            )
                         } else {
                             prefs.setLastStatus(idx, "전송 오류: ${ingest.message}")
+                            prefs.setLastLog(idx, "❌ [$label] 자동 전송 실패 ($stampSec): ${ingest.message}")
                         }
                     }
                     is CollectResult.LoginRequired -> {
+                        val stampSec = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss"))
                         prefs.setLastStatus(idx, "PlayNC 재로그인 필요")
+                        prefs.setLastLog(idx, "⚠️ [$label] 자동 수집 중단 ($stampSec): ${res.reason}")
                         Notifier.notifyLoginNeeded(this, label)
                     }
                     is CollectResult.Error -> {
+                        val stampSec = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss"))
                         prefs.setLastStatus(idx, "오류: ${res.message}")
+                        prefs.setLastLog(idx, "❌ [$label] 자동 수집 오류 ($stampSec): ${res.message}")
                     }
                 }
             } finally {
                 runCatching { wv.destroy() }
             }
+            sendBroadcast(Intent(ACTION_STATUS_UPDATED).setPackage(packageName))
         }
         val stamp = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"))
         prefs.setLastRunMessage("자동 수집 완료 ($syncedCount/${linkedIndices.size}계정 · $stamp)")
