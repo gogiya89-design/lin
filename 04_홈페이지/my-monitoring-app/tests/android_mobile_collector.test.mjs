@@ -58,8 +58,18 @@ test('PlayNcWebCollector, PlayNcParser, HomepageIngestClient 보안·수집 규�
   assert.match(collector, /allowFileAccess\s*=\s*false/);
   assert.match(collector, /MIXED_CONTENT_NEVER_ALLOW/);
   assert.match(collector, /isPlayNcOrigin/);
+  assert.match(collector, /addDocumentStartJavaScript/);
+  assert.match(collector, /triggerActiveCharacterFetches/);
   assert.match(collector, /preAdena/);
   assert.match(collector, /"client_mode", "standard"/);
+
+  const cookieStore = fs.readFileSync(
+    path.join(ANDROID_ROOT, 'app', 'src', 'main', 'java', 'com', 'circus', 'standardmobile', 'data', 'AccountCookieStore.kt'),
+    'utf8'
+  );
+  assert.match(cookieStore, /MULTI_PROFILE/);
+  assert.match(cookieStore, /ProfileStore/);
+  assert.match(cookieStore, /prepareAccountSession/);
 
   assert.match(parser, /SUB_MIN_LEVEL\s*=\s*10/);
   assert.match(parser, /SUB_MIN_ADENA\s*=\s*1000L/);

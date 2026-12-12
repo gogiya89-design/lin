@@ -1,15 +1,17 @@
 package com.circus.standardmobile.collector
 
 import android.annotation.SuppressLint
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
-import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import com.circus.standardmobile.data.AccountCookieStore
 import com.circus.standardmobile.data.SecurePrefs
 import kotlinx.coroutines.Dispatchers
@@ -23,6 +25,7 @@ import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 sealed class CollectResult {
@@ -56,21 +59,22 @@ object CollectorMutex {
 class PlayNcWebCollector(
     private val webView: WebView,
     private val prefs: SecurePrefs,
+    private val boundAccountIndex: Int,
     private val onPageUrlChanged: ((String) -> Unit)? = null,
     private val onLoginDetected: (() -> Unit)? = null
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val captures = ConcurrentHashMap<String, MutableList<CapturedApiJson>>()
     private val latestPageUrl = AtomicReference("")
+    private val pageFinishedFlag = AtomicBoolean(false)
     private var attached = false
 
     @SuppressLint("SetJavaScriptEnabled")
     fun attach() {
         if (attached) return
         attached = true
-        val cm = CookieManager.getInstance()
-        cm.setAcceptCookie(true)
-        cm.setAcceptThirdPartyCookies(webView, true)
+
+        AccountCookieStore.bindProfileToWebView(webView, boundAccountIndex)
 
         with(webView.settings) {
             javaScriptEnabled = true
@@ -85,26 +89,64 @@ class PlayNcWebCollector(
         }
 
         webView.addJavascriptInterface(JsBridge(), "CircusNativeBridge")
+
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            runCatching {
+                WebViewCompat.addDocumentStartJavaScript(
+                    webView,
+                    NETWORK_HOOK_JS,
+                    setOf("https://plaync.com", "https://lineageclassic.plaync.com", "https://*.plaync.com")
+                )
+            }
+        }
+
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val uri = request?.url ?: return true
+                if (request.isForMainFrame == false) return false
                 return !isAllowedWebUri(uri)
+            }
+
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                super.onPageStarted(view, url, favicon)
+                val safeUrl = url ?: ""
+                latestPageUrl.set(safeUrl)
+                pageFinishedFlag.set(false)
+                onPageUrlChanged?.invoke(safeUrl)
+                if (isPlayNcOrigin(safeUrl)) {
+                    injectNetworkHook()
+                }
+            }
+
+            override fun onPageCommitVisible(view: WebView?, url: String?) {
+                super.onPageCommitVisible(view, url)
+                val safeUrl = url ?: ""
+                if (safeUrl.isNotEmpty()) latestPageUrl.set(safeUrl)
+                if (isPlayNcOrigin(safeUrl)) {
+                    injectNetworkHook()
+                }
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 val safeUrl = url ?: ""
                 latestPageUrl.set(safeUrl)
+                pageFinishedFlag.set(true)
                 onPageUrlChanged?.invoke(safeUrl)
                 if (isPlayNcOrigin(safeUrl)) {
                     injectNetworkHook()
-                    AccountCookieStore.saveCurrentCookiesForAccount(prefs, prefs.activeAccountIndex)
+                    AccountCookieStore.saveCurrentCookiesForAccount(prefs, boundAccountIndex)
+                    if (!isLoginPageUrl(safeUrl) && safeUrl.contains("/my/profile", ignoreCase = true)) {
+                        prefs.setLoggedInSession(boundAccountIndex, true)
+                    }
                 }
             }
         }
     }
 
     fun loadPlayNcCharacterPage() {
+        latestPageUrl.set("")
+        pageFinishedFlag.set(false)
         clearCaptures()
         webView.loadUrl(CHAR_URL)
     }
@@ -118,33 +160,77 @@ class PlayNcWebCollector(
         onProgress: (String) -> Unit
     ): CollectResult = CollectorMutex.mutex.withLock {
         val accountLabel = prefs.accountLabel(accountIndex)
+        var recentListBackup: CapturedApiJson? = null
+        var recentProfileBackup: CapturedApiJson? = null
+        var recentEquipBackup: CapturedApiJson? = null
+
         withContext(Dispatchers.Main) {
             attach()
             onProgress("[$accountLabel] 세션 확인 중...")
-            AccountCookieStore.restoreCookiesForAccount(prefs, accountIndex)
+            AccountCookieStore.prepareAccountSession(prefs, accountIndex)
+
+            val now = System.currentTimeMillis()
+            val curWebUrl = webView.url ?: ""
+            if (isPlayNcOrigin(curWebUrl) && !isLoginPageUrl(curWebUrl)) {
+                recentListBackup = latestCapture("/api/character/list")?.takeIf { now - it.capturedAtMs < 120_000L }
+                recentProfileBackup = latestCapture("/api/character/profile")?.takeIf { now - it.capturedAtMs < 120_000L }
+                recentEquipBackup = latestCapture("/api/character/equipment")?.takeIf { now - it.capturedAtMs < 120_000L }
+            }
+
+            latestPageUrl.set("")
+            pageFinishedFlag.set(false)
             clearCaptures()
             webView.loadUrl(CHAR_URL)
         }
 
-        // Wait for character page + /api/character/list (up to 12 seconds)
-        val deadline = System.currentTimeMillis() + 12_000L
-        var listFound: CapturedApiJson? = null
+        // Wait for character page + /api/character/list (up to 14 seconds)
+        val startedAt = System.currentTimeMillis()
+        val deadline = startedAt + 14_000L
+        var activeFetchTried = false
+        var loginUrlSettledTicks = 0
+
         while (System.currentTimeMillis() < deadline) {
-            delay(400)
-            val curUrl = latestPageUrl.get().lowercase()
-            if (isLoginPageUrl(curUrl)) {
-                return CollectResult.LoginRequired("PlayNC 로그인이 필요합니다.")
+            delay(350)
+            val curUrl = latestPageUrl.get()
+            val finished = pageFinishedFlag.get()
+
+            if (finished && isLoginPageUrl(curUrl)) {
+                loginUrlSettledTicks++
+                // Allow brief SSO auto-redirect before declaring session expired
+                if (loginUrlSettledTicks >= 2) {
+                    prefs.setLoggedInSession(accountIndex, false)
+                    return CollectResult.LoginRequired("PlayNC 로그인이 필요합니다.")
+                }
+                continue
+            } else {
+                loginUrlSettledTicks = 0
             }
-            listFound = latestCapture("/api/character/list")
-            if (listFound != null && !curUrl.contains("login")) {
-                // Give /profile and /equipment an extra moment to finish
+
+            val listFound = latestCapture("/api/character/list")
+            if (listFound != null && !isLoginPageUrl(curUrl)) {
                 delay(1200)
                 break
             }
+
+            // If page finished on PlayNC character URL without triggering hook, actively fetch JSON via same-origin cookies
+            if (!activeFetchTried && finished && isPlayNcOrigin(curUrl) && !isLoginPageUrl(curUrl) &&
+                System.currentTimeMillis() - startedAt >= 2800L
+            ) {
+                activeFetchTried = true
+                triggerActiveCharacterFetches()
+            }
+        }
+
+        val currentUrlAfterWait = latestPageUrl.get()
+        if (pageFinishedFlag.get() && isLoginPageUrl(currentUrlAfterWait)) {
+            prefs.setLoggedInSession(accountIndex, false)
+            return CollectResult.LoginRequired("PlayNC 로그인 세션을 확인하지 못했습니다. 내장 브라우저에서 로그인해 주세요.")
         }
 
         val finalList = latestCapture("/api/character/list")
-        if (finalList == null || isLoginPageUrl(latestPageUrl.get().lowercase())) {
+            ?: if (!isLoginPageUrl(currentUrlAfterWait)) recentListBackup else null
+
+        if (finalList == null) {
             return CollectResult.LoginRequired("PlayNC 로그인 세션을 확인하지 못했습니다. 내장 브라우저에서 로그인해 주세요.")
         }
 
@@ -154,7 +240,9 @@ class PlayNcWebCollector(
             return CollectResult.LoginRequired("캐릭터 목록을 읽지 못했습니다. PlayNC에서 캐릭터를 먼저 선택해 주세요.")
         }
 
-        val profileCapture = latestCapture("/api/character/profile")
+        prefs.setLoggedInSession(accountIndex, true)
+
+        val profileCapture = latestCapture("/api/character/profile") ?: recentProfileBackup
         val profileJson = profileCapture?.let { runCatching { JSONObject(it.body) }.getOrNull() }
         val profile = PlayNcParser.parseCharacterProfilePayload(profileJson)
 
@@ -162,7 +250,7 @@ class PlayNcWebCollector(
         val activeChar = PlayNcParser.selectActiveCharacter(candidates, profile, visibleText)
             ?: return CollectResult.Error("대표 캐릭터를 판별할 수 없습니다.")
 
-        val equipCapture = latestCapture("/api/character/equipment")
+        val equipCapture = latestCapture("/api/character/equipment") ?: recentEquipBackup
         val equipJson = equipCapture?.let { runCatching { JSONObject(it.body) }.getOrNull() }
         val equipItems = PlayNcParser.parseStructuredItems(equipJson, equipment = true)
         val enhSum = PlayNcParser.computeEquipEnhanceSum(equipItems)
@@ -326,8 +414,11 @@ class PlayNcWebCollector(
             webView.loadUrl(targetUrl)
         }
 
-        val waitEnd = System.currentTimeMillis() + 8_000L
+        val waitStart = System.currentTimeMillis()
+        val waitEnd = waitStart + 8_500L
         var preCap: CapturedApiJson? = null
+        var tabClicked = false
+
         while (System.currentTimeMillis() < waitEnd) {
             delay(350)
             preCap = latestCaptureSince("/api/character/warehouse", sinceMs, "warehouseType=$warehouseType")
@@ -335,6 +426,24 @@ class PlayNcWebCollector(
             if (preCap != null) {
                 delay(450)
                 break
+            }
+            // Hash-only navigation between warehouseType=0 and warehouseType=1 can require clicking tab label
+            if (!tabClicked && System.currentTimeMillis() - waitStart >= 2_500L) {
+                tabClicked = true
+                val label = if (warehouseType == 0) "인벤토리" else "일반창고"
+                evalJsAwait(
+                    """
+                    (function(){
+                      var els = Array.from(document.querySelectorAll('button, a, [role="tab"]'));
+                      var found = els.find(function(el){
+                        var t = (el.innerText || el.textContent || '').trim();
+                        return t === '$label' || t.indexOf('$label') === 0;
+                      });
+                      if (found) { found.click(); return 'CLICKED'; }
+                      return 'NONE';
+                    })();
+                    """.trimIndent()
+                )
             }
         }
 
@@ -389,6 +498,30 @@ class PlayNcWebCollector(
         return WarehouseScanResult(items = mergedItems.values.toList(), adena = finalAdena)
     }
 
+    private fun triggerActiveCharacterFetches() {
+        val script = """
+            (function(){
+              var paths = ['/api/character/list', '/api/character/profile', '/api/character/equipment'];
+              paths.forEach(function(p){
+                try {
+                  fetch(p, { credentials: 'include' })
+                    .then(function(r){ return r && r.ok ? r.text() : ''; })
+                    .then(function(txt){
+                      var trimmed = (txt || '').trim();
+                      if (!trimmed || (trimmed.charAt(0) !== '{' && trimmed.charAt(0) !== '[')) return;
+                      if (window.CircusNativeBridge && window.CircusNativeBridge.onApiJson) {
+                        window.CircusNativeBridge.onApiJson(window.location.origin + p, String(window.location.href || ''), trimmed);
+                      }
+                    }).catch(function(){});
+                } catch (e) {}
+              });
+            })();
+        """.trimIndent()
+        mainHandler.post {
+            webView.evaluateJavascript(script, null)
+        }
+    }
+
     private fun latestCapture(pathPart: String): CapturedApiJson? {
         val list = captures[pathPart] ?: return null
         synchronized(list) {
@@ -414,55 +547,8 @@ class PlayNcWebCollector(
     }
 
     private fun injectNetworkHook() {
-        val js = """
-            (function(){
-              if (window.__circusHooked) return;
-              window.__circusHooked = true;
-              function forward(url, text) {
-                try {
-                  if (!url || !text || text.length > 5242880) return;
-                  var u = String(url);
-                  if (u.indexOf('/api/character/') === -1) return;
-                  if (window.CircusNativeBridge && window.CircusNativeBridge.onApiJson) {
-                    window.CircusNativeBridge.onApiJson(u, String(window.location.href || ''), text);
-                  }
-                } catch (e) {}
-              }
-              var origFetch = window.fetch;
-              if (origFetch) {
-                window.fetch = function() {
-                  return origFetch.apply(this, arguments).then(function(resp) {
-                    try {
-                      var ct = (resp.headers && resp.headers.get('content-type')) || '';
-                      if (ct.toLowerCase().indexOf('json') !== -1) {
-                        resp.clone().text().then(function(txt){ forward(resp.url, txt); }).catch(function(){});
-                      }
-                    } catch (e) {}
-                    return resp;
-                  });
-                };
-              }
-              var origOpen = XMLHttpRequest.prototype.open;
-              var origSend = XMLHttpRequest.prototype.send;
-              XMLHttpRequest.prototype.open = function(m, url) {
-                this.__circusUrl = url;
-                return origOpen.apply(this, arguments);
-              };
-              XMLHttpRequest.prototype.send = function() {
-                this.addEventListener('load', function() {
-                  try {
-                    var ct = this.getResponseHeader('content-type') || '';
-                    if (ct.toLowerCase().indexOf('json') !== -1 && typeof this.responseText === 'string') {
-                      forward(this.responseURL || this.__circusUrl || '', this.responseText);
-                    }
-                  } catch (e) {}
-                });
-                return origSend.apply(this, arguments);
-              };
-            })();
-        """.trimIndent()
         mainHandler.post {
-            webView.evaluateJavascript(js, null)
+            webView.evaluateJavascript(NETWORK_HOOK_JS, null)
         }
     }
 
@@ -497,7 +583,8 @@ class PlayNcWebCollector(
                     list.add(CapturedApiJson(matchedKey, routeContext ?: curWebUrl, body, System.currentTimeMillis()))
                 }
                 if (matchedKey == "/api/character/list") {
-                    AccountCookieStore.saveCurrentCookiesForAccount(prefs, prefs.activeAccountIndex)
+                    prefs.setLoggedInSession(boundAccountIndex, true)
+                    AccountCookieStore.saveCurrentCookiesForAccount(prefs, boundAccountIndex)
                     onLoginDetected?.invoke()
                 }
             }
@@ -508,6 +595,63 @@ class PlayNcWebCollector(
         const val CHAR_URL = "https://lineageclassic.plaync.com/ko-kr/my/profile/character"
         const val WAREHOUSE_URL = "https://lineageclassic.plaync.com/ko-kr/my/profile/warehouse"
 
+        private val NETWORK_HOOK_JS = """
+            (function(){
+              if (window.__circusHooked) return;
+              window.__circusHooked = true;
+              function forward(url, text) {
+                try {
+                  if (!url || !text || text.length > 5242880) return;
+                  var u = String(url);
+                  if (u.toLowerCase().indexOf('/api/character/') === -1) return;
+                  var trimmed = text.trim();
+                  if (!trimmed || (trimmed.charAt(0) !== '{' && trimmed.charAt(0) !== '[')) return;
+                  if (window.CircusNativeBridge && window.CircusNativeBridge.onApiJson) {
+                    window.CircusNativeBridge.onApiJson(u, String(window.location.href || ''), trimmed);
+                  }
+                } catch (e) {}
+              }
+              var origFetch = window.fetch;
+              if (origFetch) {
+                window.fetch = function(input) {
+                  var reqUrl = (typeof input === 'string') ? input : (input && input.url ? input.url : '');
+                  return origFetch.apply(this, arguments).then(function(resp) {
+                    try {
+                      if (resp && resp.ok) {
+                        var ct = (resp.headers && resp.headers.get('content-type')) || '';
+                        var targetUrl = resp.url || reqUrl || '';
+                        if (targetUrl.toLowerCase().indexOf('/api/character/') !== -1 && (ct === '' || ct.toLowerCase().indexOf('json') !== -1)) {
+                          resp.clone().text().then(function(txt){ forward(targetUrl, txt); }).catch(function(){});
+                        }
+                      }
+                    } catch (e) {}
+                    return resp;
+                  });
+                };
+              }
+              var origOpen = XMLHttpRequest.prototype.open;
+              var origSend = XMLHttpRequest.prototype.send;
+              XMLHttpRequest.prototype.open = function(m, url) {
+                this.__circusUrl = url ? String(url) : '';
+                return origOpen.apply(this, arguments);
+              };
+              XMLHttpRequest.prototype.send = function() {
+                this.addEventListener('load', function() {
+                  try {
+                    if (this.status >= 200 && this.status < 300 && typeof this.responseText === 'string') {
+                      var ct = this.getResponseHeader('content-type') || '';
+                      var targetUrl = this.responseURL || this.__circusUrl || '';
+                      if (targetUrl.toLowerCase().indexOf('/api/character/') !== -1 && (ct === '' || ct.toLowerCase().indexOf('json') !== -1)) {
+                        forward(targetUrl, this.responseText);
+                      }
+                    }
+                  } catch (e) {}
+                });
+                return origSend.apply(this, arguments);
+              };
+            })();
+        """.trimIndent()
+
         private val MONITORED_PATHS = listOf(
             "/api/character/list",
             "/api/character/profile",
@@ -517,13 +661,22 @@ class PlayNcWebCollector(
 
         private val ALLOWED_WEB_SUFFIXES = listOf(
             "plaync.com",
+            "plaync.co.kr",
             "ncsoft.com",
+            "ncsoft.net",
             "nc.com",
-            "accounts.google.com",
-            "nid.naver.com",
-            "accounts.kakao.com",
-            "kauth.kakao.com",
-            "appleid.apple.com"
+            "google.com",
+            "googleusercontent.com",
+            "gstatic.com",
+            "naver.com",
+            "kakao.com",
+            "daum.net",
+            "apple.com",
+            "facebook.com",
+            "checkplus.co.kr",
+            "ok-name.co.kr",
+            "kmcert.com",
+            "toss.im"
         )
 
         fun isPlayNcOrigin(rawUrl: String): Boolean {
@@ -534,15 +687,24 @@ class PlayNcWebCollector(
         }
 
         fun isAllowedWebUri(uri: Uri): Boolean {
-            if (uri.scheme?.lowercase() != "https") return false
+            val scheme = uri.scheme?.lowercase() ?: return false
+            if (scheme == "about") return true
+            if (scheme != "https") return false
             val host = uri.host?.lowercase() ?: return false
             return ALLOWED_WEB_SUFFIXES.any { suffix -> host == suffix || host.endsWith(".$suffix") }
         }
 
-        fun isLoginPageUrl(urlLower: String): Boolean =
-            urlLower.contains("id.plaync.com") ||
-                urlLower.contains("/login") ||
-                urlLower.contains("/signin") ||
-                urlLower.contains("/auth/")
+        fun isLoginPageUrl(rawUrl: String): Boolean {
+            if (rawUrl.isBlank()) return false
+            val uri = runCatching { Uri.parse(rawUrl) }.getOrNull() ?: return false
+            val host = uri.host?.lowercase() ?: ""
+            val path = uri.path?.lowercase() ?: ""
+            if (host == "id.plaync.com" || host == "login.plaync.com" || host == "accounts.plaync.com" ||
+                host == "id.ncsoft.com" || host == "login.ncsoft.com"
+            ) {
+                return true
+            }
+            return path.startsWith("/login") || path.startsWith("/signin") || path.contains("/oauth")
+        }
     }
 }

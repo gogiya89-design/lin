@@ -28,15 +28,10 @@ class AutoCollectService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var loopJob: Job? = null
     private lateinit var prefs: SecurePrefs
-    private var headlessWebView: WebView? = null
-    private var collector: PlayNcWebCollector? = null
 
     override fun onCreate() {
         super.onCreate()
         prefs = SecurePrefs(this)
-        val wv = WebView(applicationContext)
-        headlessWebView = wv
-        collector = PlayNcWebCollector(wv, prefs)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -76,7 +71,6 @@ class AutoCollectService : Service() {
     }
 
     private suspend fun runAllLinkedAccountsOnce() {
-        val c = collector ?: return
         val linkedIndices = (1..SecurePrefs.MAX_ACCOUNTS).filter {
             AccountCookieStore.hasStoredSession(prefs, it)
         }
@@ -89,26 +83,33 @@ class AutoCollectService : Service() {
         for (idx in linkedIndices) {
             val label = prefs.accountLabel(idx)
             Notifier.updateServiceNotification(this, "[$label] 데이터 수집 중...")
-            when (val res = c.collectAccountData(idx) {}) {
-                is CollectResult.Success -> {
-                    val ingest = HomepageIngestClient.sendIngest(prefs, res.payload)
-                    val stamp = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"))
-                    if (ingest.ok) {
-                        syncedCount++
-                        prefs.setLastCharacterName(idx, res.characterName)
-                        prefs.setLastSyncTime(idx, stamp)
-                        prefs.setLastStatus(idx, "수집 정상 · ${res.characterName} Lv.${res.level ?: "-"} ($stamp)")
-                    } else {
-                        prefs.setLastStatus(idx, "전송 오류: ${ingest.message}")
+            val wv = WebView(applicationContext)
+            try {
+                val c = PlayNcWebCollector(wv, prefs, boundAccountIndex = idx)
+                c.attach()
+                when (val res = c.collectAccountData(idx) {}) {
+                    is CollectResult.Success -> {
+                        val ingest = HomepageIngestClient.sendIngest(prefs, res.payload)
+                        val stamp = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"))
+                        if (ingest.ok) {
+                            syncedCount++
+                            prefs.setLastCharacterName(idx, res.characterName)
+                            prefs.setLastSyncTime(idx, stamp)
+                            prefs.setLastStatus(idx, "수집 정상 · ${res.characterName} Lv.${res.level ?: "-"} ($stamp)")
+                        } else {
+                            prefs.setLastStatus(idx, "전송 오류: ${ingest.message}")
+                        }
+                    }
+                    is CollectResult.LoginRequired -> {
+                        prefs.setLastStatus(idx, "PlayNC 재로그인 필요")
+                        Notifier.notifyLoginNeeded(this, label)
+                    }
+                    is CollectResult.Error -> {
+                        prefs.setLastStatus(idx, "오류: ${res.message}")
                     }
                 }
-                is CollectResult.LoginRequired -> {
-                    prefs.setLastStatus(idx, "PlayNC 재로그인 필요")
-                    Notifier.notifyLoginNeeded(this, label)
-                }
-                is CollectResult.Error -> {
-                    prefs.setLastStatus(idx, "오류: ${res.message}")
-                }
+            } finally {
+                runCatching { wv.destroy() }
             }
         }
         val stamp = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"))
@@ -119,9 +120,6 @@ class AutoCollectService : Service() {
     override fun onDestroy() {
         loopJob?.cancel()
         serviceScope.cancel()
-        headlessWebView?.destroy()
-        headlessWebView = null
-        collector = null
         super.onDestroy()
     }
 

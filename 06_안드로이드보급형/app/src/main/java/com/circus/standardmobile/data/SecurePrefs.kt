@@ -107,6 +107,13 @@ class SecurePrefs(context: Context) {
         prefs.edit().putString("acc_cookies_${index.coerceIn(1, MAX_ACCOUNTS)}", rawJson).apply()
     }
 
+    fun hasLoggedInSession(index: Int): Boolean =
+        prefs.getBoolean("acc_logged_in_${index.coerceIn(1, MAX_ACCOUNTS)}", false)
+
+    fun setLoggedInSession(index: Int, loggedIn: Boolean) {
+        prefs.edit().putBoolean("acc_logged_in_${index.coerceIn(1, MAX_ACCOUNTS)}", loggedIn).apply()
+    }
+
     fun getLastRunMessage(): String = prefs.getString(KEY_LAST_RUN_MSG, "") ?: ""
 
     fun setLastRunMessage(msg: String) {

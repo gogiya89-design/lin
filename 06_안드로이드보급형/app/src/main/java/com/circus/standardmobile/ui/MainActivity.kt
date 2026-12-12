@@ -13,6 +13,8 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
 import android.view.View
+import android.view.ViewGroup
+import android.webkit.WebView
 import android.widget.LinearLayout
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
@@ -37,7 +39,11 @@ import java.util.Locale
 class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMainBinding
     private lateinit var prefs: SecurePrefs
-    private lateinit var collector: PlayNcWebCollector
+
+    private var activeWebView: WebView? = null
+    private var collector: PlayNcWebCollector? = null
+    private var boundAccountIndex: Int = -1
+
     private var showingWeb = false
     private var collecting = false
 
@@ -67,19 +73,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(binding.root)
 
         prefs = SecurePrefs(this)
-        collector = PlayNcWebCollector(
-            webView = binding.playNcWebView,
-            prefs = prefs,
-            onPageUrlChanged = { url -> binding.tvWebUrl.text = url },
-            onLoginDetected = {
-                val idx = prefs.activeAccountIndex
-                if (!prefs.getLastStatus(idx).startsWith("수집 정상")) {
-                    prefs.setLastStatus(idx, "PlayNC 로그인 확인됨 (수집 대기)")
-                }
-                renderUiState()
-            }
-        )
-        collector.attach()
+        ensureCollectorForAccount(prefs.activeAccountIndex)
 
         setupUiControls()
         handleIntent(intent)
@@ -87,9 +81,10 @@ class MainActivity : AppCompatActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                val wv = activeWebView
                 if (showingWeb) {
-                    if (binding.playNcWebView.canGoBack()) {
-                        binding.playNcWebView.goBack()
+                    if (wv != null && wv.canGoBack()) {
+                        wv.goBack()
                     } else {
                         setWebPaneVisible(false)
                     }
@@ -123,8 +118,56 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        binding.playNcWebView.destroy()
+        destroyActiveWebView()
         super.onDestroy()
+    }
+
+    private fun destroyActiveWebView() {
+        binding.webViewContainer.removeAllViews()
+        activeWebView?.destroy()
+        activeWebView = null
+        collector = null
+        boundAccountIndex = -1
+    }
+
+    private fun ensureCollectorForAccount(accountIndex: Int): PlayNcWebCollector {
+        val idx = accountIndex.coerceIn(1, SecurePrefs.MAX_ACCOUNTS)
+        val existing = collector
+        if (existing != null && boundAccountIndex == idx && activeWebView != null) {
+            return existing
+        }
+
+        if (boundAccountIndex in 1..SecurePrefs.MAX_ACCOUNTS) {
+            AccountCookieStore.saveCurrentCookiesForAccount(prefs, boundAccountIndex)
+        }
+        destroyActiveWebView()
+
+        val wv = WebView(this).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+        val col = PlayNcWebCollector(
+            webView = wv,
+            prefs = prefs,
+            boundAccountIndex = idx,
+            onPageUrlChanged = { url -> binding.tvWebUrl.text = url },
+            onLoginDetected = {
+                prefs.setLoggedInSession(idx, true)
+                if (!prefs.getLastStatus(idx).startsWith("수집 정상")) {
+                    prefs.setLastStatus(idx, "PlayNC 로그인 확인됨 (수집 가능)")
+                }
+                renderUiState()
+            }
+        )
+        // Must bind profile & document-start hook BEFORE loading any URL
+        col.attach()
+        binding.webViewContainer.addView(wv)
+        activeWebView = wv
+        collector = col
+        boundAccountIndex = idx
+        return col
     }
 
     private fun handleIntent(intent: Intent?) {
@@ -179,34 +222,14 @@ class MainActivity : AppCompatActivity() {
         binding.btnClearAccountSession.setOnClickListener {
             val idx = prefs.activeAccountIndex
             lifecycleScope.launch {
-                AccountCookieStore.clearAccountCookies(prefs, idx)
+                destroyActiveWebView()
+                AccountCookieStore.clearAccountSession(prefs, idx)
                 prefs.setLastStatus(idx, "로그아웃됨 (PlayNC 로그인 필요)")
                 prefs.setLastCharacterName(idx, "")
+                ensureCollectorForAccount(idx)
                 renderUiState()
                 Toast.makeText(this@MainActivity, "${prefs.accountLabel(idx)} 세션이 초기화되었습니다.", Toast.LENGTH_SHORT).show()
             }
-        }
-
-        binding.swAutoCollect.setOnCheckedChangeListener { _, isChecked ->
-            if (isChecked) {
-                if (prefs.uploadToken.length < 24) {
-                    binding.swAutoCollect.isChecked = false
-                    Toast.makeText(this, "먼저 홈페이지 연동 토큰을 저장해 주세요.", Toast.LENGTH_SHORT).show()
-                    return@setOnCheckedChangeListener
-                }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                    ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                ) {
-                    notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    return@setOnCheckedChangeListener
-                }
-                prefs.autoEnabled = true
-                AutoCollectService.start(this)
-            } else {
-                prefs.autoEnabled = false
-                AutoCollectService.stop(this)
-            }
-            renderUiState()
         }
 
         binding.btnBatteryOpt.setOnClickListener {
@@ -215,6 +238,28 @@ class MainActivity : AppCompatActivity() {
 
         buildAccountTabs()
         buildIntervalButtons()
+    }
+
+    private fun handleAutoCollectToggle(isChecked: Boolean) {
+        if (isChecked) {
+            if (prefs.uploadToken.length < 24) {
+                binding.swAutoCollect.isChecked = false
+                Toast.makeText(this, "먼저 홈페이지 연동 토큰을 저장해 주세요.", Toast.LENGTH_SHORT).show()
+                return
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                return
+            }
+            prefs.autoEnabled = true
+            AutoCollectService.start(this)
+        } else {
+            prefs.autoEnabled = false
+            AutoCollectService.stop(this)
+        }
+        renderUiState()
     }
 
     private fun buildAccountTabs() {
@@ -243,10 +288,15 @@ class MainActivity : AppCompatActivity() {
                     setTextColor(ContextCompat.getColor(context, com.circus.standardmobile.R.color.circus_text))
                 }
                 setOnClickListener {
+                    if (collecting) {
+                        Toast.makeText(this@MainActivity, "수집이 끝난 뒤 계정을 전환해 주세요.", Toast.LENGTH_SHORT).show()
+                        return@setOnClickListener
+                    }
                     AccountCookieStore.saveCurrentCookiesForAccount(prefs, prefs.activeAccountIndex)
                     prefs.activeAccountIndex = idx
                     lifecycleScope.launch {
-                        AccountCookieStore.restoreCookiesForAccount(prefs, idx)
+                        AccountCookieStore.prepareAccountSession(prefs, idx)
+                        ensureCollectorForAccount(idx)
                         buildAccountTabs()
                         renderUiState()
                     }
@@ -290,9 +340,10 @@ class MainActivity : AppCompatActivity() {
     private fun openPlayNcLoginForActiveAccount() {
         val idx = prefs.activeAccountIndex
         lifecycleScope.launch {
-            AccountCookieStore.restoreCookiesForAccount(prefs, idx)
+            AccountCookieStore.prepareAccountSession(prefs, idx)
+            val col = ensureCollectorForAccount(idx)
             setWebPaneVisible(true)
-            collector.loadPlayNcCharacterPage()
+            col.loadPlayNcCharacterPage()
         }
     }
 
@@ -311,6 +362,7 @@ class MainActivity : AppCompatActivity() {
         }
         val idx = prefs.activeAccountIndex
         val label = prefs.accountLabel(idx)
+        val col = ensureCollectorForAccount(idx)
         collecting = true
         binding.btnCollectNow.isEnabled = false
         binding.btnCollectNow.text = "수집 중..."
@@ -318,7 +370,7 @@ class MainActivity : AppCompatActivity() {
 
         lifecycleScope.launch {
             try {
-                when (val res = collector.collectAccountData(idx) { stepMsg ->
+                when (val res = col.collectAccountData(idx) { stepMsg ->
                     binding.tvRunLog.text = stepMsg
                 }) {
                     is CollectResult.Success -> {
@@ -380,31 +432,13 @@ class MainActivity : AppCompatActivity() {
     private fun renderUiState() {
         val idx = prefs.activeAccountIndex
         val label = prefs.accountLabel(idx)
-        val hasCookie = AccountCookieStore.hasStoredSession(prefs, idx)
+        val hasSession = AccountCookieStore.hasStoredSession(prefs, idx)
         val st = prefs.getLastStatus(idx)
-        binding.tvAccountStatus.text = "[$label] ${if (hasCookie) "세션 저장됨" else "미로그인"} · $st"
+        binding.tvAccountStatus.text = "[$label] ${if (hasSession) "세션 저장됨" else "미로그인"} · $st"
         binding.swAutoCollect.setOnCheckedChangeListener(null)
         binding.swAutoCollect.isChecked = prefs.autoEnabled
         binding.swAutoCollect.setOnCheckedChangeListener { _, isChecked ->
-            if (isChecked) {
-                if (prefs.uploadToken.length < 24) {
-                    binding.swAutoCollect.isChecked = false
-                    Toast.makeText(this, "먼저 홈페이지 연동 토큰을 저장해 주세요.", Toast.LENGTH_SHORT).show()
-                    return@setOnCheckedChangeListener
-                }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                    ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                ) {
-                    notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    return@setOnCheckedChangeListener
-                }
-                prefs.autoEnabled = true
-                AutoCollectService.start(this)
-            } else {
-                prefs.autoEnabled = false
-                AutoCollectService.stop(this)
-            }
-            renderUiState()
+            handleAutoCollectToggle(isChecked)
         }
         val lastRun = prefs.getLastRunMessage()
         if (lastRun.isNotBlank() && !collecting) {
