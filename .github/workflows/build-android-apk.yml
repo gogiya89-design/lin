@@ -33,7 +33,6 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '8.10.2'
-          build-root-directory: '06_안드로이드보급형'
           validate-wrappers: false
 
       - name: Run Kotlin unit tests
