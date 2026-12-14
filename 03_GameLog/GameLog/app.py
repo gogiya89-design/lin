@@ -1454,6 +1454,8 @@ def extract_character_progress(text=''):
             if (
                 x
                 and x not in UI_NON_CHARACTER_LABELS
+                and x not in ("로그인", "PlayNC", "캐릭터 선택", "캐릭터선택", "기본 캐릭터")
+                and not re.fullmatch(r'(?:계정)+\s*\d*', x)
                 and len(x) < 30
                 and not re.search(r'Lv|레벨|경험치|^[0-9,]+$', x)
             ):

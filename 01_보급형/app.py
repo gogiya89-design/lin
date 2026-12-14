@@ -443,7 +443,7 @@ class AppController:
                 cur_ckey = str(lat.get("character_key") or f"{cur_csrv}:{cur_cname}").strip()
                 prev_ckey = getattr(card, "last_char_key", "")
                 prev_cname = getattr(card, "last_char_name", "")
-                if cur_cname:
+                if cur_cname and not HomepageSyncService._is_placeholder_character_name(cur_cname):
                     if prev_ckey and cur_ckey != prev_ckey and prev_cname:
                         card.push_event(f"🔄 캐릭터 전환 감지: {prev_cname} → {cur_cname}")
                     card.last_char_key = cur_ckey

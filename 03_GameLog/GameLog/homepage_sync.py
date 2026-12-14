@@ -26,6 +26,15 @@ except Exception:
         raw = json.dumps([normalize_account_label(account_label), str(server_name or "").strip(), str(character_id or "").strip() or str(character_name or "").strip()], ensure_ascii=False, separators=(",", ":"))
         return "ltc1_" + hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
 
+try:
+    from plaync_parser import UI_NON_CHARACTER_LABELS
+except Exception:
+    UI_NON_CHARACTER_LABELS = {
+        "리니지 클래식 GRAND OPEN!", "리니지 클래식", "보유 아이템", "기본 정보",
+        "상세 정보", "착용 장비", "인벤토리", "일반창고", "창고", "장비", "캐릭터",
+        "작성한 글", "댓글", "북마크", "채팅열람 내역", "더보기", "Open", "전체", "검색",
+    }
+
 # Shared module: independent of either product's private core package.
 DEFAULT_HOMEPAGE = "https://lin.pierrot.workers.dev"
 
@@ -393,6 +402,31 @@ class HomepageSyncService:
         nick = (body or {}).get("nickname") or "확인됨"
         return True, f"연결 성공 ({nick})"
 
+    _PLACEHOLDER_CHAR_NAMES = {
+        "기본 캐릭터",
+        "캐릭터 없음",
+        "캐릭터 선택",
+        "캐릭터선택",
+        "미확인",
+        "미지정",
+        "알 수 없음",
+        "로그인",
+        "PlayNC",
+    }
+
+    @classmethod
+    def _is_placeholder_character_name(cls, name: str | None) -> bool:
+        s = str(name or "").strip()
+        if not s:
+            return True
+        if s in cls._PLACEHOLDER_CHAR_NAMES or s in UI_NON_CHARACTER_LABELS:
+            return True
+        if re.fullmatch(r"(?:계정)+\s*\d*", s):
+            return True
+        if re.fullmatch(r"account\s*\d*", s, flags=re.IGNORECASE):
+            return True
+        return False
+
     @staticmethod
     def _pick(*vals):
         for v in vals:
@@ -690,6 +724,7 @@ class HomepageSyncService:
         self._pending_hunt_session_hashes = {}
         heatmap_rows, equip_history, equipment_events, enchant_events, progress_samples = [], [], [], [], []
         self._pending_snapshot_hashes = {}
+        reachable_workers = 0
 
         for acc in DEFAULT_ACCOUNTS.values():
             acc_port = self._resolve_account_port(acc["key"], acc["port"])
@@ -699,15 +734,17 @@ class HomepageSyncService:
                 data = self._fetch_local(acc_port, "/api/analytics")
             if not data:
                 continue
-            items_data = self._fetch_local(acc_port, "/api/items")
+            reachable_workers += 1
             latest = data.get("latest") or {}
             cs = data.get("character_summary") or {}
             ext = data.get("extended") or {}
             acc_label = self.get_slot_account_label(acc["key"])
-            char_name = (
-                self._pick(latest.get("character_name"), cs.get("character_name"), ext.get("character_name"))
-                or f"계정{acc_label}"
-            )[:40]
+            raw_char_name = self._pick(latest.get("character_name"), cs.get("character_name"), ext.get("character_name"))
+            char_name = str(raw_char_name or "").strip()[:40]
+            # PlayNC 로그인·캐릭터 수집 완료 전에는 빈 값 또는 임시 라벨을 업로드하지 않는다.
+            if self._is_placeholder_character_name(char_name):
+                continue
+            items_data = self._fetch_local(acc_port, "/api/items")
             server_name = (self._pick(latest.get("server_name"), cs.get("server_name"), ext.get("server_name")) or "")[:40]
             character_id = str(self._pick(cs.get("character_id"), ext.get("character_id"), latest.get("character_id")) or "")[:40]
             sync_identity_key = self._snapshot_state_key(acc_label, server_name, character_id, char_name, "history")
@@ -901,8 +938,11 @@ class HomepageSyncService:
                 else:
                     s_risk = "safe"
 
+                sess_char_name = str(s.get("character_name") or char_name).strip()[:40]
+                if self._is_placeholder_character_name(sess_char_name):
+                    sess_char_name = char_name
                 session_row = {
-                    "character_name": (s.get("character_name") or char_name)[:40],
+                    "character_name": sess_char_name,
                     "account_label": acc_label,
                     "server_name": (s.get("server_name") or server_name)[:40],
                     "hunt_location": (s.get("location") or "사냥터 미지정")[:80],
@@ -970,7 +1010,7 @@ class HomepageSyncService:
             sub_raw_total += len(raw_sub_rows)
             eligible_subs = [
                 row for row in (data.get("sub_characters") or [])
-                if (row.get("character_name") or "").strip() and self._sub_meets_criteria(row)
+                if not self._is_placeholder_character_name(row.get("character_name")) and self._sub_meets_criteria(row)
             ]
             sub_eligible_total += len(eligible_subs)
             eligible_subs.sort(
@@ -1074,7 +1114,7 @@ class HomepageSyncService:
 
             current_character_key = str(latest.get("character_key") or "")
             for ev in self._fetch_enchant_events(acc["db"], acc_label, current_character_key):
-                if not ev.get("character_name"):
+                if self._is_placeholder_character_name(ev.get("character_name")):
                     ev["character_name"] = char_name
                 ek = (acc_label, server_name, ev.get("character_name", ""), ev.get("detected_at", ""), ev.get("item_name", ""), ev.get("result", ""))
                 if ek not in self._enchant_sent:
@@ -1086,6 +1126,8 @@ class HomepageSyncService:
             "skipped": sub_skipped_total,
         }
         if not characters:
+            if reachable_workers > 0:
+                return None, "PlayNC 로그인 및 캐릭터 정보 수집 대기 중입니다 (로그인 완료 후 자동 반영됩니다)."
             return None, "실행 중인 GameLog 수집기가 없습니다 (계정1 또는 계정2를 먼저 시작하세요)."
 
         payload = {
@@ -1201,11 +1243,16 @@ class HomepageSyncService:
             self._emit_status("◐ GameLog 데이터 조회 중...", "#b07820", True)
             payload, err = self.build_payload(force_sub=force_sub)
             if err or not payload:
-                msg = f"실패: {err}"
+                is_waiting_login = str(err or "").startswith("PlayNC 로그인 및 캐릭터 정보 수집 대기")
+                msg = err if is_waiting_login else f"실패: {err}"
                 with self._state_lock:
                     self.last_run_ts = time.time()
                     self.last_result = msg
-                self._emit_status(f"○ {msg}", "#b02a37", False)
+                self._emit_status(
+                    f"◐ {msg}" if is_waiting_login else f"○ {msg}",
+                    "#b07820" if is_waiting_login else "#b02a37",
+                    False,
+                )
                 return False, msg
 
             chars = payload["characters"]

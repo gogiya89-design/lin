@@ -7795,9 +7795,17 @@
       }
     }
 
+    function isPlaceholderCharacterName(rawName) {
+      const s = String(rawName || '').trim();
+      if (!s) return true;
+      if (/^(?:계정)+\s*\d*$/.test(s)) return true;
+      if (/^account\s*\d*$/i.test(s)) return true;
+      return ['기본 캐릭터', '캐릭터 없음', '캐릭터 선택', '캐릭터선택', '미확인', '미지정', '알 수 없음'].includes(s);
+    }
+
     function getAccountRecords(records, acct) {
       return (records || [])
-        .filter((r) => (r.account_label || '계정1') === acct)
+        .filter((r) => (r.account_label || '계정1') === acct && !isPlaceholderCharacterName(r.character_name))
         .slice()
         .sort((a, b) => {
           const dm = (Number(b.is_main) === 1 ? 1 : 0) - (Number(a.is_main) === 1 ? 1 : 0);

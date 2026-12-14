@@ -264,6 +264,85 @@ const CURRENT_SCHEMA_VERSION = '26';
 const VALID_RELEASE_PRODUCTS = new Set(['standard', 'advanced']);
 const MAX_WORKER_RELEASE_UPLOAD_BYTES = 95 * 1024 * 1024;
 
+const PLACEHOLDER_CHARACTER_NAMES = new Set([
+  '기본 캐릭터',
+  '캐릭터 없음',
+  '캐릭터 선택',
+  '캐릭터선택',
+  '미확인',
+  '미지정',
+  '알 수 없음',
+  '로그인',
+  'PlayNC',
+  '계정',
+  '계정1',
+  '계정2',
+  '계정3',
+  '계정4',
+  '계정5',
+  '계정6',
+]);
+
+function isPlaceholderCharacterName(rawName) {
+  const s = String(rawName || '').trim();
+  if (!s) return true;
+  if (PLACEHOLDER_CHARACTER_NAMES.has(s)) return true;
+  if (/^(?:계정)+\s*\d*$/.test(s)) return true;
+  if (/^account\s*\d*$/i.test(s)) return true;
+  return false;
+}
+
+const PLACEHOLDER_CHAR_SQL_COND = `(
+  TRIM(character_name) = ''
+  OR character_name IN ('기본 캐릭터', '캐릭터 없음', '캐릭터 선택', '캐릭터선택', '미확인', '미지정', '알 수 없음', '로그인', 'PlayNC', '계정', '계정1', '계정2', '계정3', '계정4', '계정5', '계정6')
+  OR character_name LIKE '계정계정%'
+)`;
+
+const PLACEHOLDER_CLEANUP_TABLES = [
+  'character_records',
+  'character_identity_registry',
+  'daily_summaries',
+  'hunt_sessions',
+  'progress_heatmap',
+  'equip_snapshots_history',
+  'equipment_change_events',
+  'enchant_events',
+  'progress_samples_log',
+  'character_asset_snapshots',
+  'sub_characters',
+  'advanced_monitor_daily',
+];
+
+async function cleanupPlaceholderCharacterRows(db, userId = null) {
+  if (!db) return 0;
+  let deleted = 0;
+  for (const table of PLACEHOLDER_CLEANUP_TABLES) {
+    try {
+      const sql = userId != null
+        ? `DELETE FROM ${table} WHERE user_id = ? AND ${PLACEHOLDER_CHAR_SQL_COND}`
+        : `DELETE FROM ${table} WHERE ${PLACEHOLDER_CHAR_SQL_COND}`;
+      const stmt = db.prepare(sql);
+      const res = userId != null ? await stmt.bind(userId).run() : await stmt.run();
+      deleted += Number(res?.meta?.changes ?? res?.changes ?? 0);
+    } catch {}
+  }
+  return deleted;
+}
+
+async function ensurePlaceholderCleanupRan(db) {
+  if (!db) return;
+  const doneRow = await db
+    .prepare("SELECT value FROM meta WHERE key = 'placeholder_cleanup_v1'")
+    .first()
+    .catch(() => null);
+  if (doneRow?.value === '1') return;
+  await cleanupPlaceholderCharacterRows(db, null);
+  await db
+    .prepare("INSERT INTO meta(key, value) VALUES('placeholder_cleanup_v1', '1') ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+    .run()
+    .catch(() => {});
+}
+
 function normalizeReleaseVersion(raw) {
   const cleaned = String(raw || '').trim().replace(/^[vV]/, '');
   if (!/^\d{1,3}\.\d{1,3}\.\d{1,3}(?:-[A-Za-z0-9.]{1,16})?$/.test(cleaned)) return '';
@@ -716,6 +795,7 @@ async function ensureSchemaMigrated(db) {
       .first()
       .catch(() => null);
     if (verRow?.value === CURRENT_SCHEMA_VERSION) {
+      await ensurePlaceholderCleanupRan(db);
       migratedDbs.add(db);
       return;
     }
@@ -1255,6 +1335,7 @@ async function ensureSchemaMigrated(db) {
       .bind(CURRENT_SCHEMA_VERSION)
       .run();
 
+    await ensurePlaceholderCleanupRan(db);
     migratedDbs.add(db);
   } catch (err) {
     console.error('Schema migration check note:', err?.message || err);
@@ -3242,7 +3323,7 @@ export function createApiRouter() {
   async function upsertCharacterIdentity(db, userId, payload) {
     const characterUid = String(payload?.character_uid || '').trim().slice(0, 80);
     const characterName = String(payload?.character_name || '').trim().slice(0, 40);
-    if (!characterUid || !characterName) return false;
+    if (!characterUid || !characterName || isPlaceholderCharacterName(characterName)) return false;
     const accountLabel = String(payload?.account_label || '계정1').trim().slice(0, 20) || '계정1';
     const serverName = String(payload?.server_name || '').trim().slice(0, 40);
     const characterId = String(payload?.character_id || '').trim().slice(0, 80);
@@ -3258,9 +3339,10 @@ export function createApiRouter() {
   }
 
   async function upsertCharacterRecord(db, userId, payload) {
-    const characterId = String(payload.character_id || '').trim().slice(0, 40);
-    const characterUid = String(payload.character_uid || '').trim().slice(0, 80);
-    const characterName = (String(payload.character_name || '기본 캐릭터').trim() || '기본 캐릭터').slice(0, 40);
+    const characterId = String(payload?.character_id || '').trim().slice(0, 40);
+    const characterUid = String(payload?.character_uid || '').trim().slice(0, 80);
+    const characterName = String(payload?.character_name || '').trim().slice(0, 40);
+    if (isPlaceholderCharacterName(characterName)) return false;
     const accountLabel = (String(payload.account_label || '계정1').trim() || '계정1').slice(0, 20);
     const isMain = payload.is_main === true || Number(payload.is_main) === 1 ? 1 : 0;
     const serverName = String(payload.server_name || '').trim().slice(0, 40);
@@ -3549,10 +3631,12 @@ export function createApiRouter() {
           .bind(new Date(Date.now() - 90 * 86400_000).toISOString()).run();
       }
     }
+    return true;
   }
 
   async function upsertDailySummary(db, userId, payload) {
-    const characterName = (String(payload.character_name || '기본 캐릭터').trim() || '기본 캐릭터').slice(0, 40);
+    const characterName = String(payload?.character_name || '').trim().slice(0, 40);
+    if (isPlaceholderCharacterName(characterName)) return false;
     const rawDate = String(payload.summary_date || kstDateStr(0)).trim();
     const summaryDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : kstDateStr(0);
     const accountLabel = (String(payload.account_label || '계정1').trim() || '계정1').slice(0, 20);
@@ -3617,10 +3701,12 @@ export function createApiRouter() {
         now
       )
       .run();
+    return true;
   }
 
   async function upsertHuntSession(db, userId, payload) {
-    const characterName = (String(payload.character_name || '기본 캐릭터').trim() || '기본 캐릭터').slice(0, 40);
+    const characterName = String(payload?.character_name || '').trim().slice(0, 40);
+    if (isPlaceholderCharacterName(characterName)) return false;
     const accountLabel = (String(payload.account_label || '계정1').trim() || '계정1').slice(0, 20);
     const serverName = String(payload.server_name || '').trim().slice(0, 40);
     const huntLocation = String(payload.hunt_location || '사냥터 미지정').trim().slice(0, 80);
@@ -3731,6 +3817,7 @@ export function createApiRouter() {
         now
       )
       .run();
+    return true;
   }
 
   async function annotateHuntSessionsEditability(db, sessions, env = null) {
@@ -3879,7 +3966,8 @@ export function createApiRouter() {
     for (const h of rows.slice(0, 200)) {
       if (!h || typeof h !== 'object') continue;
       if (Array.isArray(h.cells)) {
-        const chName = (String(h.character_name || '기본 캐릭터').trim() || '기본 캐릭터').slice(0, 40);
+        const chName = String(h.character_name || '').trim().slice(0, 40);
+        if (isPlaceholderCharacterName(chName)) continue;
         const datePrefix = kstDateStr(0);
         for (const c of h.cells.slice(0, 200)) {
           if (!c || typeof c !== 'object') continue;
@@ -3902,7 +3990,8 @@ export function createApiRouter() {
     const stmts = [];
     for (const h of flatRows.slice(0, 400)) {
       if (!h || typeof h !== 'object') continue;
-      const characterName = (String(h.character_name || '기본 캐릭터').trim() || '기본 캐릭터').slice(0, 40);
+      const characterName = String(h.character_name || '').trim().slice(0, 40);
+      if (isPlaceholderCharacterName(characterName)) continue;
       const accountRaw = String(h.account_label || '공용').trim();
       const accountLabel = (ALLOWED_ACCOUNT_LABELS.includes(accountRaw) || accountRaw === '공용') ? accountRaw : '공용';
       const serverName = String(h.server_name || '').trim().slice(0, 40);
@@ -3944,7 +4033,8 @@ export function createApiRouter() {
     const cleanRows = [];
     for (const eq of rows.slice(0, 100)) {
       if (!eq || typeof eq !== 'object') continue;
-      const characterName = (String(eq.character_name || '기본 캐릭터').trim() || '기본 캐릭터').slice(0, 40);
+      const characterName = String(eq.character_name || '').trim().slice(0, 40);
+      if (isPlaceholderCharacterName(characterName)) continue;
       const accountLabel = String(eq.account_label || '계정1').trim().slice(0, 20);
       const serverName = String(eq.server_name || '').trim().slice(0, 40);
       const capturedAt = String(eq.captured_at || nowIso()).trim().slice(0, 40);
@@ -3975,7 +4065,7 @@ export function createApiRouter() {
       const characterName = String(ev.character_name || '').trim().slice(0, 40);
       const itemName = String(ev.item_name || '').trim().slice(0, 100);
       const capturedAt = String(ev.captured_at || '').trim().slice(0, 40);
-      if (!characterName || !itemName || !capturedAt) continue;
+      if (!characterName || isPlaceholderCharacterName(characterName) || !itemName || !capturedAt) continue;
       const accountLabel = (String(ev.account_label || '계정1').trim() || '계정1').slice(0, 20);
       const serverName = String(ev.server_name || '').trim().slice(0, 40);
       const characterId = String(ev.character_id || '').trim().slice(0, 80);
@@ -4105,7 +4195,7 @@ export function createApiRouter() {
     for (const sc of rows || []) {
       if (!sc || typeof sc !== 'object') continue;
       const characterName = String(sc.character_name || '').trim().slice(0, 40);
-      if (!characterName) continue;
+      if (isPlaceholderCharacterName(characterName)) continue;
       const level = toIntOrNull(sc.level);
       const adenaForFilter = toIntOrNull(sc.adena);
       const meetsLevel = level !== null && level >= SUB_CHAR_MIN_LEVEL;
@@ -4208,7 +4298,8 @@ export function createApiRouter() {
     const normalized = [];
     for (const s of rows.slice(0, 300)) {
       if (!s || typeof s !== 'object') continue;
-      const characterName = (String(s.character_name || '기본 캐릭터').trim() || '기본 캐릭터').slice(0, 40);
+      const characterName = String(s.character_name || '').trim().slice(0, 40);
+      if (isPlaceholderCharacterName(characterName)) continue;
       const accountLabel = String(s.account_label || '계정1').trim().slice(0, 20);
       const serverName = String(s.server_name || '').trim().slice(0, 40);
       const capturedAt = String(s.captured_at || '').trim().slice(0, 40);
@@ -4703,13 +4794,15 @@ export function createApiRouter() {
     if (Array.isArray(body.characters)) {
       for (const ch of body.characters.slice(0, 20)) {
         if (ch && typeof ch === 'object') {
+          if (isPlaceholderCharacterName(ch.character_name)) continue;
           if (!allowAcct(ch.account_label, '계정1')) continue;
           const prevLvRow = ch.character_name && toIntOrNull(ch.level) !== null
             ? await db.prepare('SELECT level FROM character_records WHERE user_id = ? AND account_label = ? AND character_name = ? LIMIT 1')
               .bind(user.id, String(ch.account_label || '계정1').trim() || '계정1', String(ch.character_name).trim()).first()
             : null;
           await upsertCharacterIdentity(db, user.id, ch);
-          await upsertCharacterRecord(db, user.id, ch);
+          const savedChar = await upsertCharacterRecord(db, user.id, ch);
+          if (!savedChar) continue;
           const newLv = toIntOrNull(ch.level);
           if (prevLvRow && Number.isInteger(prevLvRow.level) && newLv !== null && newLv > prevLvRow.level) {
             try {
@@ -4722,20 +4815,17 @@ export function createApiRouter() {
           charCount += 1;
         }
       }
-    } else if (
-      body.character_name ||
-      body.level !== undefined ||
-      body.total_adena !== undefined ||
-      body.inven_adena !== undefined
-    ) {
+    } else if (!isPlaceholderCharacterName(body.character_name)) {
       if (allowAcct(body.account_label, '계정1')) {
-        await upsertCharacterRecord(db, user.id, body);
-        charCount += 1;
+        const savedChar = await upsertCharacterRecord(db, user.id, body);
+        if (savedChar) charCount += 1;
       }
     }
 
     if (Array.isArray(body.sub_characters)) {
-      const allowedSubs = body.sub_characters.filter((ch) => ch && typeof ch === 'object' && allowAcct(ch.account_label, '계정1'));
+      const allowedSubs = body.sub_characters.filter(
+        (ch) => ch && typeof ch === 'object' && !isPlaceholderCharacterName(ch.character_name) && allowAcct(ch.account_label, '계정1')
+      );
       for (const ch of allowedSubs.slice(0, 60)) {
         await upsertCharacterIdentity(db, user.id, ch);
       }
@@ -4750,18 +4840,16 @@ export function createApiRouter() {
 
     if (Array.isArray(body.daily_summaries)) {
       for (const d of body.daily_summaries.slice(0, 30)) {
-        if (d && typeof d === 'object' && allowAcct(d.account_label, '계정1')) {
-          await upsertDailySummary(db, user.id, d);
-          dailyCount += 1;
+        if (d && typeof d === 'object' && !isPlaceholderCharacterName(d.character_name) && allowAcct(d.account_label, '계정1')) {
+          if (await upsertDailySummary(db, user.id, d)) dailyCount += 1;
         }
       }
     }
 
     if (Array.isArray(body.hunt_sessions)) {
       for (const s of body.hunt_sessions.slice(0, 40)) {
-        if (s && typeof s === 'object' && allowAcct(s.account_label, '계정1')) {
-          await upsertHuntSession(db, user.id, s);
-          sessionCount += 1;
+        if (s && typeof s === 'object' && !isPlaceholderCharacterName(s.character_name) && allowAcct(s.account_label, '계정1')) {
+          if (await upsertHuntSession(db, user.id, s)) sessionCount += 1;
         }
       }
     }
@@ -4810,7 +4898,7 @@ export function createApiRouter() {
         const result = ['success', 'fail', 'unknown'].includes(String(e.result || ''))
           ? String(e.result)
           : 'unknown';
-        if (!chName || !itemName || !detAt) continue;
+        if (!chName || isPlaceholderCharacterName(chName) || !itemName || !detAt) continue;
         const beforeLv = toIntOrNull(e.before_level);
         const afterLv = toIntOrNull(e.after_level);
         await db
@@ -4835,7 +4923,7 @@ export function createApiRouter() {
         const characterId = String(m.character_id || '').trim().slice(0, 80);
         const characterUid = String(m.character_uid || '').trim().slice(0, 80);
         const summaryDate = String(m.summary_date || '').trim().slice(0, 10);
-        if (!characterName || !summaryDate) continue;
+        if (!characterName || isPlaceholderCharacterName(characterName) || !summaryDate) continue;
         const fields = [
           String(m.monitor_state || 'normal').slice(0, 24),
           toFloatOrNull(m.min_hp_pct, 1), toFloatOrNull(m.min_mp_pct, 1), toFloatOrNull(m.pet_min_hp_pct, 1),
@@ -4862,6 +4950,10 @@ export function createApiRouter() {
           .bind(user.id, accountLabel, serverName, characterId, characterUid, characterName, summaryDate, ...fields, now).run();
         advancedMonitorCount += 1;
       }
+    }
+
+    if (charCount > 0 || subCharCount > 0 || samplesCount > 0) {
+      await cleanupPlaceholderCharacterRows(db, user.id);
     }
 
     let attendance = null;
@@ -5086,12 +5178,14 @@ export function createApiRouter() {
     const stmt = scope === 'all' ? db.prepare(query) : db.prepare(query).bind(user.id);
     const { results } = await stmt.all();
 
-    const cleanRecords = (results || []).map((r) => ({
-      ...r,
-      equip_snapshot: stripIconsFromJsonString(r.equip_snapshot),
-      inventory_snapshot: stripIconsFromJsonString(r.inventory_snapshot),
-      warehouse_snapshot: stripIconsFromJsonString(r.warehouse_snapshot),
-    }));
+    const cleanRecords = (results || [])
+      .filter((r) => !isPlaceholderCharacterName(r.character_name))
+      .map((r) => ({
+        ...r,
+        equip_snapshot: stripIconsFromJsonString(r.equip_snapshot),
+        inventory_snapshot: stripIconsFromJsonString(r.inventory_snapshot),
+        warehouse_snapshot: stripIconsFromJsonString(r.warehouse_snapshot),
+      }));
 
     return c.json({
       scope,
@@ -5107,7 +5201,8 @@ export function createApiRouter() {
     const targetUserId =
       user.role === 'master' && Number.isInteger(Number(body.user_id)) ? Number(body.user_id) : user.id;
 
-    await upsertCharacterRecord(db, targetUserId, body);
+    const saved = await upsertCharacterRecord(db, targetUserId, body);
+    if (!saved) return c.json({ error: '유효한 캐릭터명이 필요합니다.' }, 400);
     return c.json({ ok: true });
   });
 

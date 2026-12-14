@@ -270,6 +270,88 @@ class HomepageSyncUnifiedTests(unittest.TestCase):
             self.assertTrue(ok4, msg4)
             self.assertEqual(len(sent[0]["sub_characters"]), 0)
 
+    def test_build_payload_skips_uncollected_and_placeholder_characters(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = {"homepage_url": "http://127.0.0.1:9", "homepage_upload_token": "tok_" + ("z" * 28)}
+            svc = HomepageSyncService(config=cfg, local_dir=Path(tmp))
+
+            empty_acc = {
+                "latest": {"character_name": "", "server_name": "", "level": None},
+                "character_summary": {},
+                "extended": {},
+                "samples": [],
+                "sessions": [],
+                "sub_characters": [],
+                "heatmap": [],
+                "equip_history": [],
+                "equipment_events": [],
+                "enchant_events": [],
+            }
+            placeholder_acc = {
+                "latest": {"character_name": "계정계정2", "server_name": "", "level": None},
+                "character_summary": {"character_name": "계정2"},
+                "extended": {},
+                "samples": [],
+                "sessions": [],
+                "sub_characters": [],
+                "heatmap": [],
+                "equip_history": [],
+                "equipment_events": [],
+                "enchant_events": [],
+            }
+            real_acc2 = {
+                "latest": {
+                    "character_name": "국민의힘",
+                    "character_id": "c-real-2",
+                    "server_name": "데포로쥬",
+                    "level": 44,
+                    "exp_percent": 12.34,
+                    "is_online": 1,
+                },
+                "character_summary": {"character_name": "국민의힘", "server_name": "데포로쥬", "level": 44},
+                "extended": {},
+                "samples": [],
+                "sessions": [],
+                "sub_characters": [],
+                "heatmap": [],
+                "equip_history": [],
+                "equipment_events": [],
+                "enchant_events": [],
+            }
+
+            # 1) 계정1이 로그인 중(캐릭터 없음)이고 계정2도 아직 없으면 대기 상태 반환, 계정계정1 생성 금지
+            svc._fetch_local = lambda port, path: (
+                empty_acc if (port == 8765 and path == "/api/analytics") else ({} if path == "/api/items" else None)
+            )
+            svc._fetch_enchant_events = lambda *a, **kw: []
+            payload, err = svc.build_payload()
+            self.assertIsNone(payload)
+            self.assertIn("PlayNC 로그인", err)
+
+            ok_wait, wait_msg = svc.sync_once()
+            self.assertFalse(ok_wait)
+            self.assertIn("PlayNC 로그인", wait_msg)
+            self.assertFalse(svc._session_char_synced)
+
+            # 2) 계정1은 아직 placeholder("계정계정2"), 계정2는 실캐릭터("국민의힘") → 계정2만 전송
+            def mixed_fetch(port, path):
+                if port == 8765 and path == "/api/analytics":
+                    return placeholder_acc
+                if port == 8766 and path == "/api/analytics":
+                    return real_acc2
+                if path == "/api/items":
+                    return {}
+                return None
+
+            svc._fetch_local = mixed_fetch
+            payload2, err2 = svc.build_payload()
+            self.assertEqual(err2, "")
+            self.assertEqual(len(payload2["characters"]), 1)
+            self.assertEqual(payload2["characters"][0]["character_name"], "국민의힘")
+            self.assertEqual(payload2["characters"][0]["account_label"], "계정2")
+            self.assertEqual(len(payload2["daily_summaries"]), 1)
+            self.assertEqual(payload2["daily_summaries"][0]["character_name"], "국민의힘")
+
 
 if __name__ == "__main__":
     unittest.main()
