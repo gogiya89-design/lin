@@ -14,6 +14,20 @@ import traceback
 import webbrowser
 from pathlib import Path
 
+from core.paths import (
+    get_app_root,
+    get_local_data_dir,
+    is_frozen_binary,
+    resolve_self_executable,
+    run_embedded_worker,
+)
+
+APP_VERSION = "1.0.1"
+
+if __name__ == "__main__" and "--worker" in sys.argv:
+    run_embedded_worker()
+    sys.exit(0)
+
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QApplication, QMessageBox
@@ -21,15 +35,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 from circus_brain_ui import MainWindow
 from core.accounts import AccountWorkerManager, classify_account_state
 from core.config import StandardConfig
-from core.paths import get_app_root, get_local_data_dir, is_frozen_binary, run_embedded_worker
 from core.sync import HomepageSyncService, format_account_summary
-
-
-APP_VERSION = "1.0.1"
-
-if __name__ == "__main__" and "--worker" in sys.argv:
-    run_embedded_worker()
-    sys.exit(0)
 
 
 def _import_update_client():
@@ -246,7 +252,7 @@ class AppController:
         uc = _import_update_client()
         if uc is None:
             return
-        install_dir = Path(sys.executable).resolve().parent if is_frozen_binary() else get_app_root()
+        install_dir = resolve_self_executable(("CircusStandard.exe",)).parent if is_frozen_binary() else get_app_root()
         uc.apply_pending_updater_swap(install_dir)
         token = str(self.cfg.get("homepage_upload_token") or "").strip()
         if not token:
@@ -272,8 +278,9 @@ class AppController:
             release=release,
         )
         if action == "update":
-            install_dir = Path(sys.executable).resolve().parent if is_frozen_binary() else get_app_root()
-            target_exe = Path(sys.executable).resolve() if is_frozen_binary() else (get_app_root() / "app.py")
+            self_exe = resolve_self_executable(("CircusStandard.exe",)) if is_frozen_binary() else (get_app_root() / "app.py")
+            install_dir = self_exe.parent if is_frozen_binary() else get_app_root()
+            target_exe = self_exe
             token = str(self.cfg.get("homepage_upload_token") or "").strip()
             ok, err = uc.launch_updater(
                 product="standard",
@@ -343,12 +350,12 @@ class AppController:
         if os.name != "nt":
             return
         if is_frozen_binary():
-            target = Path(sys.executable).resolve()
+            target = resolve_self_executable(("CircusStandard.exe",))
             workdir = target.parent
         else:
             workdir = get_app_root()
             bat = workdir / "run.bat"
-            target = bat if bat.exists() else Path(sys.executable).resolve()
+            target = bat if bat.exists() else resolve_self_executable()
 
         if _is_running_inside_temp_archive(target):
             QMessageBox.warning(

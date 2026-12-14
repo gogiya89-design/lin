@@ -115,6 +115,26 @@ class SharedProcessManagerTests(unittest.TestCase):
             shutdown = manager.shutdown_worker('1', process=result.get('process'), timeout_sec=5)
             self.assertTrue(shutdown['closed'], shutdown)
 
+    def test_missing_executable_reports_exact_path_and_logs_command(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            exe_dir = root / 'CircusStandard'
+            exe_dir.mkdir()
+            missing_exe = exe_dir / 'app.exe'
+            port = free_port()
+            accounts = {
+                '1': {'key': '1', 'label': '계정1', 'env_account': 'Account 1',
+                      'port': port, 'profile': 'chrome-profile', 'db': 'gamelog.sqlite3'}
+            }
+            manager = SharedGameLogProcessManager(exe_dir, root / 'local', accounts)
+            result = manager.start_worker('1', [str(missing_exe), '--worker'], cwd=exe_dir, startup_timeout=3)
+            self.assertFalse(result['ok'])
+            self.assertIn(str(missing_exe), result['error'])
+            self.assertIn('실행 파일을 찾을 수 없습니다', result['error'])
+            log_text = Path(result['log_path']).read_text(encoding='utf-8')
+            self.assertIn('[start_worker]', log_text)
+            self.assertIn(str(missing_exe), log_text)
+
 
 if __name__ == '__main__':
     unittest.main()

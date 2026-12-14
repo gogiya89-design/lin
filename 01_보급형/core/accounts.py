@@ -14,7 +14,7 @@ import urllib.request
 import webbrowser
 from pathlib import Path
 
-from core.paths import get_gamelog_dir, get_local_data_dir, is_frozen_binary
+from core.paths import get_gamelog_dir, get_local_data_dir, is_frozen_binary, resolve_self_executable
 
 # Account ports, Chrome profiles and database names have one canonical source.
 _GAMELOG_DIR = get_gamelog_dir()
@@ -137,19 +137,20 @@ class AccountWorkerManager:
         return bool(p and p.poll() is None)
 
     def _resolve_pythonw(self) -> str:
-        exe = Path(sys.executable)
+        exe = resolve_self_executable()
         if not is_frozen_binary():
             cand = exe.with_name("pythonw.exe")
             return str(cand if cand.exists() else exe)
         found = shutil.which("pythonw.exe") or shutil.which("pyw.exe") or shutil.which("python.exe")
-        if found and os.path.abspath(found) != os.path.abspath(sys.executable):
+        if found and os.path.abspath(found) != os.path.abspath(str(exe)):
             return found
         return ""
 
     def _build_worker_command(self) -> tuple[list[str], str]:
         if is_frozen_binary():
-            cwd = self.gamelog_dir if self.gamelog_dir.exists() else Path(sys.executable).resolve().parent
-            return ([sys.executable, "--worker"], str(cwd))
+            exe = resolve_self_executable(("CircusStandard.exe",))
+            cwd = self.gamelog_dir if self.gamelog_dir.exists() else exe.parent
+            return ([str(exe), "--worker"], str(cwd))
         app_py = self.gamelog_dir / "app.py"
         if not app_py.exists():
             raise FileNotFoundError(f"GameLog/app.py 를 찾을 수 없습니다: {self.gamelog_dir}")

@@ -64,6 +64,38 @@ class FirstInstallAndPackagingTests(unittest.TestCase):
         ).read_text(encoding="utf-8")
         self.assertIn('json.has("sync_interval_min")', kt)
 
+    def test_nuitka_builders_bundle_and_verify_playwright_driver(self):
+        for rel_path in ("01_보급형/build_nuitka.py", "02_고급형/build_nuitka.py"):
+            src = (REPO_ROOT / rel_path).read_text(encoding="utf-8")
+            self.assertIn("_ensure_playwright_driver_bundled", src, rel_path)
+            self.assertIn('"playwright" / "driver" / "package" / "cli.js"', src, rel_path)
+
+        std_app = (REPO_ROOT / "01_보급형" / "app.py").read_text(encoding="utf-8")
+        self.assertLess(std_app.index('"--worker" in sys.argv'), std_app.index("from PySide6"))
+        gamelog_app = (GAMELOG_DIR / "app.py").read_text(encoding="utf-8")
+        self.assertIn("PLAYWRIGHT_NODEJS_PATH", gamelog_app)
+
+    def test_resolve_self_executable_recovers_when_sys_executable_is_stale(self):
+        import importlib.util
+        from unittest.mock import patch
+
+        paths_file = REPO_ROOT / "01_보급형" / "core" / "paths.py"
+        spec = importlib.util.spec_from_file_location("std_core_paths_test", str(paths_file))
+        mod = importlib.util.module_from_spec(spec)
+        assert spec and spec.loader
+        spec.loader.exec_module(mod)
+
+        with tempfile.TemporaryDirectory() as td:
+            dist_dir = Path(td)
+            real_exe = dist_dir / "CircusStandard.exe"
+            real_exe.write_bytes(b"MZ")
+            stale_exe = dist_dir / "app.exe"
+            with patch.object(mod.sys, "executable", str(stale_exe)), \
+                 patch.object(mod.sys, "argv", [str(stale_exe)]), \
+                 patch.object(mod.sys, "__nuitka_binary_dir", str(dist_dir), create=True):
+                resolved = mod.resolve_self_executable(("CircusStandard.exe",))
+                self.assertEqual(resolved, real_exe.resolve())
+
 
 if __name__ == "__main__":
     unittest.main()

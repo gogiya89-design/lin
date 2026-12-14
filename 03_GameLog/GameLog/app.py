@@ -45,9 +45,29 @@ def character_identity(info):
     return f"name:{name}" if name else ""
 # 로그인 쿠키와 사이트 저장소가 재실행 후에도 남도록 고정된 사용자 데이터 폴더를 사용한다.
 PROFILE.mkdir(parents=True, exist_ok=True)
+def _resolve_frozen_exe_dir() -> Path:
+    if os.name == "nt":
+        try:
+            import ctypes
+            buf_size = 32768
+            buf = ctypes.create_unicode_buffer(buf_size)
+            length = ctypes.windll.kernel32.GetModuleFileNameW(None, buf, buf_size)
+            if 0 < length < buf_size and buf.value:
+                p = Path(buf.value)
+                if p.is_file():
+                    return p.resolve().parent
+        except Exception:
+            pass
+    return Path(sys.executable).resolve().parent
+
+
 _module_web = Path(__file__).resolve().parent / "web"
 _exe_web = Path(sys.executable).resolve().parent / "web"
-WEB = _module_web if _module_web.is_dir() else (_exe_web if _exe_web.is_dir() else _module_web)
+_frozen_web = _resolve_frozen_exe_dir() / "web"
+WEB = (
+    _module_web if _module_web.is_dir()
+    else (_frozen_web if _frozen_web.is_dir() else (_exe_web if _exe_web.is_dir() else _module_web))
+)
 CHAR_URL = "https://lineageclassic.plaync.com/ko-kr/my/profile/character"
 WAREHOUSE_URL = "https://lineageclassic.plaync.com/ko-kr/my/profile/warehouse"
 stop_event = threading.Event()
@@ -3573,6 +3593,13 @@ async def automatic_inventory_scan(page):
 async def collect_loop():
     if async_playwright is None:
         raise RuntimeError("playwright 패키지가 설치되어 있지 않습니다.")
+    if not os.environ.get("PLAYWRIGHT_NODEJS_PATH"):
+        _node_name = "node.exe" if os.name == "nt" else "node"
+        for _cand_dir in (_resolve_frozen_exe_dir(), Path(sys.executable).resolve().parent, Path(__file__).resolve().parent):
+            _node_cand = _cand_dir / "playwright" / "driver" / _node_name
+            if _node_cand.is_file():
+                os.environ["PLAYWRIGHT_NODEJS_PATH"] = str(_node_cand.resolve())
+                break
     async with async_playwright() as p:
         profile_path = str(PROFILE.resolve())
         launch_args = ["--window-size=390,844", "--force-device-scale-factor=1",

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import threading
 import time
@@ -170,6 +171,22 @@ class SharedGameLogProcessManager:
                     work_cwd = exe_parent
             if not work_cwd.is_dir():
                 work_cwd = self.local_dir
+            if not command_list or not str(command_list[0] or "").strip():
+                return {"ok": False, "attached": False, "process": None,
+                        "health": None, "error": f"{cfg['label']} 실행 명령이 비어 있습니다.",
+                        "log_path": str(log_path)}
+            cmd0 = str(command_list[0])
+            cmd0_exists = Path(cmd0).is_file() or bool(shutil.which(cmd0))
+            try:
+                with open(log_path, "a", encoding="utf-8", buffering=1) as log_file:
+                    log_file.write(f"[start_worker] cmd={command_list!r} cwd={str(work_cwd)!r}\n")
+            except Exception:
+                pass
+            if not cmd0_exists:
+                return {"ok": False, "attached": False, "process": None,
+                        "health": None,
+                        "error": f"{cfg['label']} 실행 파일을 찾을 수 없습니다: {cmd0}\n작업 폴더: {work_cwd}\n로그: {log_path}",
+                        "log_path": str(log_path)}
             proc = None
             try:
                 with open(log_path, "a", encoding="utf-8", buffering=1) as log_file:

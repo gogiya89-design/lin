@@ -17,17 +17,69 @@ APP_VERSION = "1.0.1"
 
 
 def _is_compiled_binary():
+    main_mod = sys.modules.get("__main__")
     return bool(
         getattr(sys, "frozen", False)
         or ("__compiled__" in globals())
         or getattr(sys, "__nuitka_binary_dir", "")
+        or (main_mod is not None and getattr(main_mod, "__compiled__", None) is not None)
     )
+
+
+def _resolve_self_executable(expected_names=("LinMonitor_v9.exe",)):
+    candidates = []
+    if os.name == "nt":
+        try:
+            import ctypes as _ctypes
+
+            buf_size = 32768
+            buf = _ctypes.create_unicode_buffer(buf_size)
+            length = _ctypes.windll.kernel32.GetModuleFileNameW(None, buf, buf_size)
+            if 0 < length < buf_size and buf.value:
+                candidates.append(buf.value)
+        except Exception:
+            pass
+    if sys.executable:
+        candidates.append(sys.executable)
+    if sys.argv and sys.argv[0]:
+        candidates.append(sys.argv[0])
+    nuitka_dir = getattr(sys, "__nuitka_binary_dir", "")
+    if nuitka_dir:
+        for name in expected_names:
+            candidates.append(os.path.join(nuitka_dir, name))
+    for cand in list(candidates):
+        try:
+            parent = os.path.dirname(os.path.abspath(cand))
+            for name in expected_names:
+                candidates.append(os.path.join(parent, name))
+        except Exception:
+            pass
+    seen = set()
+    for cand in candidates:
+        try:
+            resolved = os.path.abspath(cand)
+        except Exception:
+            resolved = cand
+        key = resolved.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        if os.path.isfile(resolved):
+            return resolved
+    return os.path.abspath(sys.executable or sys.argv[0])
+
+
+def _configure_bundled_playwright(exe_dir):
+    node_name = "node.exe" if os.name == "nt" else "node"
+    node_exe = os.path.join(exe_dir, "playwright", "driver", node_name)
+    if os.path.isfile(node_exe) and not os.environ.get("PLAYWRIGHT_NODEJS_PATH"):
+        os.environ["PLAYWRIGHT_NODEJS_PATH"] = os.path.abspath(node_exe)
 
 
 def _app_base_dir():
     # EXE(Nuitka/PyInstaller)로 실행하면 EXE 위치, 아니면 이 파일 위치를 기준 폴더로 사용
     if _is_compiled_binary():
-        return os.path.dirname(os.path.abspath(sys.executable))
+        return os.path.dirname(_resolve_self_executable())
     return os.path.dirname(os.path.abspath(__file__))
 
 
@@ -48,6 +100,9 @@ if sys.stderr is None:
 def _run_embedded_worker():
     """EXE에서 --worker 로 내장 GameLog 수집기를 실행한다."""
     import runpy
+
+    if _is_compiled_binary():
+        _configure_bundled_playwright(os.path.dirname(_resolve_self_executable()))
 
     try:
         worker_mod = importlib.import_module("gamelog_worker_mod")
@@ -1455,9 +1510,10 @@ class GameLogManager:
         # 2) EXE 모드: PATH/표준경로/레지스트리에서 pythonw.exe 탐색
         if _is_compiled_binary():
             import shutil as _sh
+            self_exe = _resolve_self_executable()
             for name in ("pythonw.exe", "pyw.exe"):
                 p = _sh.which(name)
-                if p and os.path.abspath(p) != os.path.abspath(sys.executable):
+                if p and os.path.abspath(p) != os.path.abspath(self_exe):
                     return p
             bases = [
                 os.path.join(os.environ.get('LOCALAPPDATA', ''),
@@ -1545,8 +1601,9 @@ class GameLogManager:
         app_py = os.path.join(self.dir, 'app.py') if self.dir else ''
         has_embedded = importlib.util.find_spec('gamelog_worker_mod') is not None
         if _is_compiled_binary() or (not (app_py and os.path.exists(app_py)) and has_embedded):
-            cwd = self.dir if (self.dir and os.path.isdir(self.dir)) else BASE_DIR
-            return [sys.executable, '--worker'], cwd
+            self_exe = _resolve_self_executable()
+            cwd = self.dir if (self.dir and os.path.isdir(self.dir)) else os.path.dirname(self_exe)
+            return [self_exe, '--worker'], cwd
         if not (app_py and os.path.exists(app_py)):
             raise FileNotFoundError(f'GameLog/app.py를 찾을 수 없습니다: {self.dir or BASE_DIR}')
         pyw = self._pythonw()
@@ -1816,12 +1873,12 @@ class LineageMonitorApp:
         try:
             is_frozen = _is_compiled_binary()
             if is_frozen:
-                target = os.path.abspath(sys.executable)
+                target = _resolve_self_executable()
                 workdir = os.path.dirname(target)
             else:
                 workdir = BASE_DIR
                 bat = os.path.join(BASE_DIR, "RUN_LinMonitor_v9.bat")
-                target = bat if os.path.exists(bat) else os.path.abspath(sys.executable)
+                target = bat if os.path.exists(bat) else _resolve_self_executable()
             low = target.lower().replace("/", "\\")
             if any(tok in low for tok in ("\\appdata\\local\\temp\\temp", "\\temp\\rar$", "\\temp\\7z", "\\temp\\wz")):
                 messagebox.showwarning(
@@ -2795,7 +2852,7 @@ class LineageMonitorApp:
         )
         if action == "update":
             install_dir = _Path(BASE_DIR)
-            target_exe = _Path(sys.executable).resolve() if _is_compiled_binary() else _Path(__file__).resolve()
+            target_exe = _Path(_resolve_self_executable()) if _is_compiled_binary() else _Path(__file__).resolve()
             token = str(self.config.get("homepage_upload_token") or "").strip()
             ok, err = uc.launch_updater(
                 product="advanced",

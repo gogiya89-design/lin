@@ -264,6 +264,7 @@ def build_with_nuitka(version: str):
     if STAGE_PKG_DIR.exists():
         shutil.rmtree(STAGE_PKG_DIR)
     dist_folder.rename(STAGE_PKG_DIR)
+    _ensure_playwright_driver_bundled(STAGE_PKG_DIR)
 
     # 3-B. Shared updater (LinUpdater.exe — lightweight onefile binary inside release folder)
     print("[4/5] 공통 업데이터 LinUpdater.exe 컴파일 중...")
@@ -294,8 +295,38 @@ def build_with_nuitka(version: str):
     shutil.copytree(STAGE_PKG_DIR, RELEASE_DIR)
 
 
+def _ensure_playwright_driver_bundled(pkg_dir: Path):
+    """Ensure playwright/driver (especially node.exe and package/cli.js) is present in Nuitka dist."""
+    node_name = "node.exe" if os.name == "nt" else "node"
+    dst_driver = pkg_dir / "playwright" / "driver"
+    if (dst_driver / node_name).is_file() and (dst_driver / "package" / "cli.js").is_file():
+        return
+    try:
+        import playwright  # type: ignore
+
+        src_driver = Path(playwright.__file__).resolve().parent / "driver"
+    except Exception as exc:
+        raise RuntimeError(f"빌드 환경에서 playwright driver 경로를 찾을 수 없습니다: {exc}") from exc
+    if not (src_driver / node_name).is_file():
+        raise RuntimeError(f"playwright driver 바이너리를 찾을 수 없습니다: {src_driver / node_name}")
+    dst_driver.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(src_driver, dst_driver, dirs_exist_ok=True)
+
+
 def verify_and_package(version: str):
     print("[5/5] 소스 노출 점검, 업데이트 ZIP / manifest / Setup.exe 생성 중...")
+    node_name = "node.exe" if os.name == "nt" else "node"
+    required_paths = [
+        RELEASE_DIR / EXE_NAME,
+        RELEASE_DIR / UPDATER_NAME,
+        RELEASE_DIR / "web" / "index.html",
+        RELEASE_DIR / "playwright" / "driver" / node_name,
+        RELEASE_DIR / "playwright" / "driver" / "package" / "cli.js",
+    ]
+    missing = [str(p) for p in required_paths if not p.is_file()]
+    if missing:
+        raise RuntimeError(f"배포 폴더 필수 파일이 누락되었습니다: {missing}")
+
     own_py_names = {
         "app.py",
         "circus_brain_ui.py",
