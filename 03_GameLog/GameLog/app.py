@@ -3762,6 +3762,7 @@ def tray():
 
 
 def main():
+    global PORT
     print(f"GameLog {APP_VERSION} 시작 · account={ACCOUNT_LABEL} · port={PORT} · pid={os.getpid()}")
     diag_log(f"START version={APP_VERSION} account={ACCOUNT_LABEL} port={PORT} pid={os.getpid()} db={DB.name}")
     print(f"DB 경로: {DB.resolve()}")
@@ -3781,16 +3782,40 @@ def main():
     threading.Thread(target=dashboard_cache_loop, daemon=True, name="gamelog-dashboard-cache").start()
     threading.Thread(target=retention_loop, args=(DB, stop_event), daemon=True, name="gamelog-retention").start()
     # 포트 점유 여부를 Chrome 실행 전에 동기적으로 확인한다.
-    # 이전 버전 서버가 남아 있으면 새 Chrome만 뜨고 구버전 대시보드가 열리는 현상을 방지한다.
-    try:
-        http_server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
-        http_server.daemon_threads = True
-        http_server.request_queue_size = 64
-        http_server.block_on_close = False
-    except OSError as exc:
-        diag_log(f"SERVER_BIND_ERROR port={PORT} type={type(exc).__name__} message={exc}")
-        print(f"대시보드 포트 {PORT} 사용 불가: {exc}")
+    # 기본 포트(8765/8766)가 Windows 예약 포트나 다른 프로세스로 막혀 있으면 자동으로 대체 포트를 사용한다.
+    http_server = None
+    bind_errors = []
+    candidate_ports = []
+    for cand in (PORT, PORT + 10, PORT + 20, PORT + 100, PORT + 200, 0):
+        if 0 <= cand <= 65535 and cand not in candidate_ports:
+            candidate_ports.append(cand)
+    for cand_port in candidate_ports:
+        try:
+            http_server = ThreadingHTTPServer(("127.0.0.1", cand_port), Handler)
+            http_server.daemon_threads = True
+            http_server.request_queue_size = 64
+            http_server.block_on_close = False
+            PORT = int(http_server.server_port)
+            break
+        except OSError as exc:
+            bind_errors.append(f"{cand_port}: {type(exc).__name__}: {exc}")
+            diag_log(f"SERVER_BIND_ERROR port={cand_port} type={type(exc).__name__} message={exc}")
+    if http_server is None:
+        print(f"대시보드 포트 바인딩 실패: {'; '.join(bind_errors)}")
         raise SystemExit(2)
+
+    acc_key = "2" if ("2" in str(ACCOUNT_LABEL) or DB.name == "gamelog-account2.sqlite3") else "1"
+    port_file_raw = str(os.environ.get("GAMELOG_PORT_FILE") or "").strip()
+    port_file = Path(port_file_raw) if port_file_raw else (BASE / f"worker-account{acc_key}.port")
+    try:
+        port_file.parent.mkdir(parents=True, exist_ok=True)
+        port_file.write_text(
+            json.dumps({"port": PORT, "pid": os.getpid(), "account": ACCOUNT_LABEL}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+    except Exception:
+        pass
+
     threading.Thread(target=web_server, args=(http_server,), daemon=True).start()
     # 통합 런처에서 시작한 수집기는 별도 트레이/터미널/대시보드를 만들지 않는다.
     if os.environ.get("GAMELOG_MANAGED_WORKER") != "1":
@@ -3803,6 +3828,11 @@ def main():
     finally:
         stop_event.set()
         analytics_refresh_event.set(); items_refresh_event.set()
+        try:
+            if port_file.is_file():
+                port_file.unlink()
+        except Exception:
+            pass
         try: http_server.shutdown()
         except Exception: pass
         try: http_server.server_close()

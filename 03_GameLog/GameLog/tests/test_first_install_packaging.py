@@ -96,6 +96,19 @@ class FirstInstallAndPackagingTests(unittest.TestCase):
                 resolved = mod.resolve_self_executable(("CircusStandard.exe",))
                 self.assertEqual(resolved, real_exe.resolve())
 
+    def test_homepage_sync_resolves_runtime_port_file(self):
+        import json as _json
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            svc = homepage_sync.HomepageSyncService(
+                config={"homepage_upload_token": "x" * 32, "homepage_auto_sync": True},
+                local_dir=tmp_dir,
+            )
+            self.assertEqual(svc._resolve_account_port("1", 8765), 8765)
+            (tmp_dir / "worker-account1.port").write_text(_json.dumps({"port": 8775}), encoding="utf-8")
+            self.assertEqual(svc._resolve_account_port("1", 8765), 8775)
+
 
 if __name__ == "__main__":
     unittest.main()

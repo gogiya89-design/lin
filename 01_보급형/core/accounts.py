@@ -96,8 +96,12 @@ class AccountWorkerManager:
             return None
 
     def probe_account(self, key: str, include_analytics: bool = True) -> dict:
-        port = self.accounts[key]["port"]
+        default_port = int(self.accounts[key]["port"])
+        port = self.process_manager.get_effective_port(key)
         health = self._http_get_json(port, "/api/health", timeout=1.5)
+        if health is None and port != default_port:
+            port = default_port
+            health = self._http_get_json(port, "/api/health", timeout=1.5)
         status = self._http_get_json(port, "/api/status", timeout=1.5) if health else None
         analytics = self._http_get_json(port, "/api/analytics", timeout=2.5) if (health and include_analytics) else None
         return {"health": health, "status": status, "analytics": analytics}
@@ -246,6 +250,5 @@ class AccountWorkerManager:
         self.wake_evt.set()
 
     def open_dashboard(self, key: str):
-        port = self.accounts[key]["port"]
-        webbrowser.open(f"http://127.0.0.1:{port}")
+        self.process_manager.open_dashboard(key)
 

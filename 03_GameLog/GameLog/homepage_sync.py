@@ -297,6 +297,18 @@ class HomepageSyncService:
             self.trigger_evt.wait(wait_sec)
             self.trigger_evt.clear()
 
+    def _resolve_account_port(self, key: str, default_port: int) -> int:
+        port_file = self.local_dir / f"worker-account{key}.port"
+        try:
+            if port_file.is_file():
+                data = json.loads(port_file.read_text(encoding="utf-8"))
+                port_val = int((data or {}).get("port") or 0)
+                if 1 <= port_val <= 65535:
+                    return port_val
+        except Exception:
+            pass
+        return int(default_port)
+
     def _fetch_local(self, port: int, path: str) -> dict | None:
         try:
             with self._local_opener.open(f"http://127.0.0.1:{port}{path}", timeout=4) as r:
@@ -680,10 +692,14 @@ class HomepageSyncService:
         self._pending_snapshot_hashes = {}
 
         for acc in DEFAULT_ACCOUNTS.values():
-            data = self._fetch_local(acc["port"], "/api/analytics")
+            acc_port = self._resolve_account_port(acc["key"], acc["port"])
+            data = self._fetch_local(acc_port, "/api/analytics")
+            if not data and acc_port != acc["port"]:
+                acc_port = acc["port"]
+                data = self._fetch_local(acc_port, "/api/analytics")
             if not data:
                 continue
-            items_data = self._fetch_local(acc["port"], "/api/items")
+            items_data = self._fetch_local(acc_port, "/api/items")
             latest = data.get("latest") or {}
             cs = data.get("character_summary") or {}
             ext = data.get("extended") or {}

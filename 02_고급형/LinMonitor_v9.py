@@ -1655,12 +1655,13 @@ class GameLogManager:
         threading.Thread(target=_do, daemon=True).start()
 
     def open_dashboard(self, key):
+        eff_port = self.process_manager.get_effective_port(key)
         try:
             import webbrowser
-            webbrowser.open('http://127.0.0.1:%d' % self.ACCOUNTS[key]['port'])
+            webbrowser.open('http://127.0.0.1:%d' % eff_port)
         except Exception:
             messagebox.showinfo('대시보드',
-                '브라우저를 열지 못했습니다.\n직접 접속: http://127.0.0.1:%d' % self.ACCOUNTS[key]['port'])
+                '브라우저를 열지 못했습니다.\n직접 접속: http://127.0.0.1:%d' % eff_port)
 
     def has_running_workers(self):
         running = []
@@ -3110,9 +3111,24 @@ class LineageMonitorApp:
                 "monitor_state": monitor_state,
             }
 
+    def _resolve_gamelog_port(self, key, default_port):
+        try:
+            base = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "GameLogLocal")
+            pf = os.path.join(base, f"worker-account{key}.port")
+            if os.path.isfile(pf):
+                with open(pf, "r", encoding="utf-8") as fh:
+                    p = int((json.load(fh) or {}).get("port") or 0)
+                if 1 <= p <= 65535:
+                    return p
+        except Exception:
+            pass
+        return int(default_port)
+
     def _refresh_account_character_context(self, account_label):
         """Refresh the representative-character identity off the Tk/UI thread."""
-        port = 8765 if account_label == "계정1" else 8766
+        key = "1" if account_label == "계정1" else "2"
+        default_port = 8765 if key == "1" else 8766
+        port = self._resolve_gamelog_port(key, default_port)
         context = None
         try:
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/analytics", timeout=0.45) as response:
@@ -3784,7 +3800,10 @@ class LineageMonitorApp:
     def _refresh_gamelog_worker(self):
         local = os.environ.get("LOCALAPPDATA", os.path.expanduser("~"))
         base=os.path.join(local,"GameLogLocal")
-        configs=[(8765,os.path.join(base,"gamelog.sqlite3")),(8766,os.path.join(base,"gamelog-account2.sqlite3"))]
+        configs=[
+            (self._resolve_gamelog_port("1", 8765), os.path.join(base, "gamelog.sqlite3")),
+            (self._resolve_gamelog_port("2", 8766), os.path.join(base, "gamelog-account2.sqlite3")),
+        ]
         out=[]
         for port,dbpath in configs:
             try:

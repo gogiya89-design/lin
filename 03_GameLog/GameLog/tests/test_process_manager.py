@@ -135,6 +135,53 @@ class SharedProcessManagerTests(unittest.TestCase):
             self.assertIn('[start_worker]', log_text)
             self.assertIn(str(missing_exe), log_text)
 
+    def test_fallback_port_when_default_port_is_blocked(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            gamelog = root / 'GameLog'
+            gamelog.mkdir()
+            app_py = gamelog / 'app.py'
+            app_py.write_text(FAKE_APP, encoding='utf-8')
+            blocker = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            blocker.bind(('127.0.0.1', 0))
+            blocker.listen(1)
+            blocked_port = blocker.getsockname()[1]
+            try:
+                accounts = {
+                    '1': {'key': '1', 'label': '계정1', 'env_account': 'Account 1',
+                          'port': blocked_port, 'profile': 'chrome-profile', 'db': 'gamelog.sqlite3'}
+                }
+                manager = SharedGameLogProcessManager(gamelog, root / 'local', accounts)
+                result = manager.start_worker('1', [sys.executable, str(app_py)], cwd=gamelog, startup_timeout=8)
+                self.assertTrue(result['ok'], result)
+                live_port = int(result['health']['port'])
+                self.assertNotEqual(live_port, blocked_port)
+                self.assertEqual(manager.get_effective_port('1'), live_port)
+                self.assertIsNotNone(manager.probe('1'))
+                shutdown = manager.shutdown_worker('1', process=result.get('process'), timeout_sec=5)
+                self.assertTrue(shutdown['closed'], shutdown)
+                self.assertFalse((root / 'local' / 'worker-account1.port').exists())
+            finally:
+                blocker.close()
+
+    def test_early_exit_includes_log_tail(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            gamelog = root / 'GameLog'
+            gamelog.mkdir()
+            app_py = gamelog / 'app.py'
+            app_py.write_text("import sys\nprint('대시보드 포트 바인딩 실패 테스트')\nsys.exit(2)\n", encoding='utf-8')
+            port = free_port()
+            accounts = {
+                '1': {'key': '1', 'label': '계정1', 'env_account': 'Account 1',
+                      'port': port, 'profile': 'chrome-profile', 'db': 'gamelog.sqlite3'}
+            }
+            manager = SharedGameLogProcessManager(gamelog, root / 'local', accounts)
+            result = manager.start_worker('1', [sys.executable, str(app_py)], cwd=gamelog, startup_timeout=5)
+            self.assertFalse(result['ok'])
+            self.assertIn('종료 코드: 2', result['error'])
+            self.assertIn('대시보드 포트 바인딩 실패 테스트', result['error'])
+
 
 if __name__ == '__main__':
     unittest.main()
