@@ -91,6 +91,7 @@ class HomepageSyncService:
         self._hunt_session_hashes: dict[str, str] = {}
         self._pending_hunt_session_hashes: dict[str, str] = {}
         self._remote_sync_interval_min: int | None = None
+        self._session_char_synced: bool = False
         self._load_sync_state()
 
     def _load_sync_state(self):
@@ -281,13 +282,19 @@ class HomepageSyncService:
     def sync_async(self):
         threading.Thread(target=lambda: self.sync_once(force_sub=True), daemon=True, name="std-manual-sync").start()
 
+    def request_initial_sync(self):
+        if not self._session_char_synced and self.is_auto_enabled() and len(self.get_token()) >= 24:
+            self.trigger_evt.set()
+
     def _loop(self):
-        if self.stop_evt.wait(20):
+        if self.stop_evt.wait(10):
             return
         while not self.stop_evt.is_set():
+            synced_ok = False
             if self.is_auto_enabled() and len(self.get_token()) >= 24:
-                self.sync_once()
-            self.trigger_evt.wait(self.get_sync_interval_sec())
+                synced_ok, _ = self.sync_once()
+            wait_sec = self.get_sync_interval_sec() if (synced_ok or self._session_char_synced) else 15
+            self.trigger_evt.wait(wait_sec)
             self.trigger_evt.clear()
 
     def _fetch_local(self, port: int, path: str) -> dict | None:
@@ -1221,6 +1228,8 @@ class HomepageSyncService:
                     if payload.get("sub_characters"):
                         self._last_sub_full_sync_ts = time.time()
                 self._hunt_session_hashes.update(self._pending_hunt_session_hashes)
+                if chars:
+                    self._session_char_synced = True
                 self._save_sync_state()
 
             exp_txt = ", ".join(

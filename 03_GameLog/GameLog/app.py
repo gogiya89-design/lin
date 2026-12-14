@@ -1,4 +1,8 @@
-import asyncio, os, sqlite3, threading, webbrowser, json, hashlib, mimetypes, re, time
+import asyncio, os, sys, sqlite3, threading, webbrowser, json, hashlib, mimetypes, re, time
+if sys.stdout is None:
+    sys.stdout = open(os.devnull, "w")
+if sys.stderr is None:
+    sys.stderr = open(os.devnull, "w")
 from retention import compact_db, retention_loop
 from plaync_parser import (
     UI_NON_CHARACTER_LABELS,
@@ -41,7 +45,9 @@ def character_identity(info):
     return f"name:{name}" if name else ""
 # 로그인 쿠키와 사이트 저장소가 재실행 후에도 남도록 고정된 사용자 데이터 폴더를 사용한다.
 PROFILE.mkdir(parents=True, exist_ok=True)
-WEB = Path(__file__).parent / "web"
+_module_web = Path(__file__).resolve().parent / "web"
+_exe_web = Path(sys.executable).resolve().parent / "web"
+WEB = _module_web if _module_web.is_dir() else (_exe_web if _exe_web.is_dir() else _module_web)
 CHAR_URL = "https://lineageclassic.plaync.com/ko-kr/my/profile/character"
 WAREHOUSE_URL = "https://lineageclassic.plaync.com/ko-kr/my/profile/warehouse"
 stop_event = threading.Event()
@@ -3573,17 +3579,34 @@ async def collect_loop():
                       "--disable-background-timer-throttling", "--disable-features=Translate",
                       "--no-first-run", "--no-default-browser-check", "--disable-session-crashed-bubble"]
         async def launch(headless):
-            try:
-                return await p.chromium.launch_persistent_context(
-                    user_data_dir=profile_path, headless=headless, channel="chrome",
-                    viewport={"width":390,"height":844}, device_scale_factor=1,
-                    is_mobile=True, has_touch=True, args=launch_args)
-            except Exception as chrome_err:
-                print(f"Chrome 채널 실행 실패({type(chrome_err).__name__}), Playwright 기본 Chromium으로 전환 시도...")
-                return await p.chromium.launch_persistent_context(
-                    user_data_dir=profile_path, headless=headless,
-                    viewport={"width":390,"height":844}, device_scale_factor=1,
-                    is_mobile=True, has_touch=True, args=launch_args)
+            errors = []
+            for label, channel_arg in (
+                ("Chrome", "chrome"),
+                ("Microsoft Edge", "msedge"),
+                ("Playwright Chromium", None),
+            ):
+                kwargs = {
+                    "user_data_dir": profile_path,
+                    "headless": headless,
+                    "viewport": {"width": 390, "height": 844},
+                    "device_scale_factor": 1,
+                    "is_mobile": True,
+                    "has_touch": True,
+                    "args": launch_args,
+                }
+                if channel_arg:
+                    kwargs["channel"] = channel_arg
+                try:
+                    if channel_arg:
+                        print(f"{label} 브라우저 실행 시도...")
+                    return await p.chromium.launch_persistent_context(**kwargs)
+                except Exception as err:
+                    errors.append(f"{label}: {type(err).__name__}: {err}")
+                    print(f"{label} 실행 실패({type(err).__name__}), 다음 브라우저 확인 중...")
+            err_msg = "Google Chrome 또는 Microsoft Edge 브라우저를 실행할 수 없습니다. Chrome 설치 후 다시 시도해 주세요."
+            status.update(state="브라우저 실행 실패", error=err_msg)
+            diag_log("BROWSER_LAUNCH_FAILED " + " | ".join(errors))
+            raise RuntimeError(err_msg)
         print(ACCOUNT_LABEL + " Chrome 영구 프로필 사용:", profile_path)
         print("유효한 로그인 세션은 숨김 모드로 시도하고, 로그인이 필요할 때만 창을 표시합니다.")
         account_label_js = json.dumps(ACCOUNT_LABEL, ensure_ascii=False)

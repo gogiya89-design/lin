@@ -2,7 +2,7 @@
 ; 사용자 폴더(%LOCALAPPDATA%\CircusStandard)에 설치되므로 자동 업데이트 시 관리자 권한(UAC)이 필요 없습니다.
 
 #ifndef MyAppVersion
-  #define MyAppVersion "1.0.0"
+  #define MyAppVersion "1.0.1"
 #endif
 #ifndef SourceDir
   #define SourceDir "dist_nuitka\서커스단_보급형"

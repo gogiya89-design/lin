@@ -25,7 +25,7 @@ from core.paths import get_app_root, get_local_data_dir, is_frozen_binary, run_e
 from core.sync import HomepageSyncService, format_account_summary
 
 
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.0.1"
 
 if __name__ == "__main__" and "--worker" in sys.argv:
     run_embedded_worker()
@@ -145,7 +145,7 @@ def _create_windows_desktop_shortcut(shortcut_name: str, target: Path, workdir: 
 class UiSignals(QObject):
     accounts = Signal()
     sync = Signal(str, str)
-    account_note = Signal(int, str)
+    account_note = Signal(int, str, bool)
     update_found = Signal(object)
     auth_revoked = Signal(str)
     token_check_done = Signal(bool, int, str, str)
@@ -394,12 +394,15 @@ class AppController:
         duration = 15000 if str(text or "").startswith("🔔") else 6000
         self.win.say(text, duration)
 
-    def _account_note(self, n, text):
+    def _account_note(self, n, text, is_error=False):
         if not text:
             return
         card = self.win.cards[n - 1]
         card.push_event(text)
         self.win.say(text.splitlines()[0], 7000)
+        if is_error:
+            _write_ui_log(f"account {n} worker error: {text}")
+            QMessageBox.warning(self.win, f"계정 {n} 수집기 실행 오류", text)
 
     def refresh_accounts(self):
         for key in ("1", "2"):
@@ -438,6 +441,8 @@ class AppController:
                         card.push_event(f"🔄 캐릭터 전환 감지: {prev_cname} → {cur_cname}")
                     card.last_char_key = cur_ckey
                     card.last_char_name = cur_cname
+                    if not getattr(self.sync_svc, "_session_char_synced", False) and hasattr(self.sync_svc, "request_initial_sync"):
+                        self.sync_svc.request_initial_sync()
                 try:
                     summary = format_account_summary(analytics_obj).replace("\n", " · ")
                 except Exception:
@@ -454,11 +459,11 @@ class AppController:
         if not alive:
             card.set_running(True)
             card.set_status("◐ 수집기 시작 중...", "#b07820")
-            card.push_event("Chrome 실행 · PlayNC 로그인 대기")
+            card.push_event("Chrome/Edge 실행 · PlayNC 로그인 대기")
             self.accounts.start_account(
                 key,
                 open_dashboard=False,
-                on_done=lambda err, n=n: self.signals.account_note.emit(n, err or ""),
+                on_done=lambda err, n=n: self.signals.account_note.emit(n, err or "", bool(err)),
             )
             return
         card.push_event("계정 중지")

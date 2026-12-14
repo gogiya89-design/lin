@@ -95,6 +95,26 @@ class SharedProcessManagerTests(unittest.TestCase):
             self.assertTrue(result['ok'])
             self.assertTrue(result['closed'])
 
+    def test_embedded_worker_command_starts_without_app_py_on_disk(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            # Simulate Nuitka release dir containing NO app.py on disk
+            exe_dir = root / 'CircusStandard'
+            exe_dir.mkdir()
+            stub = root / 'embedded_stub.py'
+            stub.write_text('import sys\n' + FAKE_APP, encoding='utf-8')
+            port = free_port()
+            accounts = {
+                '1': {'key': '1', 'label': '계정1', 'env_account': 'Account 1',
+                      'port': port, 'profile': 'chrome-profile', 'db': 'gamelog.sqlite3'}
+            }
+            manager = SharedGameLogProcessManager(exe_dir, root / 'local', accounts)
+            result = manager.start_worker('1', [sys.executable, str(stub), '--worker'], cwd=exe_dir, startup_timeout=8)
+            self.assertTrue(result['ok'], result)
+            self.assertFalse(result['attached'])
+            shutdown = manager.shutdown_worker('1', process=result.get('process'), timeout_sec=5)
+            self.assertTrue(shutdown['closed'], shutdown)
+
 
 if __name__ == '__main__':
     unittest.main()

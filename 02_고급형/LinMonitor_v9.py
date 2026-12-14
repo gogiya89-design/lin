@@ -10,13 +10,18 @@ LinMonitor v9 - 다중 감시 창(OnTopReplica) + 펫 HP 자동 추적
 import sys
 import os
 import importlib
+import importlib.util
 
 
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.0.1"
 
 
 def _is_compiled_binary():
-    return bool(getattr(sys, "frozen", False) or ("__compiled__" in globals()))
+    return bool(
+        getattr(sys, "frozen", False)
+        or ("__compiled__" in globals())
+        or getattr(sys, "__nuitka_binary_dir", "")
+    )
 
 
 def _app_base_dir():
@@ -38,6 +43,39 @@ if sys.stderr is None:
         sys.stderr = open(LOG_FILE, "a", encoding="utf-8")
     except Exception:
         sys.stderr = open(os.devnull, "w")
+
+
+def _run_embedded_worker():
+    """EXE에서 --worker 로 내장 GameLog 수집기를 실행한다."""
+    import runpy
+
+    try:
+        worker_mod = importlib.import_module("gamelog_worker_mod")
+    except ModuleNotFoundError:
+        worker_mod = None
+    if worker_mod is not None and callable(getattr(worker_mod, "main", None)):
+        worker_mod.main()
+        return
+
+    candidates = [
+        os.path.abspath(os.path.join(BASE_DIR, "..", "03_GameLog", "GameLog")),
+        os.path.join(BASE_DIR, "GameLog"),
+    ]
+    for cand in candidates:
+        app_py = os.path.join(cand, "app.py")
+        if os.path.exists(app_py):
+            if cand not in sys.path:
+                sys.path.insert(0, cand)
+            os.chdir(cand)
+            sys.argv = [app_py]
+            runpy.run_path(app_py, run_name="__main__")
+            return
+    raise FileNotFoundError(f"GameLog/app.py 또는 내장 수집기 모듈을 찾을 수 없습니다: {BASE_DIR}")
+
+
+if __name__ == "__main__" and "--worker" in sys.argv:
+    _run_embedded_worker()
+    sys.exit(0)
 
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
@@ -1415,7 +1453,7 @@ class GameLogManager:
         if cfg and os.path.exists(cfg):
             return cfg
         # 2) EXE 모드: PATH/표준경로/레지스트리에서 pythonw.exe 탐색
-        if getattr(sys, "frozen", False):
+        if _is_compiled_binary():
             import shutil as _sh
             for name in ("pythonw.exe", "pyw.exe"):
                 p = _sh.which(name)
@@ -1503,14 +1541,24 @@ class GameLogManager:
         threading.Thread(target=self._start_bg, args=(key,), daemon=True,
                          name='gamelog-start-'+key).start()
 
+    def _build_worker_command(self):
+        app_py = os.path.join(self.dir, 'app.py') if self.dir else ''
+        has_embedded = importlib.util.find_spec('gamelog_worker_mod') is not None
+        if _is_compiled_binary() or (not (app_py and os.path.exists(app_py)) and has_embedded):
+            cwd = self.dir if (self.dir and os.path.isdir(self.dir)) else BASE_DIR
+            return [sys.executable, '--worker'], cwd
+        if not (app_py and os.path.exists(app_py)):
+            raise FileNotFoundError(f'GameLog/app.py를 찾을 수 없습니다: {self.dir or BASE_DIR}')
+        pyw = self._pythonw()
+        if not pyw:
+            raise FileNotFoundError('GameLog 실행용 pythonw.exe를 찾지 못했습니다.')
+        return [pyw, app_py], self.dir
+
     def _start_bg(self, key):
         try:
-            app_py = os.path.join(self.dir, 'app.py')
-            pyw = self._pythonw()
-            if not pyw:
-                raise FileNotFoundError('GameLog 실행용 pythonw.exe를 찾지 못했습니다.')
+            cmd, cwd = self._build_worker_command()
             result = self.process_manager.start_worker(
-                key, [pyw, app_py], cwd=self.dir, startup_timeout=30.0)
+                key, cmd, cwd=cwd, startup_timeout=30.0)
             if not result.get('ok'):
                 msg = result.get('error') or 'GameLog 수집기를 시작하지 못했습니다.'
                 self.app.root.after(0, lambda m=msg: messagebox.showerror('GameLog 실행 실패', m))
@@ -1724,7 +1772,7 @@ class LineageMonitorApp:
             "alarm_hp1": True, "alarm_mp1": False, "alarm_hp2": True, "alarm_mp": False,
             "alarm_pet": True, "alarm_monster": True, "alarm_redblood": True,
             "alarm_on_disconnect": True, "preview_show_regions": True,
-            "gamelog_dir": "", "homepage_upload_token": "", "homepage_auto_sync": False
+            "gamelog_dir": "", "homepage_upload_token": "", "homepage_auto_sync": True
         }
         self.load_config()
         if self._verified_token:
@@ -1766,7 +1814,7 @@ class LineageMonitorApp:
         if os.name != "nt":
             return
         try:
-            is_frozen = bool(getattr(sys, "frozen", False))
+            is_frozen = _is_compiled_binary()
             if is_frozen:
                 target = os.path.abspath(sys.executable)
                 workdir = os.path.dirname(target)
@@ -2252,6 +2300,8 @@ class LineageMonitorApp:
         for cand in candidates:
             if os.path.exists(os.path.join(cand, 'app.py')):
                 return cand
+        if _is_compiled_binary() or importlib.util.find_spec('gamelog_worker_mod') is not None:
+            return BASE_DIR
         return ''
 
     def _init_gamelog_manager(self):
@@ -2349,6 +2399,9 @@ class LineageMonitorApp:
                     h.get('version'), h.get('progress_samples', 0), h.get('item_scans', 0))
                 color = '#198754'
                 self._set_gamelog_run_buttons(key, True)
+                if int(h.get('progress_samples', 0) or 0) > 0 and self.homepage_sync is not None:
+                    if not getattr(self.homepage_sync, '_session_char_synced', False) and hasattr(self.homepage_sync, 'request_initial_sync'):
+                        self.homepage_sync.request_initial_sync()
             elif key in self.gamelog.starting:
                 txt = '◐ 로그인 중…'
                 color = '#b07820'
@@ -2562,11 +2615,15 @@ class LineageMonitorApp:
 
     def _init_homepage_sync(self):
         try:
-            if not self.gamelog_dir:
-                raise FileNotFoundError("공통 GameLog 폴더를 찾지 못했습니다.")
-            if self.gamelog_dir not in sys.path:
+            if self.gamelog_dir and self.gamelog_dir not in sys.path:
                 sys.path.insert(0, self.gamelog_dir)
-            from homepage_sync import HomepageSyncService
+            sibling_gl = os.path.abspath(os.path.join(BASE_DIR, '..', '03_GameLog', 'GameLog'))
+            if os.path.isdir(sibling_gl) and sibling_gl not in sys.path:
+                sys.path.insert(0, sibling_gl)
+            try:
+                from homepage_sync import HomepageSyncService
+            except ImportError as exc:
+                raise FileNotFoundError(f"공통 HomepageSyncService 모듈을 찾지 못했습니다: {exc}") from exc
 
             def _status(text, fg, running=False):
                 try:
@@ -3410,7 +3467,7 @@ class LineageMonitorApp:
 
         auto_row = tk.Frame(homepage_frame)
         auto_row.pack(fill="x", pady=1)
-        self.homepage_auto_var = tk.BooleanVar(value=bool(self.config.get("homepage_auto_sync", False)))
+        self.homepage_auto_var = tk.BooleanVar(value=bool(self.config.get("homepage_auto_sync", True)))
         tk.Checkbutton(auto_row, text="자동 sync (원격 주기 적용)", variable=self.homepage_auto_var,
                        font=("맑은 고딕", 8), command=self._toggle_homepage_auto).pack(side="left")
         tk.Button(auto_row, text="지금 sync", width=10, font=("맑은 고딕", 8, "bold"),

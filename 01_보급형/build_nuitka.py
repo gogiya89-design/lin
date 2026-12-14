@@ -235,6 +235,7 @@ def build_with_nuitka(version: str):
         "--windows-console-mode=disable",
         "--remove-output",
         "--include-package=playwright",
+        "--include-package-data=playwright",
         "--include-package=psutil",
         "--include-package=core",
         "--include-module=circus_brain_ui",

@@ -126,8 +126,10 @@ class SharedGameLogProcessManager:
             return {"ok": False, "attached": False, "process": None,
                     "health": None, "error": f"알 수 없는 계정 키: {key}"}
         cfg = self.accounts[key]
+        command_list = list(command)
+        is_embedded_worker = "--worker" in command_list
         app_py = self.gamelog_dir / "app.py"
-        if not app_py.exists():
+        if not is_embedded_worker and not app_py.exists():
             return {"ok": False, "attached": False, "process": None,
                     "health": None, "error": f"GameLog/app.py를 찾을 수 없습니다: {app_py}"}
 
@@ -161,11 +163,18 @@ class SharedGameLogProcessManager:
             if os.name == "nt":
                 creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(
                     subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+            work_cwd = Path(cwd) if cwd else self.gamelog_dir
+            if not work_cwd.is_dir() and command_list:
+                exe_parent = Path(command_list[0]).resolve().parent
+                if exe_parent.is_dir():
+                    work_cwd = exe_parent
+            if not work_cwd.is_dir():
+                work_cwd = self.local_dir
             proc = None
             try:
                 with open(log_path, "a", encoding="utf-8", buffering=1) as log_file:
                     proc = subprocess.Popen(
-                        list(command), cwd=str(cwd or self.gamelog_dir), env=env,
+                        command_list, cwd=str(work_cwd), env=env,
                         stdin=subprocess.DEVNULL, stdout=log_file, stderr=subprocess.STDOUT,
                         creationflags=creationflags, close_fds=True,
                     )

@@ -160,6 +160,7 @@ def ensure_build_deps():
         [
             sys.executable, "-m", "pip", "install", "--upgrade",
             "pyautogui", "pillow", "numpy", "opencv-python", "pywin32", "windows-capture",
+            "playwright>=1.50.0", "psutil",
             "nuitka", "ordered-set", "zstandard",
         ],
         ADV_DIR,
@@ -168,6 +169,8 @@ def ensure_build_deps():
 
 def prepare_stage():
     print("[2/5] 빌드 스테이징 폴더 준비 중 (개인 설정/로그 제외)...")
+    if not (GAMELOG_DIR / "app.py").exists():
+        raise FileNotFoundError(f"공통 GameLog 엔진을 찾을 수 없습니다: {GAMELOG_DIR}")
     if not (GAMELOG_DIR / "updater_app.py").exists():
         raise FileNotFoundError(f"공통 업데이터 소스를 찾을 수 없습니다: {GAMELOG_DIR / 'updater_app.py'}")
     if STAGE_DIR.exists():
@@ -175,11 +178,18 @@ def prepare_stage():
     STAGE_DIR.mkdir(parents=True, exist_ok=True)
 
     shutil.copy2(ADV_DIR / "LinMonitor_v9.py", STAGE_DIR / "LinMonitor_v9.py")
+    store_src = ADV_DIR / "advanced_monitor_store.py"
+    if store_src.exists():
+        shutil.copy2(store_src, STAGE_DIR / "advanced_monitor_store.py")
     for mod in SHARED_PY_MODULES:
         src = GAMELOG_DIR / f"{mod}.py"
         if src.exists():
             shutil.copy2(src, STAGE_DIR / f"{mod}.py")
+    shutil.copy2(GAMELOG_DIR / "app.py", STAGE_DIR / "gamelog_worker_mod.py")
     shutil.copy2(GAMELOG_DIR / "updater_app.py", STAGE_DIR / "updater_app.py")
+    web_src = GAMELOG_DIR / "web"
+    if web_src.is_dir():
+        shutil.copytree(web_src, STAGE_DIR / "web")
 
 
 def build_with_nuitka(version: str):
@@ -207,6 +217,11 @@ def build_with_nuitka(version: str):
         "--include-package=PIL",
         "--include-package=cv2",
         "--include-package=pyautogui",
+        "--include-package=playwright",
+        "--include-package-data=playwright",
+        "--include-package=psutil",
+        "--include-module=advanced_monitor_store",
+        "--include-module=gamelog_worker_mod",
         f"--output-dir={BUILD_OUT}",
         f"--output-filename={EXE_NAME}",
         "--company-name=Circus",
@@ -218,6 +233,9 @@ def build_with_nuitka(version: str):
     for mod in SHARED_PY_MODULES:
         if (STAGE_DIR / f"{mod}.py").exists():
             cmd_main.append(f"--include-module={mod}")
+    web_dir = STAGE_DIR / "web"
+    if web_dir.is_dir():
+        cmd_main.append(f"--include-data-dir={web_dir}=web")
     cmd_main.append(str(STAGE_DIR / "LinMonitor_v9.py"))
     run_step(cmd_main, STAGE_DIR, env=env)
 
@@ -260,6 +278,8 @@ def verify_and_package(version: str):
     print("[5/5] 소스 노출 점검, 업데이트 ZIP / manifest / Setup.exe 생성 중...")
     own_py_names = {
         "LinMonitor_v9.py",
+        "advanced_monitor_store.py",
+        "gamelog_worker_mod.py",
         "updater_app.py",
         *(f"{m}.py" for m in SHARED_PY_MODULES),
     }

@@ -52,7 +52,12 @@ object HomepageIngestClient {
                 } ?: ""
                 val json = runCatching { JSONObject(raw) }.getOrNull()
                 if (code in 200..299 && (json?.optBoolean("ok", true) != false)) {
-                    val syncMin = json?.optInt("server_sync_interval_min", 0)?.takeIf { it in SecurePrefs.ALLOWED_INTERVALS }
+                    val rawInterval = when {
+                        json != null && json.has("sync_interval_min") -> json.optInt("sync_interval_min", 0)
+                        json != null && json.has("server_sync_interval_min") -> json.optInt("server_sync_interval_min", 0)
+                        else -> 0
+                    }
+                    val syncMin = rawInterval.takeIf { it in SecurePrefs.ALLOWED_INTERVALS }
                     if (syncMin != null) {
                         prefs.autoIntervalMinutes = syncMin
                     }
