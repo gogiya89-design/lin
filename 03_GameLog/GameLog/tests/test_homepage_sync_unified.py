@@ -352,6 +352,21 @@ class HomepageSyncUnifiedTests(unittest.TestCase):
             self.assertEqual(len(payload2["daily_summaries"]), 1)
             self.assertEqual(payload2["daily_summaries"][0]["character_name"], "국민의힘")
 
+    def test_request_initial_sync_throttles_repeated_calls(self):
+        with tempfile.TemporaryDirectory() as td:
+            svc = HomepageSyncService(
+                {
+                    "homepage_auto_sync": True,
+                    "homepage_upload_token": "tok_" + ("x" * 24),
+                },
+                local_dir=Path(td),
+            )
+            self.assertTrue(svc.request_initial_sync(cooldown_sec=15.0))
+            self.assertTrue(svc.trigger_evt.is_set())
+            svc.trigger_evt.clear()
+            self.assertFalse(svc.request_initial_sync(cooldown_sec=15.0))
+            self.assertFalse(svc.trigger_evt.is_set())
+
 
 if __name__ == "__main__":
     unittest.main()

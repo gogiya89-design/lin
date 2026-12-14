@@ -177,6 +177,14 @@ except Exception:
     WindowsCapture = None
 from datetime import datetime, date
 
+def _log(msg):
+    try:
+        with open(LOG_FILE, "a", encoding="utf-8") as f:
+            f.write(f"[{datetime.now():%Y-%m-%d %H:%M:%S}] {msg}\n")
+    except Exception:
+        pass
+
+
 try:
     from advanced_monitor_store import local_store_path, load_daily_stats, save_daily_stats, default_stats
 except Exception as _monitor_store_import_error:
@@ -212,14 +220,6 @@ STATE_COLORS = {
     "disconnected": "#6c757d",
 }
 DOWN_STATES = ("disconnected", "closed", "error", "minimized")
-
-
-def _log(msg):
-    try:
-        with open(LOG_FILE, "a", encoding="utf-8") as f:
-            f.write(f"[{datetime.now():%Y-%m-%d %H:%M:%S}] {msg}\n")
-    except Exception:
-        pass
 
 
 # ───────────────────────── 창 목록 도우미 ─────────────────────────
@@ -1833,8 +1833,11 @@ class LineageMonitorApp:
             "gamelog_dir": "", "homepage_upload_token": "", "homepage_auto_sync": True
         }
         self.load_config()
+        saved_tok_before_gate = str(self.config.get("homepage_upload_token") or "").strip()
         if self._verified_token:
             self.config["homepage_upload_token"] = self._verified_token
+            if not os.path.exists(CONFIG_FILE) or saved_tok_before_gate != self._verified_token:
+                self.save_config()
         # 설정 파일의 gamelog_dir 우선순위까지 반영해 공통 GameLog 위치를 찾는다.
         self.gamelog_dir = self._find_gamelog_dir()
         self.disc_alarm_var = tk.BooleanVar(value=bool(self.config.get("alarm_on_disconnect", True)))
@@ -2578,6 +2581,8 @@ class LineageMonitorApp:
         advanced = []
         stats_by_account = {}
         for char in payload.get("characters", []):
+            if self._is_placeholder_character_name(char.get("character_name")):
+                continue
             account_label = normalize_account_label(char.get("account_label"), default="")
             if account_label not in ALLOWED_ACCOUNT_LABELS:
                 continue
@@ -3124,28 +3129,90 @@ class LineageMonitorApp:
             pass
         return int(default_port)
 
+    @staticmethod
+    def _is_placeholder_character_name(name):
+        raw = str(name or "").strip()
+        if not raw:
+            return True
+        compact = re.sub(r"\s+", " ", raw).strip().lower()
+        nospace = re.sub(r"\s+", "", raw).strip().lower()
+        if compact in {
+            "기본 캐릭터",
+            "캐릭터",
+            "로그인",
+            "미확인",
+            "알수없음",
+            "계정1",
+            "계정2",
+            "계정3",
+            "계정4",
+            "계정5",
+            "계정6",
+            "account 1",
+            "account 2",
+            "account 3",
+            "account 4",
+            "account 5",
+            "account 6",
+        }:
+            return True
+        if re.fullmatch(r"(?:계정)+[1-6]?", nospace):
+            return True
+        if re.fullmatch(r"account[1-6]?", nospace):
+            return True
+        if re.fullmatch(r"(?:character|캐릭터)[1-6]?", nospace):
+            return True
+        return False
+
+    @staticmethod
+    def _build_character_uid(account_label, server_name, character_id=None, character_name=None):
+        try:
+            from character_identity import character_uid
+            return character_uid(account_label, server_name, character_id, character_name)
+        except Exception:
+            import hashlib
+            acc = str(account_label or "계정1").strip() or "계정1"
+            srv = str(server_name or "").strip()
+            cid = str(character_id or "").strip()
+            name = str(character_name or "").strip()
+            if cid:
+                kind, val = "id", cid
+            elif srv and name:
+                kind, val = "server-name", name
+            elif name:
+                kind, val = "name", name
+            else:
+                kind, val = "unassigned", ""
+            raw = json.dumps([acc, srv, kind, val], ensure_ascii=False, separators=(",", ":"))
+            return "ltc1_" + hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
+
+    def _fetch_gamelog_analytics(self, key, default_port, timeout=0.45):
+        port = self._resolve_gamelog_port(key, default_port)
+        ports = [port] if port == default_port else [port, int(default_port)]
+        last_exc = None
+        for p in ports:
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{p}/api/analytics", timeout=timeout) as response:
+                    return json.loads(response.read().decode("utf-8"))
+            except Exception as exc:
+                last_exc = exc
+        raise last_exc or RuntimeError("gamelog analytics unreachable")
+
     def _refresh_account_character_context(self, account_label):
         """Refresh the representative-character identity off the Tk/UI thread."""
         key = "1" if account_label == "계정1" else "2"
         default_port = 8765 if key == "1" else 8766
-        port = self._resolve_gamelog_port(key, default_port)
         context = None
         try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/analytics", timeout=0.45) as response:
-                data = json.loads(response.read().decode("utf-8"))
+            data = self._fetch_gamelog_analytics(key, default_port, timeout=0.45)
             latest = data.get("latest") or {}
             summary = data.get("character_summary") or {}
             extended = data.get("extended") or {}
             name = str(latest.get("character_name") or summary.get("character_name") or extended.get("character_name") or "").strip()
             server = str(latest.get("server_name") or summary.get("server_name") or extended.get("server_name") or "").strip()
             cid = str(summary.get("character_id") or extended.get("character_id") or latest.get("character_id") or "").strip()
-            if name:
-                try:
-                    from character_identity import character_uid
-                    uid = character_uid(account_label, server, cid, name)
-                except Exception:
-                    import hashlib
-                    uid = "ltc1_" + hashlib.sha256((account_label + "|" + server + "|" + (cid or name)).encode("utf-8")).hexdigest()[:32]
+            if name and not self._is_placeholder_character_name(name):
+                uid = self._build_character_uid(account_label, server, cid, name)
                 context = {"account_label": account_label, "server_name": server, "character_id": cid,
                            "character_name": name, "character_uid": uid}
         except Exception:
@@ -3246,12 +3313,27 @@ class LineageMonitorApp:
                 stats[key]["disconnect_count"] = int(stats[key].get("disconnect_count", 0)) + 1
 
     def _get_character_stats_for_payload(self, character):
+        if self._is_placeholder_character_name(character.get("character_name")):
+            return None
         account_label = str(character.get("account_label") or "")
         context = self._resolve_account_character(account_label, force=True)
         if not context:
             return None
         expected = str(character.get("character_uid") or "")
-        if expected and context.get("character_uid") != expected:
+        expected_uids = set()
+        if expected:
+            expected_uids.add(expected)
+        # 슬롯 매핑(계정3~계정6 등) 사용 시 payload의 character_uid는 매핑된 계정 기준으로 해시되므로
+        # 로컬 슬롯(계정1/계정2) 기준 UID도 함께 비교해 실제 동일 캐릭터의 감시 통계를 정상 연동한다.
+        local_expected = self._build_character_uid(
+            account_label,
+            character.get("server_name"),
+            character.get("character_id"),
+            character.get("character_name"),
+        )
+        if local_expected:
+            expected_uids.add(local_expected)
+        if expected_uids and context.get("character_uid") not in expected_uids:
             return None
         with self._stats_lock:
             stats = self.character_feature_stats.get(context["character_uid"])
@@ -3272,6 +3354,8 @@ class LineageMonitorApp:
                 suffix = f" ({t})" if t else ""
                 if res.startswith("성공"):
                     lbl.config(text=f"● {res}{suffix}", fg="#198754")
+                elif "PlayNC 로그인" in res or "대기 중" in res:
+                    lbl.config(text=f"◐ {res}{suffix}", fg="#b07820")
                 elif res.startswith(("실패", "오류")) or "없음" in res:
                     lbl.config(text=f"● {res}{suffix}", fg="#b02a37")
                 else:
@@ -3801,18 +3885,19 @@ class LineageMonitorApp:
         local = os.environ.get("LOCALAPPDATA", os.path.expanduser("~"))
         base=os.path.join(local,"GameLogLocal")
         configs=[
-            (self._resolve_gamelog_port("1", 8765), os.path.join(base, "gamelog.sqlite3")),
-            (self._resolve_gamelog_port("2", 8766), os.path.join(base, "gamelog-account2.sqlite3")),
+            ("1", 8765, os.path.join(base, "gamelog.sqlite3")),
+            ("2", 8766, os.path.join(base, "gamelog-account2.sqlite3")),
         ]
         out=[]
-        for port,dbpath in configs:
+        for key, default_port, dbpath in configs:
             try:
-                with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/analytics", timeout=2) as r:
-                    data=json.loads(r.read().decode("utf-8"))
+                data = self._fetch_gamelog_analytics(key, default_port, timeout=2)
                 samples=data.get("samples") or []
                 latest=data.get("latest") or (samples[-1] if samples else {})
                 cs=data.get("character_summary") or {}
                 char_name=(latest.get("character_name") or cs.get("character_name") or "").strip()
+                if self._is_placeholder_character_name(char_name):
+                    char_name = ""
                 server_name=(latest.get("server_name") or cs.get("server_name") or "").strip()
                 char_key=(latest.get("character_key") or "").strip()
                 tracked_list=data.get("tracked_characters") or []
@@ -3850,6 +3935,7 @@ class LineageMonitorApp:
                 inv=latest.get("inventory_adena")
                 wh=latest.get("warehouse_adena")
                 if inv is None and wh is None:
+                    c = None
                     try:
                         if os.path.exists(dbpath):
                             c=sqlite3.connect(dbpath,timeout=1)
@@ -3857,11 +3943,14 @@ class LineageMonitorApp:
                                 rows=c.execute("SELECT item_type,adena FROM item_scans WHERE character_key=? AND id IN (SELECT MAX(id) FROM item_scans WHERE character_key=? AND item_type IN ('인벤토리','일반창고') GROUP BY item_type)", (char_key, char_key)).fetchall()
                             else:
                                 rows=c.execute("SELECT item_type,adena FROM item_scans WHERE id IN (SELECT MAX(id) FROM item_scans WHERE item_type IN ('인벤토리','일반창고') GROUP BY item_type)").fetchall()
-                            c.close()
                             for typ,val in rows:
                                 if typ=="인벤토리":inv=val
                                 elif typ=="일반창고":wh=val
                     except Exception: pass
+                    finally:
+                        if c is not None:
+                            try: c.close()
+                            except Exception: pass
                 total=int(total) if total is not None else ((int(inv or 0)+int(wh or 0)) if inv is not None or wh is not None else None)
                 head=""
                 if char_name:

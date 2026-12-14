@@ -101,6 +101,7 @@ class HomepageSyncService:
         self._pending_hunt_session_hashes: dict[str, str] = {}
         self._remote_sync_interval_min: int | None = None
         self._session_char_synced: bool = False
+        self._last_initial_nudge_ts: float = 0.0
         self._load_sync_state()
 
     def _load_sync_state(self):
@@ -291,9 +292,15 @@ class HomepageSyncService:
     def sync_async(self):
         threading.Thread(target=lambda: self.sync_once(force_sub=True), daemon=True, name="std-manual-sync").start()
 
-    def request_initial_sync(self):
+    def request_initial_sync(self, cooldown_sec: float = 15.0):
         if not self._session_char_synced and self.is_auto_enabled() and len(self.get_token()) >= 24:
+            now = time.monotonic()
+            if now - getattr(self, "_last_initial_nudge_ts", 0.0) < max(0.0, float(cooldown_sec)):
+                return False
+            self._last_initial_nudge_ts = now
             self.trigger_evt.set()
+            return True
+        return False
 
     def _loop(self):
         if self.stop_evt.wait(10):
