@@ -1524,6 +1524,15 @@ async function getRankingMembersOnly(db) {
   }
 }
 
+async function getSiteOpenMode(db) {
+  try {
+    const raw = await getMetaFlag(db, 'site_open_mode', '0');
+    return raw === '1';
+  } catch {
+    return false;
+  }
+}
+
 function isAccountLabelAllowed(label, maxAccounts) {
   const raw = String(label || '').trim();
   if (!raw || raw === '공용') return true;
@@ -1834,6 +1843,39 @@ async function requireAuth(c, next) {
   await next();
 }
 
+async function requireAuthOrOpenRead(c, next) {
+  const authInfo = await getSessionUser(c);
+  const db = c.get('db');
+  const clientIp = extractClientIp(c);
+  if (authInfo) {
+    const bl = await checkSecurityBlacklist(db, { ip: clientIp, user: authInfo.user });
+    if (bl.blocked) {
+      return c.json({ error: bl.message }, 403);
+    }
+    await recordUserAccessIp(db, authInfo.user, clientIp, { throttled: true });
+    c.set('user', authInfo.user);
+    c.set('tokenHash', authInfo.tokenHash);
+    c.set('isPublicOpenGuest', false);
+    await next();
+    return;
+  }
+  if (!['GET', 'HEAD'].includes(c.req.method)) {
+    return c.json({ error: '로그인이 필요합니다.' }, 401);
+  }
+  const siteOpenMode = await getSiteOpenMode(db);
+  if (!siteOpenMode) {
+    return c.json({ error: '로그인이 필요합니다.' }, 401);
+  }
+  const bl = await checkSecurityBlacklist(db, { ip: clientIp, user: null });
+  if (bl.blocked) {
+    return c.json({ error: bl.message }, 403);
+  }
+  c.set('user', null);
+  c.set('tokenHash', null);
+  c.set('isPublicOpenGuest', true);
+  await next();
+}
+
 async function requireMaster(c, next) {
   const user = c.get('user');
   if (!user || user.role !== 'master') {
@@ -1865,6 +1907,7 @@ export function createApiRouter() {
     const authInfo = await getSessionUser(c);
     const rankingPublic = (await getMetaFlag(db, 'ranking_public', '0')) === '1';
     const rankingMembersOnly = await getRankingMembersOnly(db);
+    const siteOpenMode = await getSiteOpenMode(db);
     const syncIntervalMin = await getSyncIntervalMin(db);
     const signupApprovalRequired = await getSignupApprovalRequired(db);
 
@@ -1876,9 +1919,10 @@ export function createApiRouter() {
       user: authInfo ? sanitizeUser(authInfo.user) : null,
       rankingPublic,
       rankingMembersOnly,
+      siteOpenMode,
       syncIntervalMin,
       signupApprovalRequired,
-      canViewRankings: Boolean(authInfo),
+      canViewRankings: Boolean(authInfo || siteOpenMode),
       todayKstDate: kstDateStr(0),
       consentInfoNotice: CONSENT_INFO_NOTICE,
       consentCheckboxes: [CONSENT_CHECKBOX_TERMS, CONSENT_CHECKBOX_PRIVACY, CONSENT_CHECKBOX_EMAIL_MARKETING],
@@ -2926,10 +2970,10 @@ export function createApiRouter() {
   });
 
   // --- Boards ---
-  api.get('/posts', requireAuth, async (c) => {
+  api.get('/posts', requireAuthOrOpenRead, async (c) => {
     const db = c.get('db');
     const user = c.get('user');
-    const isMaster = user.role === 'master';
+    const isMaster = user?.role === 'master';
     const boardType = c.req.query('type') === 'notice' ? 'notice' : 'free';
     await cleanupExpiredData(db, false, c.get('env'));
 
@@ -2993,10 +3037,10 @@ export function createApiRouter() {
     });
   });
 
-  api.get('/posts/:id', requireAuth, async (c) => {
+  api.get('/posts/:id', requireAuthOrOpenRead, async (c) => {
     const db = c.get('db');
     const user = c.get('user');
-    const isMaster = user.role === 'master';
+    const isMaster = user?.role === 'master';
     await cleanupExpiredData(db, false, c.get('env'));
     const id = Number(c.req.param('id'));
     if (!Number.isInteger(id) || id <= 0) {
@@ -3080,7 +3124,7 @@ export function createApiRouter() {
     return c.json({ post, comments });
   });
 
-  api.get('/attachments/:id', requireAuth, async (c) => {
+  api.get('/attachments/:id', requireAuthOrOpenRead, async (c) => {
     const db = c.get('db');
     const id = Number(c.req.param('id'));
     if (!Number.isInteger(id) || id <= 0) {
@@ -5525,10 +5569,10 @@ export function createApiRouter() {
   });
 
   // --- Guild Rankings ---
-  api.get('/rankings', requireAuth, async (c) => {
+  api.get('/rankings', requireAuthOrOpenRead, async (c) => {
     const db = c.get('db');
     const user = c.get('user');
-    const isMaster = user.role === 'master';
+    const isMaster = user?.role === 'master';
     await cleanupExpiredData(db, false, c.get('env'));
     const rankingPublic = (await getMetaFlag(db, 'ranking_public', '0')) === '1';
     const rankingMembersOnly = await getRankingMembersOnly(db);
@@ -5780,7 +5824,7 @@ export function createApiRouter() {
       recordCharNameOwner(s.user_id, s.character_name);
     }
 
-    const canSeeFullCharName = (ownerUserId) => isMaster || Number(ownerUserId) === Number(user.id);
+    const canSeeFullCharName = (ownerUserId) => isMaster || Boolean(user && Number(ownerUserId) === Number(user.id));
     const visibleCharNameOrEmpty = (ownerUserId, rawName, nickname = '', accountLabel = '계정1') => {
       if (!rawName) return '';
       return canSeeFullCharName(ownerUserId) ? rawName : formatMemberAccountCharLabel(nickname, accountLabel);
@@ -6062,7 +6106,7 @@ export function createApiRouter() {
     }
 
     if (!isMaster) {
-      entries = entries.map((e) => (Number(e.user_id) === Number(user.id) ? e : { ...e, today_adena_gain: null }));
+      entries = entries.map((e) => (user && Number(e.user_id) === Number(user.id) ? e : { ...e, today_adena_gain: null }));
     }
 
     return c.json({
@@ -6084,6 +6128,7 @@ export function createApiRouter() {
     await cleanupExpiredData(db, false, c.get('env'));
     const rankingPublic = (await getMetaFlag(db, 'ranking_public', '0')) === '1';
     const rankingMembersOnly = await getRankingMembersOnly(db);
+    const siteOpenMode = await getSiteOpenMode(db);
     const syncIntervalMin = await getSyncIntervalMin(db);
     const maxAccountsPerUser = await getMaxAccountsPerUser(db);
     const signupApprovalRequired = await getSignupApprovalRequired(db);
@@ -6149,7 +6194,7 @@ export function createApiRouter() {
       };
     });
 
-    return c.json({ rankingPublic, rankingMembersOnly, syncIntervalMin, maxAccountsPerUser, signupApprovalRequired, supabaseEnabled, users });
+    return c.json({ rankingPublic, rankingMembersOnly, siteOpenMode, syncIntervalMin, maxAccountsPerUser, signupApprovalRequired, supabaseEnabled, users });
   });
 
   api.post('/admin/settings', requireAuth, requireMaster, async (c) => {
@@ -6202,12 +6247,21 @@ export function createApiRouter() {
         .run();
     }
 
+    if (typeof body.siteOpenMode === 'boolean') {
+      const flag = body.siteOpenMode ? '1' : '0';
+      await db
+        .prepare("INSERT INTO meta(key, value) VALUES('site_open_mode', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+        .bind(flag)
+        .run();
+    }
+
     const rankingPublic = (await getMetaFlag(db, 'ranking_public', '0')) === '1';
     const rankingMembersOnly = await getRankingMembersOnly(db);
+    const siteOpenMode = await getSiteOpenMode(db);
     const syncIntervalMin = await getSyncIntervalMin(db);
     const maxAccountsPerUser = await getMaxAccountsPerUser(db);
     const signupApprovalRequired = await getSignupApprovalRequired(db);
-    return c.json({ ok: true, rankingPublic, rankingMembersOnly, syncIntervalMin, maxAccountsPerUser, signupApprovalRequired });
+    return c.json({ ok: true, rankingPublic, rankingMembersOnly, siteOpenMode, syncIntervalMin, maxAccountsPerUser, signupApprovalRequired });
   });
 
   api.post('/admin/users/:id/decision', requireAuth, requireMaster, async (c) => {
@@ -7697,10 +7751,10 @@ export function createApiRouter() {
   });
 
   // [2-7] 캐릭터 비교 (본인 or 랭킹 공개 단원 or 마스터)
-  api.get('/compare', requireAuth, async (c) => {
+  api.get('/compare', requireAuthOrOpenRead, async (c) => {
     const db = c.get('db');
     const user = c.get('user');
-    const isMaster = user.role === 'master';
+    const isMaster = user?.role === 'master';
     const rankingPublic = (await getMetaFlag(db, 'ranking_public', '0')) === '1';
     const rankingMembersOnly = await getRankingMembersOnly(db);
 
@@ -7735,7 +7789,7 @@ export function createApiRouter() {
 
     const filteredRows = (results || []).filter((r) => {
       if (isMaster) return true;
-      if (r.user_id === user.id) return true;
+      if (user && r.user_id === user.id) return true;
       if (rankingMembersOnly) return false;
       return rankingPublic && !r.is_hidden;
     });
@@ -7749,7 +7803,7 @@ export function createApiRouter() {
       }
     }
     const rows = filteredRows.map((r) => {
-      const canSeeFull = isMaster || Number(r.user_id) === Number(user.id);
+      const canSeeFull = isMaster || Boolean(user && Number(r.user_id) === Number(user.id));
       const ownerSet = r.character_name ? new Set([String(r.character_name).trim()]) : null;
       return {
         ...r,
@@ -7883,10 +7937,10 @@ export function createApiRouter() {
   });
 
   // ─────────── Phase 3: 황금고블린 랭킹 (자리만) ───────────
-  api.get('/golden-goblin', requireAuth, async (c) => {
+  api.get('/golden-goblin', requireAuthOrOpenRead, async (c) => {
     const db = c.get('db');
     const user = c.get('user');
-    const isMaster = user.role === 'master';
+    const isMaster = user?.role === 'master';
     const rankingPublic = (await getMetaFlag(db, 'ranking_public', '0')) === '1';
     const rankingMembersOnly = await getRankingMembersOnly(db);
 
@@ -7955,7 +8009,7 @@ export function createApiRouter() {
       seenUsers.add(r.user_id);
       const wornEnhanceSum = r.character_name ? computeWornEnhanceSum(r.equip_snapshot || '', r.equip_enhance_sum ?? 0) : 0;
       const score = wornEnhanceSum * 2;
-      const canSeeFull = isMaster || Number(r.user_id) === Number(user.id);
+      const canSeeFull = isMaster || Boolean(user && Number(r.user_id) === Number(user.id));
       entries.push({
         user_id: r.user_id,
         nickname: r.nickname,

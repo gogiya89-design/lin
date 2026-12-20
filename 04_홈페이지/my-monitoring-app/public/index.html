@@ -1239,9 +1239,12 @@
           <button class="btn btn-primary btn-full" type="submit">비밀번호 재설정</button>
         </form>
 
-        <div style="margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); text-align: center;">
+        <div id="guestPreviewGateWrap" style="margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); text-align: center;">
           <p style="margin: 0 0 8px; font-size: 12px; color: var(--muted);">가입 전 실제 대시보드와 기능 구성을 먼저 살펴볼 수 있습니다.</p>
           <button id="enterGuestPreviewBtn" class="btn btn-secondary btn-full" type="button">가입전에 예시 미리보기</button>
+        </div>
+        <div id="openHomeBackWrap" class="hidden" style="margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); text-align: center;">
+          <button id="backToOpenHomeBtn" class="btn btn-secondary btn-full" type="button">← 홈페이지로 돌아가기</button>
         </div>
       </div>
     </div>
@@ -1647,6 +1650,22 @@
             </div>
           </div>
           <p id="adminSignupApprovalHint" class="section-sub" style="margin: 4px 0 0;">현재 승인제 잠금 상태 · 신규 가입 시 단장 승인 후 로그인 가능</p>
+        </div>
+
+        <div class="panel" style="margin-bottom: 18px;">
+          <div class="section-head" style="margin-bottom: 6px;">
+            <div>
+              <h3 style="margin: 0 0 4px; font-size: 16px;">홈페이지 공개 방식 (폐쇄형 / 오픈형)</h3>
+              <p class="section-sub" style="margin: 0;">폐쇄형은 로그인 화면과 [가입전에 예시 미리보기] 버튼으로 막아두고, 오픈형은 로그인 없이 전체 페이지를 둘러볼 수 있게 열어둡니다. (다운로드 링크·토큰·개인 기록·글쓰기는 오픈형에서도 로그인 후에만 허용)</p>
+            </div>
+            <div class="inline-actions">
+              <div id="adminSiteOpenModeBar" class="seg-bar" role="group" aria-label="홈페이지 공개 방식 설정">
+                <button class="seg-tab active" type="button" data-site-open-mode="false">🔒 폐쇄형 (로그인 필수 · 예시 미리보기)</button>
+                <button class="seg-tab" type="button" data-site-open-mode="true">🌐 오픈형 (전체 열람 · 미리보기 숨김)</button>
+              </div>
+            </div>
+          </div>
+          <p id="adminSiteOpenModeHint" class="section-sub" style="margin: 4px 0 0;">🔒 현재 폐쇄형 상태 · 비회원은 로그인 화면만 표시되며 [가입전에 예시 미리보기] 버튼으로 둘러볼 수 있습니다.</p>
         </div>
 
         <div class="panel" style="margin-top: 16px;">
@@ -2246,9 +2265,18 @@
     let canViewRankings = false;
     let envMasterManaged = false;
     let signupApprovalRequired = true;
+    let siteOpenMode = false;
     let previewAsUser = false;
     let guestPreviewMode = false;
+    let openGuestMode = false;
+    let forceShowLoginGate = false;
     window.__CIRCUS_GUEST_PREVIEW = false;
+    function isGuestReadOnly() {
+      return Boolean(guestPreviewMode || openGuestMode);
+    }
+    function guestReadOnlyMsg(previewMsg, openMsg = '로그인 후 이용할 수 있습니다.') {
+      return openGuestMode ? openMsg : previewMsg;
+    }
     let todayKstDate = '';
     let rankSort = 'level';
     let adminRecTab = 'chars';
@@ -3348,8 +3376,10 @@
     async function handleGuestPreviewApi(rawPath, options = {}) {
       const method = String(options.method || 'GET').toUpperCase();
       if (method !== 'GET' && method !== 'HEAD') {
-        const err = new Error('미리보기 화면입니다. 가입 및 로그인 후 이용할 수 있습니다.');
-        err.status = 403;
+        const err = new Error(
+          guestReadOnlyMsg('미리보기 화면입니다. 가입 및 로그인 후 이용할 수 있습니다.', '로그인 후 이용할 수 있습니다.')
+        );
+        err.status = openGuestMode ? 401 : 403;
         throw err;
       }
 
@@ -3369,7 +3399,11 @@
         return { post, comments: store.commentsByPost[post.id] || [] };
       }
       if (pathname === '/api/subtitle') {
-        return { subtitle: '가입 전 예시 미리보기 모드 · 샘플 캐릭터 데이터가 표시됩니다.' };
+        return {
+          subtitle: openGuestMode
+            ? '오픈형 둘러보기 화면입니다. 개인 기록과 상세 분석은 예시로 표시되며, 로그인하면 내 캐릭터를 연동할 수 있습니다.'
+            : '가입 전 예시 미리보기 모드 · 샘플 캐릭터 데이터가 표시됩니다.',
+        };
       }
       if (pathname === '/api/goals') {
         return {
@@ -3394,7 +3428,7 @@
           helmet_level: 4,
           active_days_count: 14,
           last_checkin_date: store.todayKey,
-          referral_code: '미리보기',
+          referral_code: openGuestMode ? '로그인 필요' : '미리보기',
           referrals: [
             { nickname: '달빛궁수', status: 'active', active_days_count: 30, rewarded_at: store.isoAgo(7200) },
           ],
@@ -3592,12 +3626,39 @@
     }
     window.__CIRCUS_PREVIEW_API = handleGuestPreviewApi;
 
+    function isOpenModePublicReadPath(pathname) {
+      return (
+        pathname === '/api/auth/status' ||
+        pathname === '/api/posts' ||
+        /^\/api\/posts\/\d+$/.test(pathname) ||
+        pathname === '/api/rankings' ||
+        pathname === '/api/golden-goblin' ||
+        pathname === '/api/compare'
+      );
+    }
+
     async function apiFetch(path, options = {}) {
       if (guestPreviewMode) {
         return handleGuestPreviewApi(path, options);
       }
       const method = String(options.method || 'GET').toUpperCase();
       const isMutation = method !== 'GET' && method !== 'HEAD';
+      if (openGuestMode) {
+        let pathname = '';
+        try {
+          pathname = new URL(path, window.location.origin).pathname;
+        } catch {
+          pathname = String(path || '').split('?')[0];
+        }
+        if (isMutation) {
+          const err = new Error('로그인 후 이용할 수 있습니다.');
+          err.status = 401;
+          throw err;
+        }
+        if (!isOpenModePublicReadPath(pathname)) {
+          return handleGuestPreviewApi(path, options);
+        }
+      }
       const dedupeKey = isMutation ? `${method} ${path}` : '';
       if (dedupeKey && _inFlightMutations.has(dedupeKey)) {
         return _inFlightMutations.get(dedupeKey);
@@ -3743,18 +3804,36 @@
         canViewRankings = Boolean(status.canViewRankings);
         envMasterManaged = Boolean(status.envMasterManaged);
         signupApprovalRequired = status.signupApprovalRequired !== false;
+        siteOpenMode = Boolean(status.siteOpenMode);
         const regSubmitBtn = $('#registerSubmitBtn');
         if (regSubmitBtn) {
           regSubmitBtn.textContent = signupApprovalRequired ? '가입 신청하기' : '가입하기 (즉시 자동 승인)';
         }
         todayKstDate = status.todayKstDate || '';
 
+        const previewWrap = $('#guestPreviewGateWrap');
+        const openBackWrap = $('#openHomeBackWrap');
+        if (previewWrap) previewWrap.classList.toggle('hidden', siteOpenMode || Boolean(status.requiresMasterSetup));
+        if (openBackWrap) openBackWrap.classList.toggle('hidden', !siteOpenMode || Boolean(status.requiresMasterSetup));
+
         if (status.authenticated && status.user) {
+          forceShowLoginGate = false;
+          guestPreviewMode = false;
+          openGuestMode = false;
+          window.__CIRCUS_GUEST_PREVIEW = false;
           currentUser = status.user;
           enterApp();
           return;
         }
 
+        if (!status.requiresMasterSetup && siteOpenMode && !forceShowLoginGate) {
+          await enterOpenGuestMode();
+          return;
+        }
+
+        guestPreviewMode = false;
+        openGuestMode = false;
+        window.__CIRCUS_GUEST_PREVIEW = false;
         currentUser = null;
         $('#appShell').classList.add('hidden');
         $('#gateView').classList.remove('hidden');
@@ -3918,8 +3997,50 @@
       }
     });
 
+    async function enterOpenGuestMode() {
+      forceShowLoginGate = false;
+      guestPreviewMode = false;
+      openGuestMode = true;
+      window.__CIRCUS_GUEST_PREVIEW = true;
+      authToken = null;
+      window.authToken = null;
+      currentUser = null;
+      tokenRevealed = false;
+      previewAsUser = false;
+      canViewRankings = true;
+      window.Phase2?.reset?.();
+      window.BossTimerUI?.reset?.();
+      enterApp();
+    }
+
+    async function openLoginGateFromOpenMode() {
+      forceShowLoginGate = true;
+      guestPreviewMode = false;
+      openGuestMode = false;
+      window.__CIRCUS_GUEST_PREVIEW = false;
+      currentUser = null;
+      tokenRevealed = false;
+      previewAsUser = false;
+      window.Phase2?.reset?.();
+      window.BossTimerUI?.reset?.();
+      showBanner('gateAlert', '');
+      $('#appShell').classList.add('hidden');
+      $('#gateView').classList.remove('hidden');
+      $('#masterSetupBox').classList.add('hidden');
+      $('#authGateBox').classList.remove('hidden');
+      $('#guestPreviewGateWrap')?.classList.toggle('hidden', siteOpenMode);
+      $('#openHomeBackWrap')?.classList.toggle('hidden', !siteOpenMode);
+      showAuthGateMode('login');
+    }
+
     async function enterGuestPreview() {
+      if (siteOpenMode) {
+        await enterOpenGuestMode();
+        return;
+      }
+      forceShowLoginGate = false;
       guestPreviewMode = true;
+      openGuestMode = false;
       window.__CIRCUS_GUEST_PREVIEW = true;
       authToken = null;
       window.authToken = null;
@@ -3953,7 +4074,9 @@
     }
 
     async function exitGuestPreview() {
+      forceShowLoginGate = siteOpenMode;
       guestPreviewMode = false;
+      openGuestMode = false;
       window.__CIRCUS_GUEST_PREVIEW = false;
       authToken = null;
       window.authToken = null;
@@ -3967,8 +4090,16 @@
     }
 
     $('#enterGuestPreviewBtn')?.addEventListener('click', enterGuestPreview);
+    $('#backToOpenHomeBtn')?.addEventListener('click', async () => {
+      forceShowLoginGate = false;
+      await initApp();
+    });
 
     $('#logoutBtn').addEventListener('click', async () => {
+      if (openGuestMode) {
+        await openLoginGateFromOpenMode();
+        return;
+      }
       if (guestPreviewMode) {
         await exitGuestPreview();
         return;
@@ -3981,6 +4112,7 @@
       currentUser = null;
       tokenRevealed = false;
       previewAsUser = false;
+      forceShowLoginGate = false;
       window.Phase2?.reset?.();
       window.BossTimerUI?.reset?.();
       showBanner('gateAlert', '로그아웃되었습니다.', 'info');
@@ -3990,10 +4122,27 @@
     function refreshTopUser() {
       const topUserBtn = $('#topUserBtn');
       topUserBtn.innerHTML = '';
+      if (openGuestMode) {
+        topUserBtn.appendChild(
+          el('span', { style: 'font-weight:600; font-size:13px;', text: '방문자' })
+        );
+        topUserBtn.title = '둘러보기 상태 (클릭 시 로그인 안내)';
+        $('#togglePreviewBtn').classList.add('hidden');
+        $('#previewModeBanner').classList.add('hidden');
+        const logoutBtn = $('#logoutBtn');
+        if (logoutBtn) logoutBtn.textContent = '로그인 / 가입';
+        $('#navAdminBtn').classList.add('hidden');
+        $('#mobileSheetAdminBtn')?.classList.add('hidden');
+        $('#rankingFormulaLegend')?.classList.add('hidden');
+        $('#navRankingsBtn').classList.remove('hidden');
+        $('#mobileNavRankingsBtn')?.classList.remove('hidden');
+        return;
+      }
       if (guestPreviewMode) {
         topUserBtn.appendChild(
           renderAuthorInline('예시 미리보기', 'user', 1, null, 320)
         );
+        topUserBtn.title = '마이페이지 · 예시 미리보기';
         $('#togglePreviewBtn').classList.add('hidden');
         $('#previewModeBanner').classList.remove('hidden');
         const bannerText = $('#previewModeBanner span');
@@ -4012,6 +4161,7 @@
         return;
       }
 
+      topUserBtn.title = '마이페이지 · 닉네임 변경';
       const logoutBtn = $('#logoutBtn');
       if (logoutBtn) logoutBtn.textContent = '로그아웃';
       const bannerText = $('#previewModeBanner span');
@@ -4061,6 +4211,10 @@
     }
 
     function enterApp() {
+      if (currentUser && !guestPreviewMode) {
+        openGuestMode = false;
+        window.__CIRCUS_GUEST_PREVIEW = false;
+      }
       if (authToken) window.authToken = authToken;
       $('#gateView').classList.add('hidden');
       $('#appShell').classList.remove('hidden');
@@ -4070,6 +4224,10 @@
     }
 
     function toggleMasterPreview() {
+      if (openGuestMode) {
+        openLoginGateFromOpenMode();
+        return;
+      }
       if (guestPreviewMode) {
         exitGuestPreview();
         return;
@@ -4114,7 +4272,7 @@
 
     function switchView(view) {
       if (view === 'skin') view = 'down';
-      if (view === 'admin' && (guestPreviewMode || !isMasterEffective())) {
+      if (view === 'admin' && (isGuestReadOnly() || !isMasterEffective())) {
         view = 'notice';
       }
       currentView = view;
@@ -4246,17 +4404,17 @@
     }
     async function setTheme(theme) {
       applyTheme(theme);
-      if (guestPreviewMode) {
+      if (isGuestReadOnly()) {
         const labels = { dark: '다크 모드', light: '라이트 모드', system: '시스템 자동' };
         const st = document.getElementById('themeStatus');
-        if (st) st.textContent = `${labels[activeTheme] || activeTheme} 미리보기가 적용되었습니다. (미리보기 화면에서는 계정에 저장되지 않습니다.)`;
+        if (st) st.textContent = `${labels[activeTheme] || activeTheme} 설정이 적용되었습니다. (${guestReadOnlyMsg('미리보기 화면에서는 계정에 저장되지 않습니다.', '로그인 후 계정에 저장할 수 있습니다.')})`;
         return;
       }
       if(currentUser) try { await apiFetch('/api/preferences/theme',{method:'PUT',body:JSON.stringify({theme})}); } catch(err) { const st=document.getElementById('themeStatus');if(st)st.textContent='테마 적용은 되었지만 계정 저장에 실패했습니다: '+err.message; }
     }
     async function loadThemePreference() {
       applyTheme('dark');
-      if(!currentUser || guestPreviewMode) return;
+      if(!currentUser || isGuestReadOnly()) return;
       try { const d=await apiFetch('/api/preferences/theme'); applyTheme(d.theme||'dark'); } catch {}
     }
     document.getElementById('themeDark')?.addEventListener('click',()=>setTheme('dark'));
@@ -4281,20 +4439,20 @@
       document.getElementById('viewModeMobile')?.addEventListener('click',()=>applyViewMode('mobile'));
     }
     async function loadNotificationConfig() {
-      const statusEl=document.getElementById('notificationConfigStatus'); if(!statusEl||!currentUser) return;
+      const statusEl=document.getElementById('notificationConfigStatus'); if(!statusEl||(!currentUser && !openGuestMode)) return;
       try { const data=await apiFetch('/api/notifications/config');
         document.getElementById('discordWebhookInput').value=data.config.discordWebhook||'';
         document.getElementById('telegramBotTokenInput').value=data.config.telegramBotToken||'';
         document.getElementById('telegramChatIdInput').value=data.config.telegramChatId||'';
-        statusEl.textContent=guestPreviewMode
-          ? '미리보기 화면입니다. 로그인 후 Discord · Telegram 알림 연동을 설정할 수 있습니다.'
+        statusEl.textContent=isGuestReadOnly()
+          ? guestReadOnlyMsg('미리보기 화면입니다. 로그인 후 Discord · Telegram 알림 연동을 설정할 수 있습니다.', '로그인 후 Discord · Telegram 알림 연동을 설정할 수 있습니다.')
           : (data.changedAt ? `마지막 변경: ${fmtDate(data.changedAt)} · 다음 변경 가능: ${fmtDate(data.nextChangeAt)}` : '아직 연동 정보를 등록하지 않았습니다. 최초 등록은 언제든 가능합니다.');
         if(data.changedAt && Date.now()<new Date(data.nextChangeAt).getTime()) { document.getElementById('notificationConfigSave').disabled=true; ['discordWebhookInput','telegramBotTokenInput','telegramChatIdInput'].forEach(id=>document.getElementById(id).disabled=true); }
       } catch(err) { statusEl.textContent=err.message; }
     }
     document.getElementById('notificationConfigForm')?.addEventListener('submit',async(e)=>{
       e.preventDefault(); const statusEl=document.getElementById('notificationConfigStatus'); const btn=document.getElementById('notificationConfigSave');
-      if (guestPreviewMode) { statusEl.textContent='미리보기 화면입니다. 가입 및 로그인 후 저장할 수 있습니다.'; return; }
+      if (isGuestReadOnly()) { statusEl.textContent=guestReadOnlyMsg('미리보기 화면입니다. 가입 및 로그인 후 저장할 수 있습니다.'); return; }
       btn.disabled=true;
       try { const data=await apiFetch('/api/notifications/config',{method:'PUT',body:JSON.stringify({discordWebhook:document.getElementById('discordWebhookInput').value,telegramBotToken:document.getElementById('telegramBotTokenInput').value,telegramChatId:document.getElementById('telegramChatIdInput').value})});
         statusEl.textContent=`저장 완료 · 다음 변경 가능: ${fmtDate(data.nextChangeAt)}`;
@@ -4412,6 +4570,27 @@
     }
 
     async function loadMyPage() {
+      if (openGuestMode || !currentUser) {
+        $('#mypageUsername').textContent = '로그인 후 확인 가능';
+        $('#mypageRoleInfo').textContent = '방문자 (둘러보기)';
+        $('#mypageCreatedAt').textContent = '-';
+        $('#mypageEmailDisplay').textContent = '로그인 후 확인 가능';
+        $('#mypageNicknameInput').value = '';
+        $('#mypageEmailInput').value = '';
+        $('#mypageEmailMarketing').checked = false;
+        $('#mypageEmailClearBtn').classList.add('hidden');
+        $('#mypageEnvMasterNote').classList.add('hidden');
+        $('#mypagePasswordForm').classList.add('hidden');
+        $('#mypageMasterWithdrawNote')?.classList.add('hidden');
+        $('#mypageWithdrawForm')?.classList.add('hidden');
+        renderMyPageHelmetAndReferrals(null);
+        loadNotificationConfig();
+        try {
+          const refData = await apiFetch('/api/auth/referrals');
+          renderMyPageHelmetAndReferrals(refData);
+        } catch {}
+        return;
+      }
       const pts = Number(currentUser.points ?? 0);
       const lv = computeBoneHelmetLevel(pts);
       $('#mypageUsername').textContent = currentUser.username || '-';
@@ -4456,8 +4635,8 @@
     }
 
     $('#copyReferralCodeBtn').addEventListener('click', async () => {
-      if (guestPreviewMode) {
-        showBanner('globalAlert', '미리보기 화면입니다. 로그인 후 추천코드를 복사할 수 있습니다.', 'info');
+      if (isGuestReadOnly()) {
+        showBanner('globalAlert', guestReadOnlyMsg('미리보기 화면입니다. 로그인 후 추천코드를 복사할 수 있습니다.', '로그인 후 추천코드를 복사할 수 있습니다.'), 'info');
         return;
       }
       const code = $('#mypageReferralCode').textContent.trim();
@@ -4474,8 +4653,8 @@
 
     $('#mypageNicknameForm').addEventListener('submit', async (e) => {
       e.preventDefault();
-      if (guestPreviewMode) {
-        showBanner('globalAlert', '미리보기 화면입니다. 가입 및 로그인 후 이용할 수 있습니다.', 'info');
+      if (isGuestReadOnly()) {
+        showBanner('globalAlert', guestReadOnlyMsg('미리보기 화면입니다. 가입 및 로그인 후 이용할 수 있습니다.'), 'info');
         return;
       }
       try {
@@ -4493,8 +4672,8 @@
     });
 
     async function saveMyPageEmail(emailValue, marketingValue) {
-      if (guestPreviewMode) {
-        showBanner('globalAlert', '미리보기 화면입니다. 가입 및 로그인 후 이용할 수 있습니다.', 'info');
+      if (isGuestReadOnly()) {
+        showBanner('globalAlert', guestReadOnlyMsg('미리보기 화면입니다. 가입 및 로그인 후 이용할 수 있습니다.'), 'info');
         return;
       }
       try {
@@ -4532,8 +4711,8 @@
 
     $('#mypagePasswordForm').addEventListener('submit', async (e) => {
       e.preventDefault();
-      if (guestPreviewMode) {
-        showBanner('globalAlert', '미리보기 화면입니다. 가입 및 로그인 후 이용할 수 있습니다.', 'info');
+      if (isGuestReadOnly()) {
+        showBanner('globalAlert', guestReadOnlyMsg('미리보기 화면입니다. 가입 및 로그인 후 이용할 수 있습니다.'), 'info');
         return;
       }
       try {
@@ -4555,8 +4734,8 @@
 
     $('#mypageWithdrawForm')?.addEventListener('submit', (e) => {
       e.preventDefault();
-      if (guestPreviewMode) {
-        showBanner('globalAlert', '미리보기 화면입니다. 가입 및 로그인 후 이용할 수 있습니다.', 'info');
+      if (isGuestReadOnly()) {
+        showBanner('globalAlert', guestReadOnlyMsg('미리보기 화면입니다. 가입 및 로그인 후 이용할 수 있습니다.'), 'info');
         return;
       }
       if (currentUser?.role === 'master') {
@@ -4602,7 +4781,7 @@
         ? '서커스단장의 주요 안내 사항입니다. 공지는 자동 삭제되지 않습니다.'
         : '자유롭게 소통하는 공간입니다.';
       $('#boardRetentionNotice').classList.toggle('hidden', isNotice);
-      $('#newPostBtn').classList.toggle('hidden', guestPreviewMode || (isNotice && !isMasterEffective()));
+      $('#newPostBtn').classList.toggle('hidden', isGuestReadOnly() || (isNotice && !isMasterEffective()));
 
       const listEl = $('#postList');
       listEl.innerHTML = '';
@@ -4754,7 +4933,7 @@
 
         const actionsEl = $('#detailActions');
         actionsEl.innerHTML = '';
-        const canManage = !guestPreviewMode && (isMasterEffective() || p.author_id === currentUser.id);
+        const canManage = !isGuestReadOnly() && Boolean(currentUser) && (isMasterEffective() || p.author_id === currentUser.id);
         if (canManage && (p.board_type === 'free' || isMasterEffective())) {
           actionsEl.appendChild(
             el('button', {
@@ -4779,7 +4958,7 @@
         }
 
         const commentsSec = $('#commentsSection');
-        if (guestPreviewMode || (p.board_type === 'notice' && !isMasterEffective())) {
+        if (isGuestReadOnly() || (p.board_type === 'notice' && !isMasterEffective())) {
           $('#commentForm').classList.add('hidden');
         } else {
           $('#commentForm').classList.remove('hidden');
@@ -4792,7 +4971,7 @@
           cList.appendChild(el('div', { className: 'empty-state', style: 'padding: 16px 0;', text: '댓글이 없습니다.' }));
         } else {
           for (const cm of comments) {
-            const canDel = !guestPreviewMode && (isMasterEffective() || cm.author_id === currentUser.id);
+            const canDel = !isGuestReadOnly() && Boolean(currentUser) && (isMasterEffective() || cm.author_id === currentUser.id);
             const leftMeta = el('div', { className: 'inline-actions' }, [
               renderAuthorInline(cm.author_nickname, cm.author_role, cm.author_fun_level, cm.author_username, cm.author_points),
               el('span', { text: `· ${fmtDate(cm.created_at)}` }),
@@ -6529,10 +6708,16 @@
       const rotateEl = $('#rotateTokenBtn');
       const exEl = $('#ingestExample');
       if (!valEl || !toggleEl || !exEl) return;
-      if (guestPreviewMode) {
+      if (isGuestReadOnly()) {
         [toggleEl, copyEl, aiEl, rotateEl].forEach((b) => b?.classList.add('hidden'));
-        valEl.textContent = '미리보기 화면입니다. (로그인 및 승인 완료 후 개인 연동 토큰이 발급됩니다.)';
-        exEl.textContent = '// 미리보기 화면입니다. 로그인 후 실제 연동 규격과 개인 토큰을 확인할 수 있습니다.';
+        valEl.textContent = guestReadOnlyMsg(
+          '미리보기 화면입니다. (로그인 및 승인 완료 후 개인 연동 토큰이 발급됩니다.)',
+          '로그인 후 개인 연동 토큰을 확인 및 발급할 수 있습니다.'
+        );
+        exEl.textContent = guestReadOnlyMsg(
+          '// 미리보기 화면입니다. 로그인 후 실제 연동 규격과 개인 토큰을 확인할 수 있습니다.',
+          '// 로그인 후 실제 연동 규격과 개인 토큰을 확인할 수 있습니다.'
+        );
         return;
       }
       [toggleEl, copyEl, aiEl, rotateEl].forEach((b) => b?.classList.remove('hidden'));
@@ -6835,7 +7020,7 @@
           el('td', {}, huntNode),
           el('td', { className: 'num-col', text: todayParts.join(' / ') || '-' }),
           el('td', { style: 'font-size:11px;color:var(--muted);', text: hpParts.join(' · ') || '-' }),
-          el('td', {}, (() => { const input=el('input',{type:'text',className:'records-memo-input',maxlength:'300',placeholder:'한 줄 메모'}); input.value=memoText; if(guestPreviewMode){input.readOnly=true;input.title='미리보기 화면입니다. 로그인 후 메모를 저장할 수 있습니다.';} input.addEventListener('change',async()=>{if(guestPreviewMode){input.value=memoText;showBanner('globalAlert','미리보기 화면입니다. 로그인 후 메모를 저장할 수 있습니다.','info');return;}try{await apiFetch(`/api/records/${r.id}`,{method:'PATCH',body:JSON.stringify({summary_memo:input.value})});r.summary_memo=input.value;}catch(err){showBanner('globalAlert',err.message,'error');}}); return input; })()),
+          el('td', {}, (() => { const input=el('input',{type:'text',className:'records-memo-input',maxlength:'300',placeholder:'한 줄 메모'}); input.value=memoText; if(isGuestReadOnly()){input.readOnly=true;input.title=guestReadOnlyMsg('미리보기 화면입니다. 로그인 후 메모를 저장할 수 있습니다.','로그인 후 메모를 저장할 수 있습니다.');} input.addEventListener('change',async()=>{if(isGuestReadOnly()){input.value=memoText;showBanner('globalAlert',guestReadOnlyMsg('미리보기 화면입니다. 로그인 후 메모를 저장할 수 있습니다.','로그인 후 메모를 저장할 수 있습니다.'),'info');return;}try{await apiFetch(`/api/records/${r.id}`,{method:'PATCH',body:JSON.stringify({summary_memo:input.value})});r.summary_memo=input.value;}catch(err){showBanner('globalAlert',err.message,'error');}}); return input; })()),
           el('td', { text: fmtDate(r.updated_at) }),
           el('td', {}, el('div', { className: 'inline-actions' }, actionBtns))
         );
@@ -8484,6 +8669,7 @@
         renderAdminSyncInterval(Number(usersData.syncIntervalMin) || 30, Boolean(usersData.supabaseEnabled));
         renderAdminMaxAccounts(Number(usersData.maxAccountsPerUser) || 6);
         renderAdminSignupApproval(usersData.signupApprovalRequired !== false);
+        renderAdminSiteOpenMode(Boolean(usersData.siteOpenMode));
         cachedAdminUsers = usersData.users || [];
         cachedAdminRecords = recData.records || [];
         cachedAdminDaily = dailyData.summaries || [];
@@ -8870,9 +9056,12 @@
       try {
         const data = await apiFetch('/api/downloads');
         if (notice) {
-          if (guestPreviewMode) {
+          if (isGuestReadOnly()) {
             notice.className = 'notice-banner info';
-            notice.textContent = '미리보기 화면입니다. 실제 프로그램 다운로드 및 연동 토큰 발급은 로그인 후 이용할 수 있습니다.';
+            notice.textContent = guestReadOnlyMsg(
+              '미리보기 화면입니다. 실제 프로그램 다운로드 및 연동 토큰 발급은 로그인 후 이용할 수 있습니다.',
+              '실제 프로그램 다운로드 링크와 연동 토큰은 로그인 후 확인할 수 있습니다.'
+            );
           } else if (!data.r2Bound) {
             notice.className = 'notice-banner info';
             notice.textContent = '로컬 미리보기 환경입니다. 실제 Cloudflare 배포 환경에서는 R2 버킷(pier-rot)에서 바로 다운로드됩니다.';
@@ -8902,7 +9091,7 @@
           const body = el('div', { style: 'display:flex; flex-direction:column; gap:8px;' });
           const fmtSize = (sz) => (Number(sz) > 0 ? `${(Number(sz) / (1024 * 1024)).toFixed(1)} MB` : '');
 
-          if (guestPreviewMode) {
+          if (isGuestReadOnly()) {
             if (itemSet?.installer?.changelog) {
               body.appendChild(
                 el('div', { style: 'font-size:12px; white-space:pre-line; color:var(--text); opacity:0.9;', text: itemSet.installer.changelog })
@@ -8914,7 +9103,7 @@
                 className: 'btn btn-secondary btn-sm',
                 disabled: 'true',
                 style: 'opacity:0.85; cursor:not-allowed;',
-                text: '미리보기 화면입니다.',
+                text: guestReadOnlyMsg('미리보기 화면입니다.', '로그인 후 다운로드할 수 있습니다.'),
               })
             );
             card.appendChild(body);
@@ -8990,7 +9179,7 @@
 
           const body = el('div', { style: 'display:flex; flex-direction:column; gap:8px;' });
           const fmtSize = (sz) => (Number(sz) > 0 ? `${(Number(sz) / (1024 * 1024)).toFixed(1)} MB` : '');
-          if (guestPreviewMode) {
+          if (isGuestReadOnly()) {
             if (apk?.changelog) {
               body.appendChild(
                 el('div', { style: 'font-size:12px; white-space:pre-line; color:var(--text); opacity:0.9;', text: apk.changelog })
@@ -9002,7 +9191,7 @@
                 className: 'btn btn-secondary btn-sm',
                 disabled: 'true',
                 style: 'opacity:0.85; cursor:not-allowed;',
-                text: '미리보기 화면입니다.',
+                text: guestReadOnlyMsg('미리보기 화면입니다.', '로그인 후 다운로드할 수 있습니다.'),
               })
             );
             card.appendChild(body);
@@ -9628,6 +9817,56 @@
             actual
               ? '🔒 회원가입 승인제를 잠금(단장 승인 후 로그인)으로 전환했습니다.'
               : '🔓 회원가입 승인제를 해제(가입 즉시 자동 승인)로 전환했습니다.',
+            'success'
+          );
+        } catch (err) {
+          showBanner('globalAlert', err.message, 'error');
+        } finally {
+          buttons.forEach((b) => { b.disabled = false; });
+        }
+      });
+    }
+
+    let currentSiteOpenMode = false;
+    function renderAdminSiteOpenMode(isOpen) {
+      currentSiteOpenMode = Boolean(isOpen);
+      siteOpenMode = currentSiteOpenMode;
+      const bar = $('#adminSiteOpenModeBar');
+      if (bar) {
+        bar.querySelectorAll('button[data-site-open-mode]').forEach((btn) => {
+          const val = btn.getAttribute('data-site-open-mode') === 'true';
+          btn.classList.toggle('active', val === currentSiteOpenMode);
+        });
+      }
+      const hint = $('#adminSiteOpenModeHint');
+      if (hint) {
+        hint.textContent = currentSiteOpenMode
+          ? '🌐 현재 오픈형 상태 · 로그인 없이 전체 페이지를 둘러볼 수 있고, [가입전에 예시 미리보기] 버튼·배너는 숨겨집니다. (다운로드 링크·토큰·개인 기록·글쓰기는 계속 로그인 필요)'
+          : '🔒 현재 폐쇄형 상태 · 비회원은 로그인 화면만 표시되며 [가입전에 예시 미리보기] 버튼으로 둘러볼 수 있습니다.';
+      }
+    }
+
+    const adminSiteOpenModeBar = $('#adminSiteOpenModeBar');
+    if (adminSiteOpenModeBar) {
+      adminSiteOpenModeBar.addEventListener('click', async (e) => {
+        const btn = e.target.closest('button[data-site-open-mode]');
+        if (!btn) return;
+        const nextOpen = btn.getAttribute('data-site-open-mode') === 'true';
+        if (nextOpen === currentSiteOpenMode) return;
+        const buttons = adminSiteOpenModeBar.querySelectorAll('button[data-site-open-mode]');
+        buttons.forEach((b) => { b.disabled = true; });
+        try {
+          const res = await apiFetch('/api/admin/settings', {
+            method: 'POST',
+            body: JSON.stringify({ siteOpenMode: nextOpen }),
+          });
+          const actual = Boolean(res.siteOpenMode);
+          renderAdminSiteOpenMode(actual);
+          showBanner(
+            'globalAlert',
+            actual
+              ? '🌐 홈페이지를 오픈형으로 전환했습니다. (다운로드 링크·토큰·개인 기록·글쓰기는 계속 로그인 필요)'
+              : '🔒 홈페이지를 폐쇄형으로 전환했습니다. (로그인 필수 · 예시 미리보기 표시)',
             'success'
           );
         } catch (err) {
