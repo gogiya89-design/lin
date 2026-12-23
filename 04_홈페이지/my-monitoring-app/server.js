@@ -101,22 +101,30 @@ applySchemaIdempotently(sqliteDb, schemaSql);
 
 const db = createNodeD1Adapter(sqliteDb);
 const indexHtml = fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8');
-const phase2Js = fs.readFileSync(path.join(__dirname, 'public', 'phase2.js'), 'utf8');
 
 const app = new Hono();
+
+app.use('*', async (c, next) => {
+  await next();
+  c.header('X-Content-Type-Options', 'nosniff');
+  c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
+  c.header('X-Frame-Options', 'SAMEORIGIN');
+});
 
 app.use('/api/*', async (c, next) => {
   c.set('db', db);
   c.set('env', process.env);
   await next();
+  c.header('X-Robots-Tag', 'noindex, nofollow, noarchive, noai, noimageai');
 });
 
 app.route('/api', createApiRouter());
 
 app.get('/phase2.js', (c) => {
+  const freshPhase2Js = fs.readFileSync(path.join(__dirname, 'public', 'phase2.js'), 'utf8');
   c.header('Content-Type', 'application/javascript; charset=utf-8');
   c.header('Cache-Control', 'no-store');
-  return c.body(phase2Js);
+  return c.body(freshPhase2Js);
 });
 
 app.get('/boss.js', (c) => {
@@ -163,11 +171,73 @@ for (const pngName of ['pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x5
   });
 }
 
-// Any path serves the private login gate SPA
-app.get('*', (c) => {
-  c.header('X-Robots-Tag', 'noindex, nofollow');
+for (const jpgName of ['og-image.jpg', 'guide-analytics.jpg', 'guide-equip.jpg', 'guide-rankings.jpg']) {
+  app.get(`/${jpgName}`, (c) => {
+    const filePath = path.join(__dirname, 'public', jpgName);
+    if (!fs.existsSync(filePath)) return c.text('Not Found', 404);
+    const raw = fs.readFileSync(filePath);
+    c.header('Content-Type', 'image/jpeg');
+    c.header('X-Robots-Tag', 'noai, noimageai');
+    c.header('Cache-Control', 'public, max-age=86400');
+    return c.body(raw);
+  });
+}
+
+for (const htmlPage of ['guide.html', 'compare.html']) {
+  app.get(`/${htmlPage}`, (c) => {
+    const raw = fs.readFileSync(path.join(__dirname, 'public', htmlPage), 'utf8');
+    c.header('X-Robots-Tag', 'index, follow, noai, noimageai');
+    c.header('TDM-Reservation', '1');
+    c.header('Cache-Control', 'no-store');
+    return c.html(raw);
+  });
+}
+
+app.get('/robots.txt', (c) => {
+  const raw = fs.readFileSync(path.join(__dirname, 'public', 'robots.txt'), 'utf8');
+  c.header('Content-Type', 'text/plain; charset=utf-8');
   c.header('Cache-Control', 'no-store');
-  return c.html(indexHtml);
+  return c.body(raw);
+});
+
+app.get('/sitemap.xml', (c) => {
+  const origin = new URL(c.req.url).origin;
+  const raw = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+    '  <url>',
+    `    <loc>${origin}/</loc>`,
+    '    <lastmod>2026-12-23</lastmod>',
+    '    <changefreq>weekly</changefreq>',
+    '    <priority>1.0</priority>',
+    '  </url>',
+    '  <url>',
+    `    <loc>${origin}/guide.html</loc>`,
+    '    <lastmod>2026-12-23</lastmod>',
+    '    <changefreq>monthly</changefreq>',
+    '    <priority>0.9</priority>',
+    '  </url>',
+    '  <url>',
+    `    <loc>${origin}/compare.html</loc>`,
+    '    <lastmod>2026-12-23</lastmod>',
+    '    <changefreq>monthly</changefreq>',
+    '    <priority>0.8</priority>',
+    '  </url>',
+    '</urlset>',
+    '',
+  ].join('\n');
+  c.header('Content-Type', 'application/xml; charset=utf-8');
+  c.header('Cache-Control', 'no-store');
+  return c.body(raw);
+});
+
+// Any other path serves the portal SPA
+app.get('*', (c) => {
+  const freshIndexHtml = fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8');
+  c.header('X-Robots-Tag', 'index, follow, noai, noimageai');
+  c.header('TDM-Reservation', '1');
+  c.header('Cache-Control', 'no-store');
+  return c.html(freshIndexHtml || indexHtml);
 });
 
 serve({

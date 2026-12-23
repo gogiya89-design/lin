@@ -2574,7 +2574,7 @@ export function createApiRouter() {
     if (clearAll) {
       const now = nowIso();
       await db
-        .prepare('UPDATE users SET notification_config_enc = NULL, updated_at = ? WHERE id = ?')
+        .prepare("UPDATE users SET notification_config_enc = '', updated_at = ? WHERE id = ?")
         .bind(now, user.id)
         .run();
       const state = await loadUserBossState(db, user.id);
@@ -3753,7 +3753,7 @@ export function createApiRouter() {
     if (isPlaceholderCharacterName(characterName)) return false;
     const accountLabel = (String(payload.account_label || '계정1').trim() || '계정1').slice(0, 20);
     const serverName = String(payload.server_name || '').trim().slice(0, 40);
-    const huntLocation = String(payload.hunt_location || '사냥터 미지정').trim().slice(0, 80);
+    const huntLocation = String(payload.hunt_location || '').replace(/\s+/g, ' ').trim().slice(0, 80) || '사냥터 미지정';
     const startedAt = String(payload.started_at || nowIso()).trim().slice(0, 40);
     const endedAt = String(payload.ended_at || '').trim().slice(0, 40);
     const durationMinutes = Math.max(0, toIntOrNull(payload.duration_minutes) ?? 0);
@@ -7247,10 +7247,13 @@ export function createApiRouter() {
         `SELECT hunt_location,
                 COUNT(*) AS sessions,
                 SUM(duration_minutes) AS total_minutes,
-                AVG(exp_per_hour) AS avg_exp_per_hour,
-                AVG(percent_per_hour) AS avg_percent_per_hour,
-                SUM(adena_gain) AS total_adena,
-                AVG(adena_gain) AS avg_adena_gain,
+                SUM(CASE WHEN exp_per_hour IS NOT NULL THEN exp_per_hour * duration_minutes ELSE 0 END) AS exp_weighted_sum,
+                SUM(CASE WHEN exp_per_hour IS NOT NULL THEN duration_minutes ELSE 0 END) AS exp_weighted_minutes,
+                SUM(CASE WHEN percent_per_hour IS NOT NULL THEN percent_per_hour * duration_minutes ELSE 0 END) AS pct_weighted_sum,
+                SUM(CASE WHEN percent_per_hour IS NOT NULL THEN duration_minutes ELSE 0 END) AS pct_weighted_minutes,
+                SUM(CASE WHEN adena_gain IS NOT NULL THEN adena_gain ELSE 0 END) AS total_adena,
+                SUM(CASE WHEN adena_gain IS NOT NULL THEN 1 ELSE 0 END) AS adena_session_count,
+                SUM(CASE WHEN adena_gain IS NOT NULL THEN duration_minutes ELSE 0 END) AS adena_minutes,
                 MIN(min_hp_pct) AS worst_min_hp_pct,
                 SUM(alarm_count) AS total_alarms,
                 SUM(had_disconnect) AS disconnects,
@@ -7263,27 +7266,73 @@ export function createApiRouter() {
       .bind(...params);
 
     const { results } = await stmt.all();
-    const locations = (results || [])
-      .filter((r) => !isTownLocation(r.hunt_location || ''))
-      .map((r) => {
-        const minutes = Number(r.total_minutes || 0);
-        const hours = minutes / 60;
+    const mergedByLocation = new Map();
+    for (const r of results || []) {
+      const normalizedLoc = String(r.hunt_location || '').replace(/\s+/g, ' ').trim() || '사냥터 미지정';
+      if (isTownLocation(normalizedLoc)) continue;
+      let acc = mergedByLocation.get(normalizedLoc);
+      if (!acc) {
+        acc = {
+          location: normalizedLoc,
+          sessions: 0,
+          total_minutes: 0,
+          exp_weighted_sum: 0,
+          exp_weighted_minutes: 0,
+          pct_weighted_sum: 0,
+          pct_weighted_minutes: 0,
+          total_adena: 0,
+          adena_session_count: 0,
+          adena_minutes: 0,
+          worst_min_hp_pct: null,
+          total_alarms: 0,
+          disconnects: 0,
+          edited_sessions: 0,
+        };
+        mergedByLocation.set(normalizedLoc, acc);
+      }
+      acc.sessions += Number(r.sessions || 0);
+      acc.total_minutes += Number(r.total_minutes || 0);
+      acc.exp_weighted_sum += Number(r.exp_weighted_sum || 0);
+      acc.exp_weighted_minutes += Number(r.exp_weighted_minutes || 0);
+      acc.pct_weighted_sum += Number(r.pct_weighted_sum || 0);
+      acc.pct_weighted_minutes += Number(r.pct_weighted_minutes || 0);
+      acc.total_adena += Number(r.total_adena || 0);
+      acc.adena_session_count += Number(r.adena_session_count || 0);
+      acc.adena_minutes += Number(r.adena_minutes || 0);
+      if (r.worst_min_hp_pct != null) {
+        const hp = Number(r.worst_min_hp_pct);
+        acc.worst_min_hp_pct = acc.worst_min_hp_pct == null ? hp : Math.min(acc.worst_min_hp_pct, hp);
+      }
+      acc.total_alarms += Number(r.total_alarms || 0);
+      acc.disconnects += Number(r.disconnects || 0);
+      acc.edited_sessions += Number(r.edited_sessions || 0);
+    }
+
+    const locations = Array.from(mergedByLocation.values())
+      .sort((a, b) => b.total_minutes - a.total_minutes)
+      .map((acc) => {
+        const hours = acc.total_minutes / 60;
+        const adenaHours = acc.adena_minutes / 60;
         return {
-          location: r.hunt_location || '(미지정)',
-        sessions: Number(r.sessions || 0),
-        total_minutes: minutes,
-        total_hours: Math.round(hours * 10) / 10,
-        avg_exp_per_hour: r.avg_exp_per_hour != null ? Math.round(Number(r.avg_exp_per_hour)) : null,
-        avg_percent_per_hour: r.avg_percent_per_hour != null ? Math.round(Number(r.avg_percent_per_hour) * 10000) / 10000 : null,
-        total_adena: Number(r.total_adena || 0),
-        avg_adena_per_hour:
-          hours > 0 && r.total_adena != null ? Math.round(Number(r.total_adena) / hours) : null,
-        worst_min_hp_pct: r.worst_min_hp_pct != null ? Number(r.worst_min_hp_pct) : null,
-        total_alarms: Number(r.total_alarms || 0),
-        disconnects: Number(r.disconnects || 0),
-        edited_sessions: Number(r.edited_sessions || 0),
-      };
-    });
+          location: acc.location,
+          sessions: acc.sessions,
+          total_minutes: acc.total_minutes,
+          total_hours: Math.round(hours * 10) / 10,
+          avg_exp_per_hour:
+            acc.exp_weighted_minutes > 0 ? Math.round(acc.exp_weighted_sum / acc.exp_weighted_minutes) : null,
+          avg_percent_per_hour:
+            acc.pct_weighted_minutes > 0
+              ? Math.round((acc.pct_weighted_sum / acc.pct_weighted_minutes) * 10000) / 10000
+              : null,
+          total_adena: acc.total_adena,
+          avg_adena_per_hour:
+            adenaHours > 0 && acc.adena_session_count > 0 ? Math.round(acc.total_adena / adenaHours) : null,
+          worst_min_hp_pct: acc.worst_min_hp_pct,
+          total_alarms: acc.total_alarms,
+          disconnects: acc.disconnects,
+          edited_sessions: acc.edited_sessions,
+        };
+      });
     return c.json({ days, character: characterName, account_label: accountLabel, server_name: serverName, locations });
   });
 
@@ -7451,7 +7500,25 @@ export function createApiRouter() {
         username: isMaster ? r.username : null,
       });
     }
-    return c.json({ scope, isMaster, sub_characters: rows });
+    let adenaSum = 0;
+    let latestUpdatedAt = null;
+    for (const r of rows) {
+      if (r.adena != null && Number.isFinite(Number(r.adena))) {
+        adenaSum += Number(r.adena);
+      }
+      if (r.updated_at && (!latestUpdatedAt || String(r.updated_at) > String(latestUpdatedAt))) {
+        latestUpdatedAt = r.updated_at;
+      }
+    }
+    return c.json({
+      scope,
+      isMaster,
+      user_id: scope === 'all' && !reqUserId ? null : targetUserId,
+      count: rows.length,
+      adena_sum: adenaSum,
+      updated_at: latestUpdatedAt,
+      sub_characters: rows,
+    });
   });
 
   // [2-5d] 운영자 전용 진단: 실제 서버 DB 의 sub_characters 테이블 모양/인덱스/행 수 확인 (/api/diag/sub-characters)

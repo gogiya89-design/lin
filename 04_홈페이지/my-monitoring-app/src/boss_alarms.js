@@ -420,10 +420,10 @@ export async function sendTelegramMessage(botToken, chatId, text) {
 }
 
 // ── DB Schema Bootstrap ──
-let _bossTablesEnsured = false;
+let _ensuredBossDbs = new WeakSet();
 
 export async function ensureBossAlarmTables(db) {
-  if (_bossTablesEnsured) return;
+  if (db && typeof db === 'object' && _ensuredBossDbs.has(db)) return;
   await db
     .prepare(
       `CREATE TABLE IF NOT EXISTS user_boss_timers (
@@ -446,11 +446,11 @@ export async function ensureBossAlarmTables(db) {
       )`
     )
     .run();
-  _bossTablesEnsured = true;
+  if (db && typeof db === 'object') _ensuredBossDbs.add(db);
 }
 
 export function resetBossAlarmTableFlagForTest() {
-  _bossTablesEnsured = false;
+  _ensuredBossDbs = new WeakSet();
 }
 
 export async function loadUserBossState(db, userId) {
@@ -600,39 +600,39 @@ export async function dispatchDueBossAlarms(db, nowDate = new Date()) {
       const sentAt = nowDate.toISOString();
 
       if (wantDiscord) {
-        const dup = await db
-          .prepare('SELECT 1 FROM boss_alarm_dispatch_log WHERE user_id = ? AND dispatch_key = ? AND channel = ?')
-          .bind(row.user_id, dispatchKey, 'discord')
-          .first();
-        if (!dup) {
+        const claim = await db
+          .prepare('INSERT OR IGNORE INTO boss_alarm_dispatch_log (user_id, dispatch_key, channel, sent_at) VALUES (?, ?, ?, ?)')
+          .bind(row.user_id, dispatchKey, 'discord', sentAt)
+          .run();
+        if (Number(claim?.meta?.changes ?? 0) === 1) {
           const r = await sendDiscordWebhook(config.discordWebhook, message);
           if (r.ok) {
             results.sentDiscord++;
-            await db
-              .prepare('INSERT OR IGNORE INTO boss_alarm_dispatch_log (user_id, dispatch_key, channel, sent_at) VALUES (?, ?, ?, ?)')
-              .bind(row.user_id, dispatchKey, 'discord', sentAt)
-              .run();
           } else {
             results.errors++;
+            await db
+              .prepare('DELETE FROM boss_alarm_dispatch_log WHERE user_id = ? AND dispatch_key = ? AND channel = ?')
+              .bind(row.user_id, dispatchKey, 'discord')
+              .run();
           }
         }
       }
 
       if (wantTelegram) {
-        const dup = await db
-          .prepare('SELECT 1 FROM boss_alarm_dispatch_log WHERE user_id = ? AND dispatch_key = ? AND channel = ?')
-          .bind(row.user_id, dispatchKey, 'telegram')
-          .first();
-        if (!dup) {
+        const claim = await db
+          .prepare('INSERT OR IGNORE INTO boss_alarm_dispatch_log (user_id, dispatch_key, channel, sent_at) VALUES (?, ?, ?, ?)')
+          .bind(row.user_id, dispatchKey, 'telegram', sentAt)
+          .run();
+        if (Number(claim?.meta?.changes ?? 0) === 1) {
           const r = await sendTelegramMessage(config.telegramBotToken, config.telegramChatId, message);
           if (r.ok) {
             results.sentTelegram++;
-            await db
-              .prepare('INSERT OR IGNORE INTO boss_alarm_dispatch_log (user_id, dispatch_key, channel, sent_at) VALUES (?, ?, ?, ?)')
-              .bind(row.user_id, dispatchKey, 'telegram', sentAt)
-              .run();
           } else {
             results.errors++;
+            await db
+              .prepare('DELETE FROM boss_alarm_dispatch_log WHERE user_id = ? AND dispatch_key = ? AND channel = ?')
+              .bind(row.user_id, dispatchKey, 'telegram')
+              .run();
           }
         }
       }

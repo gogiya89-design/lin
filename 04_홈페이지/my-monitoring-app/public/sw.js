@@ -1,4 +1,4 @@
-const CACHE_NAME = 'circus-pwa-v1';
+const CACHE_NAME = 'circus-pwa-v2';
 const STATIC_ASSETS = [
   '/',
   '/manifest.webmanifest',
@@ -55,7 +55,15 @@ self.addEventListener('fetch', (event) => {
           }
           return res;
         })
-        .catch(() => caches.match(req).then((hit) => hit || caches.match('/')))
+        .catch(() =>
+          caches.match(req).then((hit) => {
+            if (hit) return hit;
+            if (req.mode === 'navigate' && !url.pathname.endsWith('.html')) {
+              return caches.match('/');
+            }
+            return new Response('Offline', { status: 503, statusText: 'Service Unavailable' });
+          })
+        )
     );
     return;
   }
