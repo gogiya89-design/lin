@@ -14,16 +14,21 @@
   <meta name="robots" content="index, follow, noai, noimageai" />
   <meta name="googlebot" content="index, follow" />
   <meta name="tdm-reservation" content="1" />
-  <title>서커스단 - 캐릭터 기록</title>
-  <meta name="description" content="리니지 클래식 서커스단 전용 모니터링 대시보드. 10분 단위 경험치·아데나 추이, 사냥 구간 분석, 착용장비 12슬롯·자산 평가와 단원 랭킹을 한눈에 확인하세요." />
+  <!-- Google Search Console / Naver Search Advisor 소유권 확인 메타태그 자리 (발급받은 값으로 주석 해제 후 교체) -->
+  <!-- <meta name="google-site-verification" content="YOUR_GOOGLE_VERIFICATION_CODE" /> -->
+  <!-- <meta name="naver-site-verification" content="YOUR_NAVER_VERIFICATION_CODE" /> -->
+  <title>리니지 클래식(린클) 캐릭터 기록·사냥 로그 | 서커스단</title>
+  <meta name="description" content="리니지 클래식(린클) 캐릭터 기록·사냥 로그 대시보드 서커스단. 경험치·아데나 추이, 사냥 구간 분석, 착용장비 12슬롯·자산 평가, 보스 타임 알림과 단원 랭킹을 한눈에 확인하세요." />
   <meta property="og:type" content="website" />
   <meta property="og:locale" content="ko_KR" />
   <meta property="og:site_name" content="서커스단" />
-  <meta property="og:title" content="서커스단 - 캐릭터 기록" />
-  <meta property="og:description" content="10분 단위 경험치·아데나 추이, 사냥 구간 분석, 착용장비·자산 평가, 단원 랭킹을 제공하는 서커스단 전용 모니터링 대시보드입니다." />
-  <meta name="twitter:card" content="summary" />
-  <meta name="twitter:title" content="서커스단 - 캐릭터 기록" />
-  <meta name="twitter:description" content="10분 단위 경험치·아데나 추이, 사냥 구간 분석, 착용장비·자산 평가, 단원 랭킹을 한눈에 확인하세요." />
+  <meta property="og:title" content="리니지 클래식(린클) 캐릭터 기록·사냥 로그 | 서커스단" />
+  <meta property="og:description" content="리니지 클래식(린클) 경험치·아데나 시계열 추이, 사냥 로그 분석, 착용장비·자산 평가, 보스 타임 알림을 제공하는 대시보드입니다." />
+  <meta property="og:image" content="https://lin.pierrot.workers.dev/og-image.jpg" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="리니지 클래식(린클) 캐릭터 기록·사냥 로그 | 서커스단" />
+  <meta name="twitter:description" content="리니지 클래식(린클) 경험치·아데나 추이, 사냥 로그, 착용장비·자산 평가, 보스 타임 알림과 단원 랭킹을 한눈에 확인하세요." />
+  <meta name="twitter:image" content="https://lin.pierrot.workers.dev/og-image.jpg" />
   <link id="canonicalLink" rel="canonical" href="https://lin.pierrot.workers.dev/" />
   <meta id="ogUrlMeta" property="og:url" content="https://lin.pierrot.workers.dev/" />
   <script type="application/ld+json">
@@ -34,7 +39,7 @@
     "applicationCategory": "GameApplication",
     "operatingSystem": "Web",
     "inLanguage": "ko",
-    "description": "10분 단위 캐릭터 경험치·아데나 시계열 추이, 사냥 구간 분석, 착용장비·자산 평가 및 단원 랭킹을 제공하는 승인제 모니터링 대시보드입니다.",
+    "description": "리니지 클래식(린클) 캐릭터 경험치·아데나 시계열 추이, 사냥 로그 분석, 착용장비·자산 평가, 보스 타임 알림 및 단원 랭킹을 제공하는 모니터링 대시보드입니다.",
     "offers": {
       "@type": "Offer",
       "price": "0",
@@ -48,8 +53,12 @@
         var u = window.location.origin + window.location.pathname;
         var c = document.getElementById('canonicalLink');
         var o = document.getElementById('ogUrlMeta');
+        var ogImg = document.querySelector('meta[property="og:image"]');
+        var twImg = document.querySelector('meta[name="twitter:image"]');
         if (c) c.setAttribute('href', u);
         if (o) o.setAttribute('content', u);
+        if (ogImg) ogImg.setAttribute('content', window.location.origin + '/og-image.jpg');
+        if (twImg) twImg.setAttribute('content', window.location.origin + '/og-image.jpg');
       } catch (e) {}
     })();
   </script>
@@ -1245,6 +1254,10 @@
         </div>
         <div id="openHomeBackWrap" class="hidden" style="margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); text-align: center;">
           <button id="backToOpenHomeBtn" class="btn btn-secondary btn-full" type="button">← 홈페이지로 돌아가기</button>
+        </div>
+        <div style="margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--border); display: flex; justify-content: center; gap: 14px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted);">
+          <a href="/guide.html" style="text-decoration: underline;">소개 · 기록 가이드</a>
+          <a href="/compare.html" style="text-decoration: underline;">매크로·오토·패왕 비교 FAQ</a>
         </div>
       </div>
     </div>

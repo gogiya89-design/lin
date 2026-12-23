@@ -1,0 +1,353 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b111a" />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+  <meta name="robots" content="index, follow, noai, noimageai" />
+  <meta name="googlebot" content="index, follow" />
+  <meta name="tdm-reservation" content="1" />
+  <!-- Google Search Console / Naver Search Advisor 소유권 확인 메타태그 자리 (발급받은 값으로 주석 해제 후 교체) -->
+  <!-- <meta name="google-site-verification" content="YOUR_GOOGLE_VERIFICATION_CODE" /> -->
+  <!-- <meta name="naver-site-verification" content="YOUR_NAVER_VERIFICATION_CODE" /> -->
+  <title>리니지 클래식 매크로·오토·패왕과 모니터링 로그 차이 비교 | 서커스단</title>
+  <meta name="description" content="리니지 클래식(린클) 매크로·오토·패왕(구 PC 리니지 자동 프로그램)을 찾는 유저를 위한 차이 비교와 FAQ. 자동화 프로그램은 현재 공개 배포 계획이 없으며, 조회·기록·로그 중심의 대시보드를 안내합니다." />
+  <meta property="og:type" content="article" />
+  <meta property="og:locale" content="ko_KR" />
+  <meta property="og:site_name" content="서커스단" />
+  <meta property="og:title" content="리니지 클래식 매크로·오토·패왕과 모니터링 로그 차이 비교 | 서커스단" />
+  <meta property="og:description" content="매크로·오토·패왕 같은 자동 프로그램과 기록·로그 모니터링 도구의 차이를 정리하고, 현재 공개 배포 기준을 안내합니다." />
+  <meta property="og:image" content="https://lin.pierrot.workers.dev/og-image.jpg" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="리니지 클래식 매크로·오토·패왕과 모니터링 로그 차이 비교" />
+  <meta name="twitter:description" content="과거 PC 리니지 자동 프로그램(패왕 등)과 안전한 사냥 로그·기록 모니터링 대시보드의 차이를 비교합니다." />
+  <meta name="twitter:image" content="https://lin.pierrot.workers.dev/og-image.jpg" />
+  <link id="canonicalLink" rel="canonical" href="https://lin.pierrot.workers.dev/compare.html" />
+  <meta id="ogUrlMeta" property="og:url" content="https://lin.pierrot.workers.dev/compare.html" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "여기서 리니지 클래식 매크로나 오토, 패왕을 받을 수 있나요?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "아니요. 패왕은 과거 PC 리니지 시절에 알려졌던 자동 프로그램 명칭이며, 본 사이트에서는 매크로·오토 등 자동 조작 프로그램을 배포하지 않습니다. 현재 공개 배포 계획이 없습니다."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "기록·로그 모니터링 도구는 매크로·오토와 무엇이 다른가요?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "매크로·오토는 캐릭터의 사냥·이동·입력을 자동으로 대신하는 프로그램이지만, 기록·로그 모니터링 도구는 경험치·아데나 변화와 사냥 기록, 보스 알림 등 데이터를 조회하고 정리하는 데 초점을 둡니다."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "고급형이나 경계선 성격의 기능도 배포하나요?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "공개 배포 기준에 맞지 않거나 오해 소지가 있는 기능은 현재 공개 배포 계획이 없습니다. 홈페이지에서는 기록·로그 조회와 보스 알림 중심의 관리 기능만 안내합니다."
+        }
+      }
+    ]
+  }
+  </script>
+  <script>
+    (function(){
+      try {
+        var u = window.location.origin + window.location.pathname;
+        var c = document.getElementById('canonicalLink');
+        var o = document.getElementById('ogUrlMeta');
+        var ogImg = document.querySelector('meta[property="og:image"]');
+        var twImg = document.querySelector('meta[name="twitter:image"]');
+        if (c) c.setAttribute('href', u);
+        if (o) o.setAttribute('content', u);
+        if (ogImg) ogImg.setAttribute('content', window.location.origin + '/og-image.jpg');
+        if (twImg) twImg.setAttribute('content', window.location.origin + '/og-image.jpg');
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Plus+Jakarta+Sans:wght@400;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #0b111a;
+      --surface: #131c29;
+      --surface-alt: #182334;
+      --border: rgba(148, 163, 184, 0.2);
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #d97706;
+      --accent-hover: #b45309;
+      --accent-text: #fbbf24;
+      --green-text: #4ade80;
+      --red-text: #f87171;
+      --font-sans: 'Plus Jakarta Sans', 'Apple SD Gothic Neo', 'Malgun Gothic', system-ui, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 16px;
+      line-height: 1.7;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: inherit; text-decoration: none; }
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(11, 17, 26, 0.92);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+    }
+    .topbar-inner {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 14px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .brand {
+      font-weight: 700;
+      font-size: 17px;
+      color: var(--accent-text);
+      letter-spacing: -0.02em;
+    }
+    .nav {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      font-size: 14px;
+    }
+    .nav a {
+      padding: 6px 12px;
+      border-radius: 8px;
+      color: var(--muted);
+      border: 1px solid transparent;
+    }
+    .nav a:hover, .nav a.active {
+      color: var(--text);
+      background: var(--surface-alt);
+      border-color: var(--border);
+    }
+    .container {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 40px 20px 72px;
+    }
+    .hero {
+      padding-bottom: 28px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 34px;
+    }
+    .eyebrow {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--accent-text);
+      margin: 0 0 10px;
+    }
+    h1 {
+      font-size: clamp(26px, 4.2vw, 38px);
+      line-height: 1.28;
+      margin: 0 0 14px;
+      letter-spacing: -0.03em;
+    }
+    .lead {
+      font-size: 16.5px;
+      color: var(--muted);
+      margin: 0 0 22px;
+      max-width: 740px;
+    }
+    .cta-row { display: flex; gap: 12px; flex-wrap: wrap; }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 11px 20px;
+      border-radius: 9px;
+      font-weight: 700;
+      font-size: 14px;
+      border: 1px solid var(--border);
+    }
+    .btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .btn-primary:hover { background: var(--accent-hover); }
+    .btn-secondary { background: var(--surface); color: var(--text); }
+    .btn-secondary:hover { background: var(--surface-alt); }
+    section { margin-bottom: 38px; }
+    h2 { font-size: 22px; margin: 0 0 14px; letter-spacing: -0.02em; }
+    p { margin: 0 0 14px; color: #dbe4f0; }
+    .notice {
+      background: var(--surface);
+      border: 1px solid rgba(217, 119, 6, 0.45);
+      border-radius: 12px;
+      padding: 18px 20px;
+      margin-bottom: 24px;
+    }
+    .notice strong { color: var(--accent-text); }
+    .table-wrap {
+      overflow-x: auto;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      min-width: 560px;
+      font-size: 14.5px;
+    }
+    th, td {
+      padding: 14px 16px;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+      vertical-align: top;
+    }
+    th {
+      background: var(--surface-alt);
+      color: var(--text);
+      font-weight: 700;
+    }
+    tr:last-child td { border-bottom: none; }
+    .ok { color: var(--green-text); font-weight: 700; }
+    .warn { color: var(--red-text); font-weight: 700; }
+    .faq-item {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 18px 20px;
+      margin-bottom: 12px;
+    }
+    .faq-item h3 { margin: 0 0 6px; font-size: 16px; color: var(--accent-text); }
+    .faq-item p { margin: 0; font-size: 14.5px; color: #dbe4f0; }
+    footer {
+      border-top: 1px solid var(--border);
+      padding-top: 24px;
+      margin-top: 48px;
+      font-size: 13px;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    footer a:hover { color: var(--accent-text); }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/">서커스단</a>
+      <nav class="nav" aria-label="안내 메뉴">
+        <a href="/">대시보드</a>
+        <a href="/guide.html">소개 · 기록 가이드</a>
+        <a href="/compare.html" class="active">매크로·오토 비교 FAQ</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <header class="hero">
+      <p class="eyebrow">안내 · 비교 FAQ</p>
+      <h1>리니지 클래식 매크로·오토·패왕과<br />캐릭터 기록·로그 모니터링의 차이</h1>
+      <p class="lead">
+        리니지 클래식(린클) 관련 정보를 찾다 보면 예전 PC 리니지 시절의 자동 프로그램(패왕)이나 매크로·오토 키워드로 검색하시는 분이 많습니다. 이 페이지에서는 자동 조작 프로그램과 기록·로그 모니터링 도구가 어떻게 다른지, 그리고 서커스단의 공개 배포 기준을 명확히 안내합니다.
+      </p>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="/guide.html">기록·로그 기능 가이드 보기</a>
+        <a class="btn btn-secondary" href="/">대시보드로 이동</a>
+      </div>
+    </header>
+
+    <div class="notice">
+      <strong>공개 배포 기준 안내:</strong>
+      패왕은 과거 PC 리니지 시절에 알려졌던 자동 프로그램 명칭입니다. 서커스단은 매크로·오토 같은 자동 조작 프로그램을 배포하지 않으며, 이에 준하거나 경계선에 해당할 수 있는 기능 역시 <strong>현재 공개 배포 계획이 없습니다.</strong>
+    </div>
+
+    <section>
+      <h2>한눈에 보는 차이 비교</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>구분</th>
+              <th>매크로 · 오토 · 패왕류</th>
+              <th>서커스단 (기록 · 로그 모니터링)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>주요 목적</td>
+              <td>사냥·이동·입력을 자동으로 대신 수행</td>
+              <td>경험치·아데나·사냥 구간 로그 정리 및 알림</td>
+            </tr>
+            <tr>
+              <td>캐릭터 조작</td>
+              <td><span class="warn">자동 조작 / 입력 대행 포함</span></td>
+              <td><span class="ok">조회 · 기록 · 요약 관리 중심</span></td>
+            </tr>
+            <tr>
+              <td>제공 기능</td>
+              <td>자동 사냥, 반복 입력 스크립트 등</td>
+              <td>시계열 그래프, 장비 타임라인, 사냥터 비교, 보스 알림</td>
+            </tr>
+            <tr>
+              <td>공개 배포 여부</td>
+              <td><span class="warn">현재 공개 배포 계획 없음</span></td>
+              <td>웹 대시보드(오픈형 둘러보기/회원제 기록 관리) 운영</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section>
+      <h2>왜 매크로·오토 대신 기록·로그 관리로 방향을 잡았나요?</h2>
+      <p>
+        장기간 캐릭터를 키우다 보면 실제로 가장 자주 확인하게 되는 것은 “어제 대비 경험치가 몇 퍼센트 올랐는지”, “어떤 사냥터가 시간당 아데나 효율이 나은지”, “장비 강화가 언제 바뀌었는지”, “보스 리젠 시간이 언제인지” 같은 <strong>플레이 기록과 로그</strong>입니다.
+      </p>
+      <p>
+        반대로 자동 사냥·매크로·오토 성격의 프로그램은 운영 정책 충돌과 계정 보호 측면에서 부담이 큽니다. 그래서 서커스단은 불필요한 자동 조작 기능을 공개 배포하지 않고, 직접 플레이한 결과를 데이터로 정리하고 공유하는 방향에 집중하고 있습니다.
+      </p>
+    </section>
+
+    <section>
+      <h2>자주 묻는 질문 (FAQ)</h2>
+      <div class="faq-item">
+        <h3>Q. 패왕이나 리니지 클래식 매크로/오토 다운로드 링크가 있나요?</h3>
+        <p>없습니다. 패왕은 과거 PC 리니지 시절의 자동 프로그램 명칭이며, 본 사이트에서는 매크로·오토·패왕 관련 프로그램을 배포하지 않습니다.</p>
+      </div>
+      <div class="faq-item">
+        <h3>Q. 고급형 버전도 받을 수 있나요?</h3>
+        <p>정책적 경계선이나 오해 소지가 있는 구성은 현재 공개 배포 계획이 없습니다. 홈페이지에서는 캐릭터 기록, 사냥 로그, 장비 변화, 보스 타임 알림 중심의 대시보드만 안내합니다.</p>
+      </div>
+      <div class="faq-item">
+        <h3>Q. 그럼 서커스단에서 바로 쓸 수 있는 건 무엇인가요?</h3>
+        <p>리니지 클래식(린클) 캐릭터의 경험치·아데나 일별 요약, 사냥 구간 분석, 착용장비 12슬롯 기록, 보스 알림 설정, 단원 랭킹 조회를 이용할 수 있습니다. 자세한 내용은 <a href="/guide.html" style="color:var(--accent-text); text-decoration:underline;">소개 · 기록 가이드</a>에서 확인하세요.</p>
+      </div>
+    </section>
+
+    <footer>
+      <div>서커스단 · 리니지 클래식(린클) 캐릭터 기록 · 사냥 로그 대시보드</div>
+      <div style="display:flex; gap:14px; flex-wrap:wrap;">
+        <a href="/">대시보드</a>
+        <a href="/guide.html">소개 · 기록 가이드</a>
+      </div>
+    </footer>
+  </main>
+</body>
+</html>

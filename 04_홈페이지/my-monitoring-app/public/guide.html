@@ -1,0 +1,394 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b111a" />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+  <meta name="robots" content="index, follow, noai, noimageai" />
+  <meta name="googlebot" content="index, follow" />
+  <meta name="tdm-reservation" content="1" />
+  <!-- Google Search Console / Naver Search Advisor 소유권 확인 메타태그 자리 (발급받은 값으로 주석 해제 후 교체) -->
+  <!-- <meta name="google-site-verification" content="YOUR_GOOGLE_VERIFICATION_CODE" /> -->
+  <!-- <meta name="naver-site-verification" content="YOUR_NAVER_VERIFICATION_CODE" /> -->
+  <title>리니지 클래식(린클) 캐릭터 기록·사냥 로그 가이드 | 서커스단</title>
+  <meta name="description" content="리니지 클래식(린클) 유저를 위한 캐릭터 기록·사냥 로그 대시보드 소개. 경험치·아데나 추이, 사냥 구간 분석, 착용장비·자산 평가, 보스 타임 알림 기능을 한눈에 확인하세요." />
+  <meta property="og:type" content="article" />
+  <meta property="og:locale" content="ko_KR" />
+  <meta property="og:site_name" content="서커스단" />
+  <meta property="og:title" content="리니지 클래식(린클) 캐릭터 기록·사냥 로그 가이드 | 서커스단" />
+  <meta property="og:description" content="경험치·아데나 시계열 추이, 사냥 구간 로그, 착용장비·자산 평가, 보스 타임 알림까지 리니지 클래식(린클) 기록 관리 가이드입니다." />
+  <meta property="og:image" content="https://lin.pierrot.workers.dev/og-image.jpg" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="리니지 클래식(린클) 캐릭터 기록·사냥 로그 가이드 | 서커스단" />
+  <meta name="twitter:description" content="경험치·아데나 추이, 사냥 로그, 장비·자산 기록과 보스 알림 기능을 소개합니다." />
+  <meta name="twitter:image" content="https://lin.pierrot.workers.dev/og-image.jpg" />
+  <link id="canonicalLink" rel="canonical" href="https://lin.pierrot.workers.dev/guide.html" />
+  <meta id="ogUrlMeta" property="og:url" content="https://lin.pierrot.workers.dev/guide.html" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "WebPage",
+    "name": "리니지 클래식(린클) 캐릭터 기록·사냥 로그 가이드",
+    "inLanguage": "ko",
+    "description": "리니지 클래식(린클) 캐릭터 경험치·아데나 기록, 사냥 로그 정리, 착용장비·자산 평가, 보스 알림 대시보드 서커스단의 소개 페이지입니다.",
+    "isPartOf": {
+      "@type": "WebSite",
+      "name": "서커스단"
+    }
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "서커스단은 어떤 리니지 클래식(린클) 도구인가요?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "리니지 클래식(린클) 유저가 경험치·아데나 추이, 사냥 구간 로그, 착용장비 12슬롯 변화, 자산 평가, 보스 타임 알림을 한곳에서 관리하는 캐릭터 기록·모니터링 대시보드입니다."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "사냥 로그와 캐릭터 기록은 어떤 주기로 쌓이나요?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "연동된 수집 도구를 통해 경험치와 아데나 변화, 사냥터 구간, 착용장비 스냅샷이 주기적으로 기록되며 일별 요약과 시간대별 분석으로 확인할 수 있습니다."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "매크로·오토 같은 자동 사냥 프로그램인가요?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "아닙니다. 서커스단은 자동 사냥이나 조작을 대신하는 매크로·오토가 아니며, 공개 배포하는 구성은 조회·기록·로그 정리·알림에 집중된 대시보드입니다."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "가입하기 전에 화면을 미리 볼 수 있나요?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "홈페이지가 폐쇄형일 때는 로그인 화면의 '가입전에 예시 미리보기' 버튼으로, 오픈형일 때는 별도 로그인 없이 바로 둘러보기로 주요 화면과 기능을 확인할 수 있습니다."
+        }
+      }
+    ]
+  }
+  </script>
+  <script>
+    (function(){
+      try {
+        var u = window.location.origin + window.location.pathname;
+        var c = document.getElementById('canonicalLink');
+        var o = document.getElementById('ogUrlMeta');
+        var ogImg = document.querySelector('meta[property="og:image"]');
+        var twImg = document.querySelector('meta[name="twitter:image"]');
+        if (c) c.setAttribute('href', u);
+        if (o) o.setAttribute('content', u);
+        if (ogImg) ogImg.setAttribute('content', window.location.origin + '/og-image.jpg');
+        if (twImg) twImg.setAttribute('content', window.location.origin + '/og-image.jpg');
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Plus+Jakarta+Sans:wght@400;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #0b111a;
+      --surface: #131c29;
+      --surface-alt: #182334;
+      --border: rgba(148, 163, 184, 0.2);
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #d97706;
+      --accent-hover: #b45309;
+      --accent-text: #fbbf24;
+      --font-sans: 'Plus Jakarta Sans', 'Apple SD Gothic Neo', 'Malgun Gothic', system-ui, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 16px;
+      line-height: 1.7;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: inherit; text-decoration: none; }
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(11, 17, 26, 0.92);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+    }
+    .topbar-inner {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 14px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .brand {
+      font-weight: 700;
+      font-size: 17px;
+      color: var(--accent-text);
+      letter-spacing: -0.02em;
+    }
+    .nav {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      font-size: 14px;
+    }
+    .nav a {
+      padding: 6px 12px;
+      border-radius: 8px;
+      color: var(--muted);
+      border: 1px solid transparent;
+    }
+    .nav a:hover, .nav a.active {
+      color: var(--text);
+      background: var(--surface-alt);
+      border-color: var(--border);
+    }
+    .container {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 40px 20px 72px;
+    }
+    .hero {
+      padding-bottom: 32px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 36px;
+    }
+    .eyebrow {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--accent-text);
+      margin: 0 0 10px;
+      letter-spacing: 0.02em;
+    }
+    h1 {
+      font-size: clamp(28px, 4.4vw, 40px);
+      line-height: 1.25;
+      margin: 0 0 14px;
+      letter-spacing: -0.03em;
+    }
+    .lead {
+      font-size: 17px;
+      color: var(--muted);
+      margin: 0 0 24px;
+      max-width: 720px;
+    }
+    .cta-row {
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 11px 20px;
+      border-radius: 9px;
+      font-weight: 700;
+      font-size: 14px;
+      border: 1px solid var(--border);
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    .btn-primary:hover { background: var(--accent-hover); }
+    .btn-secondary {
+      background: var(--surface);
+      color: var(--text);
+    }
+    .btn-secondary:hover { background: var(--surface-alt); }
+    section { margin-bottom: 40px; }
+    h2 {
+      font-size: 22px;
+      margin: 0 0 14px;
+      letter-spacing: -0.02em;
+    }
+    h3 {
+      font-size: 17px;
+      margin: 0 0 8px;
+      color: var(--text);
+    }
+    p { margin: 0 0 14px; color: #dbe4f0; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 16px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+    }
+    .card p { font-size: 14.5px; color: var(--muted); margin: 0; }
+    .steps {
+      display: grid;
+      gap: 12px;
+      padding: 0;
+      margin: 0;
+      list-style: none;
+    }
+    .steps li {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 18px;
+      color: #dbe4f0;
+      font-size: 15px;
+    }
+    .steps strong { color: var(--accent-text); margin-right: 6px; }
+    .faq-item {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 18px 20px;
+      margin-bottom: 12px;
+    }
+    .faq-item h3 { margin: 0 0 6px; font-size: 16px; color: var(--accent-text); }
+    .faq-item p { margin: 0; font-size: 14.5px; color: #dbe4f0; }
+    .banner {
+      background: var(--surface);
+      border: 1px solid rgba(217, 119, 6, 0.45);
+      border-radius: 12px;
+      padding: 20px 22px;
+    }
+    .banner p { margin: 0; font-size: 15px; }
+    footer {
+      border-top: 1px solid var(--border);
+      padding-top: 24px;
+      margin-top: 48px;
+      font-size: 13px;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    footer a:hover { color: var(--accent-text); }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/">서커스단</a>
+      <nav class="nav" aria-label="안내 메뉴">
+        <a href="/">대시보드</a>
+        <a href="/guide.html" class="active">소개 · 기록 가이드</a>
+        <a href="/compare.html">매크로·오토 비교 FAQ</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <header class="hero">
+      <p class="eyebrow">리니지 클래식(린클) 캐릭터 기록 · 사냥 로그</p>
+      <h1>흩어진 사냥 기록과 성장 로그를<br />한눈에 정리하는 서커스단</h1>
+      <p class="lead">
+        리니지 클래식(린클)을 플레이하면서 오늘 경험치가 얼마나 올랐는지, 어떤 사냥터에서 아데나 효율이 좋았는지 매번 수기로 적기 번거로우셨나요? 서커스단은 캐릭터 기록, 사냥 로그, 장비 변화, 보스 타임 알림을 웹 대시보드에서 깔끔하게 정리하는 기록 도구입니다.
+      </p>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="/">대시보드 열기</a>
+        <a class="btn btn-secondary" href="/compare.html">매크로·오토·패왕 비교 안내</a>
+      </div>
+    </header>
+
+    <section>
+      <h2>서커스단에서 제공하는 핵심 기록 기능</h2>
+      <div class="grid">
+        <article class="card">
+          <h3>경험치 · 아데나 시계열 로그</h3>
+          <p>주기적으로 기록된 레벨, 경험치(%), 인벤·창고 아데나 변화를 그래프와 일별 요약으로 비교합니다. 오늘과 어제의 성장 속도를 바로 확인할 수 있습니다.</p>
+        </article>
+        <article class="card">
+          <h3>사냥 구간 · 효율 상세 분석</h3>
+          <p>시간대별 사냥 히트맵, 구간별 경험치·아데나 상승량, 사냥터 비교 데이터를 통해 나에게 맞는 사냥 루틴을 데이터로 점검합니다.</p>
+        </article>
+        <article class="card">
+          <h3>착용장비 · 자산 평가 타임라인</h3>
+          <p>착용장비 12슬롯과 강화 변화, 인챈트 기록, 캐릭터별 자산 추이를 타임라인으로 남겨 성장 이력을 한 번에 되돌아볼 수 있습니다.</p>
+        </article>
+        <article class="card">
+          <h3>다계정 분리 · 보스 타임 알림</h3>
+          <p>여러 계정을 계정1·계정2 형태로 깔끔하게 분리해 관리하고, 주요 보스 리젠 알림을 웹·Discord·Telegram으로 받아볼 수 있습니다.</p>
+        </article>
+        <article class="card">
+          <h3>단원 랭킹 · 공개 범위 제어</h3>
+          <p>캐릭터 공개/숨김, 단원명만 공개, 아이디 숨김 등 프라이버시 보호 옵션을 갖추고 있어 필요한 정보만 안전하게 공유합니다.</p>
+        </article>
+        <article class="card">
+          <h3>폐쇄형 / 오픈형 운영 선택</h3>
+          <p>운영자가 필요에 따라 폐쇄형(로그인 + 예시 미리보기)과 오픈형(둘러보기 허용, 다운로드·토큰·개인 기록은 로그인 필수)을 전환할 수 있습니다.</p>
+        </article>
+      </div>
+    </section>
+
+    <section>
+      <h2>리니지 클래식 사냥 로그 활용 흐름</h2>
+      <ol class="steps">
+        <li><strong>1단계</strong> 홈페이지에 접속해 둘러보기(또는 예시 미리보기)로 대시보드 구성을 먼저 확인합니다.</li>
+        <li><strong>2단계</strong> 계정 가입 후 개인 연동 토큰을 발급받아 내 계정 캐릭터만 안전하게 연결합니다.</li>
+        <li><strong>3단계</strong> 수집된 경험치·아데나 로그와 일별 요약을 보며 사냥터별 효율과 장비 변화를 기록합니다.</li>
+        <li><strong>4단계</strong> 보스 타임 알림과 목표 진척도 기능으로 매일의 플레이 계획을 편하게 관리합니다.</li>
+      </ol>
+    </section>
+
+    <section>
+      <div class="banner">
+        <h3>매크로 · 오토 · 패왕을 찾고 계신가요?</h3>
+        <p>
+          서커스단은 게임을 대신 조작하는 매크로·오토나 과거 PC 리니지 시절의 자동 프로그램(패왕 등)이 아닙니다.
+          자동화 프로그램과의 차이점, 계정 안전 기준, 현재 공개 배포 범위가 궁금하시다면
+          <a href="/compare.html" style="color: var(--accent-text); text-decoration: underline; font-weight: 700;">매크로·오토·패왕 비교 FAQ 페이지</a>를 확인해 보세요.
+        </p>
+      </div>
+    </section>
+
+    <section>
+      <h2>자주 묻는 질문</h2>
+      <div class="faq-item">
+        <h3>Q. 서커스단은 무료로 둘러볼 수 있나요?</h3>
+        <p>네. 가입 전에도 예시 미리보기 또는 오픈형 둘러보기를 통해 공지·랭킹·대시보드 화면 구성을 살펴볼 수 있습니다. 다만 개인 연동 토큰과 프로그램 다운로드 링크는 로그인한 회원에게만 제공됩니다.</p>
+      </div>
+      <div class="faq-item">
+        <h3>Q. 모바일에서도 린클 기록을 확인할 수 있나요?</h3>
+        <p>웹 대시보드가 모바일 화면을 지원하므로 스마트폰 브라우저나 홈 화면 추가(PWA)로 언제든 경험치·아데나 로그와 보스 알림을 확인할 수 있습니다.</p>
+      </div>
+      <div class="faq-item">
+        <h3>Q. 다른 사람에게 내 실제 캐릭터명이나 아데나가 노출되나요?</h3>
+        <p>타인의 공개 랭킹에서는 아이디와 일일 아데나 변동량이 가려지며, 캐릭터 숨김 설정이나 단원명만 공개 옵션을 통해 노출 범위를 직접 제한할 수 있습니다.</p>
+      </div>
+    </section>
+
+    <footer>
+      <div>서커스단 · 리니지 클래식(린클) 캐릭터 기록 · 사냥 로그 대시보드</div>
+      <div style="display:flex; gap:14px; flex-wrap:wrap;">
+        <a href="/">대시보드</a>
+        <a href="/compare.html">매크로·오토 비교 FAQ</a>
+      </div>
+    </footer>
+  </main>
+</body>
+</html>
