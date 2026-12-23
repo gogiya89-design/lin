@@ -1081,6 +1081,16 @@
   </style>
 </head>
 <body>
+  <noscript>
+    <div style="max-width:720px;margin:24px auto;padding:20px;border:1px solid rgba(148,163,184,0.28);border-radius:12px;background:#131c29;color:#f1f5f9;font-family:sans-serif;line-height:1.6;">
+      <h1 style="margin:0 0 8px;font-size:20px;">리니지 클래식(린클) 캐릭터 기록·사냥 로그 | 서커스단</h1>
+      <p style="margin:0 0 12px;color:#cbd5e1;font-size:14px;">경험치·아데나 추이, 사냥 구간 로그, 착용장비·자산 평가, 보스 타임 알림을 제공하는 대시보드입니다. 대시보드 기능은 JavaScript가 필요합니다.</p>
+      <p style="margin:0;font-size:14px;">
+        <a href="/guide.html" style="color:#fbbf24;text-decoration:underline;margin-right:14px;">소개 · 기록 가이드 보기</a>
+        <a href="/compare.html" style="color:#fbbf24;text-decoration:underline;">매크로·오토·패왕 비교 FAQ 보기</a>
+      </p>
+    </div>
+  </noscript>
   <div id="offlineStatusBanner" class="offline-banner hidden" role="status" aria-live="polite">
     현재 오프라인 상태입니다. 네트워크 연결을 확인하면 최신 기록이 자동으로 불러와집니다.
   </div>
@@ -2164,7 +2174,7 @@
         <div class="section-head">
           <div>
             <h2 class="section-title">다운</h2>
-            <p class="section-sub">서커스단 승인 회원 전용 프로그램 설치 파일 및 스킨 다운로드</p>
+            <p id="downViewSubtitle" class="section-sub">서커스단 회원 전용 프로그램 설치 파일 및 스킨 다운로드</p>
           </div>
           <button id="downloadsRefreshBtn" class="btn btn-secondary btn-sm" type="button">새로고침</button>
         </div>
@@ -2216,6 +2226,14 @@
           <div class="empty-state" style="padding: 40px 16px; font-size: 15px; border: 1px dashed var(--line); border-radius: 10px;">제작중...</div>
         </div>
       </section>
+
+      <footer style="margin-top: 28px; padding-top: 14px; border-top: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; gap: 10px 16px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted);">
+        <span>서커스단 · 리니지 클래식(린클) 캐릭터 기록 · 사냥 로그</span>
+        <span style="display: inline-flex; gap: 14px; flex-wrap: wrap;">
+          <a href="/guide.html" style="text-decoration: underline;">소개 · 기록 가이드</a>
+          <a href="/compare.html" style="text-decoration: underline;">매크로·오토·패왕 비교 FAQ</a>
+        </span>
+      </footer>
     </main>
 
     <div id="mobileMoreSheet" class="mobile-more-sheet hidden" role="dialog" aria-modal="true" aria-label="전체 메뉴">
@@ -3818,10 +3836,7 @@
         envMasterManaged = Boolean(status.envMasterManaged);
         signupApprovalRequired = status.signupApprovalRequired !== false;
         siteOpenMode = Boolean(status.siteOpenMode);
-        const regSubmitBtn = $('#registerSubmitBtn');
-        if (regSubmitBtn) {
-          regSubmitBtn.textContent = signupApprovalRequired ? '가입 신청하기' : '가입하기 (즉시 자동 승인)';
-        }
+        if (typeof syncSignupApprovalCopy === 'function') syncSignupApprovalCopy();
         todayKstDate = status.todayKstDate || '';
 
         const previewWrap = $('#guestPreviewGateWrap');
@@ -6724,7 +6739,9 @@
       if (isGuestReadOnly()) {
         [toggleEl, copyEl, aiEl, rotateEl].forEach((b) => b?.classList.add('hidden'));
         valEl.textContent = guestReadOnlyMsg(
-          '미리보기 화면입니다. (로그인 및 승인 완료 후 개인 연동 토큰이 발급됩니다.)',
+          signupApprovalRequired
+            ? '미리보기 화면입니다. (로그인 및 승인 완료 후 개인 연동 토큰이 발급됩니다.)'
+            : '미리보기 화면입니다. (회원가입 및 로그인 후 개인 연동 토큰이 발급됩니다.)',
           '로그인 후 개인 연동 토큰을 확인 및 발급할 수 있습니다.'
         );
         exEl.textContent = guestReadOnlyMsg(
@@ -9806,6 +9823,20 @@
       const regSubmitBtn = $('#registerSubmitBtn');
       if (regSubmitBtn) {
         regSubmitBtn.textContent = currentSignupApprovalRequired ? '가입 신청하기' : '가입하기 (즉시 자동 승인)';
+      }
+      if (typeof syncSignupApprovalCopy === 'function') syncSignupApprovalCopy();
+    }
+
+    function syncSignupApprovalCopy() {
+      const regSubmitBtn = $('#registerSubmitBtn');
+      if (regSubmitBtn) {
+        regSubmitBtn.textContent = signupApprovalRequired ? '가입 신청하기' : '가입하기 (즉시 자동 승인)';
+      }
+      const downSub = $('#downViewSubtitle');
+      if (downSub) {
+        downSub.textContent = signupApprovalRequired
+          ? '서커스단 승인 회원 전용 프로그램 설치 파일 및 스킨 다운로드'
+          : '서커스단 회원 전용 프로그램 설치 파일 및 스킨 다운로드';
       }
     }
 
